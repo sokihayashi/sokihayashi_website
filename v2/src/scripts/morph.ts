@@ -3791,6 +3791,83 @@ void main(){
   o = vec4(max(c, 0.0), 1.0);
 }`;
 
+// ---- 字の層(試し ?type=1 だけ。2026-11-29 本人「マグニフィックとかの生成で止め絵を作って採用できるものを実装してみたら？」)
+// 止め絵 A(アポロニウスの網に、細い長体の字の列)の写し。字は画面に固定し、網だけが潜って動く。
+// 字が出るのは、画面の幅に近い大きな円の中だけ(円の縁の点の帯から少し離す)。それより小さな円の中では消える。
+// 円が育つにつれ、円の中に字が満ちてくる(縁からの距離で決めるので、字は円の形に切り抜かれる)。
+// 円の形は、粒の網(dGaskDive)と同じ式で、画素ごとに求める(下の関数は VS の同じ名前の関数の写し)。
+const TYPE_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uTypeTex; // 字の型(画面と同じ大きさ。赤 = 字の濃さ)
+uniform vec2 uView;         // 画面の大きさ(CSS の画素)
+uniform float uDprT;        // CSS の1画素あたりの実画素
+uniform vec4 uTy;           // (網の潜りの位相, 出入り 0〜1, -, -)
+out vec4 o;
+const vec3 D_PAPER = vec3(0.925, 0.918, 0.895); // 刷りの反転(白い紙)の前の色: 白 = 墨
+const vec2 GKP = vec2(-0.894427191, 4.788854382), GKQ = vec2(0.894427191, 1.211145618);
+const float GKLN = 5.774542;
+vec2 gcm(vec2 a, vec2 b){ return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+vec2 gcd(vec2 a, vec2 b){ return vec2(a.x * b.x + a.y * b.y, a.y * b.x - a.x * b.y) / max(dot(b, b), 1e-30); }
+vec2 gcj(vec2 a){ return vec2(a.x, -a.y); }
+void gkPush(vec2 na, vec2 nb, vec2 nc, vec2 nd, bool e, inout vec4 M0, inout vec4 M1, inout bool f){
+  vec2 a = M0.xy, b = M0.zw, c = M1.xy, d = M1.zw;
+  if (e) { a = gcj(a); b = gcj(b); c = gcj(c); d = gcj(d); }
+  M0 = vec4(gcm(na, a) + gcm(nb, c), gcm(na, b) + gcm(nb, d));
+  M1 = vec4(gcm(nc, a) + gcm(nd, c), gcm(nc, b) + gcm(nd, d));
+  f = f != e;
+}
+vec2 gkInv(vec4 M0, vec4 M1, bool f, vec2 u){ vec2 z = gcd(gcm(M1.zw, u) - M0.zw, M0.xy - gcm(M1.xy, u)); return f ? gcj(z) : z; }
+vec2 gkScr(vec2 w, float Z, vec2 ro){ vec2 zt = gcm(gcd(w - GKP, w - GKQ), ro) * Z; return uView * 0.5 + vec2(zt.x, -zt.y); }
+vec2 gkW(vec2 s, float Z, vec2 ro){ vec2 zt = gcd(vec2(s.x - uView.x * 0.5, uView.y * 0.5 - s.y) / Z, ro); return gcd(GKP - gcm(zt, GKQ), vec2(1.0, 0.0) - zt); }
+// 画面の1点を含む穴(円)の、画面の上の中心 C と半径を返す(ほぼ直線の縁なら 1e6 を返し、縁までの距離を dL に入れる)
+float gkHoleC(vec2 s, float Z, vec2 ro, out vec2 C, out float dL){
+  vec2 w = gkW(s, Z, ro);
+  vec4 M0 = vec4(1.0, 0.0, 0.0, 0.0), M1 = vec4(0.0, 0.0, 1.0, 0.0); bool f = false; int kind = 2;
+  C = vec2(0.0); dL = 0.0;
+  for (int i = 0; i < 30; i++) {
+    if (abs(w.x) > 1.0) { kind = 1; break; }
+    float n = floor((w.y + 1.0) * 0.5);
+    if (n != 0.0) { w.y -= 2.0 * n; gkPush(vec2(1.0, 0.0), vec2(0.0, -2.0 * n), vec2(0.0), vec2(1.0, 0.0), false, M0, M1, f); }
+    if (w.x < 0.0) { w.x = -w.x; gkPush(vec2(-1.0, 0.0), vec2(0.0), vec2(0.0), vec2(1.0, 0.0), true, M0, M1, f); }
+    if (w.y < 0.0) { w.y = -w.y; gkPush(vec2(1.0, 0.0), vec2(0.0), vec2(0.0), vec2(1.0, 0.0), true, M0, M1, f); }
+    vec2 dv = w - vec2(1.0); float r2 = dot(dv, dv);
+    if (r2 < 1.0) { w = vec2(1.0) + dv / r2; gkPush(vec2(1.0, 1.0), vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(-1.0, 1.0), true, M0, M1, f); continue; }
+    kind = 0; break;
+  }
+  if (kind == 2) return -1.0;
+  float th = atan(w.y, w.x), sg = w.x < 0.0 ? -1.0 : 1.0;
+  vec2 nf = kind == 0 ? vec2(cos(th), sin(th)) : vec2(sg, w.y);
+  vec2 qa = kind == 0 ? vec2(cos(th - 0.3), sin(th - 0.3)) : nf - vec2(0.0, 0.5), qb = kind == 0 ? vec2(cos(th + 0.3), sin(th + 0.3)) : nf + vec2(0.0, 0.5);
+  vec2 S0 = gkScr(gkInv(M0, M1, f, nf), Z, ro), Sa = gkScr(gkInv(M0, M1, f, qa), Z, ro), Sb = gkScr(gkInv(M0, M1, f, qb), Z, ro);
+  vec2 b = Sa - S0, c = Sb - S0;
+  float d = 2.0 * (b.x * c.y - b.y * c.x), bb = dot(b, b), cc = dot(c, c);
+  if (abs(d) < 1e-6 * (bb + cc)) { vec2 t = Sb - Sa; dL = abs(dot(s - S0, normalize(vec2(-t.y, t.x)))); return 1e6; }
+  C = S0 + vec2(c.y * bb - b.y * cc, b.x * cc - c.x * bb) / d;
+  return length(C - S0);
+}
+void main(){
+  ivec2 ts = textureSize(uTypeTex, 0), ip = ivec2(gl_FragCoord.xy);
+  float a = texelFetch(uTypeTex, ivec2(ip.x, ts.y - 1 - ip.y), 0).r;
+  if (a < 0.003) discard;
+  vec2 s = vec2(gl_FragCoord.x, float(ts.y) - gl_FragCoord.y) / uDprT; // CSS の画素(上が 0)
+  float mv = min(uView.x, uView.y);
+  float Z = mv / 0.62 * exp(GKLN * uTy.x);
+  float ang = uView.x > uView.y ? 1.5708 : 0.0;
+  vec2 ro = vec2(cos(ang), sin(ang));
+  vec2 C; float dL;
+  float R = gkHoleC(s, Z, ro, C, dL);
+  if (R < 0.0) discard;
+  float dE = R > 9e5 ? dL : R - length(s - C); // 円の縁から内へ測った距離
+  float band = min(0.03 * R, 0.022 * mv) * step(2.5, R); // 粒の網の、縁の点の帯の幅(dGaskDive と同じ)
+  // 字を出す所: 縁の帯 + 5画素より内。円が画面の幅の 0.9 倍より小さい間は、その足りない分だけ縁から下げる(円が育つと、字が満ちる)。
+  // 出入りの間は、さらに半径に比例して下げる(字は、円の奥から縁へ向かって現れ、奥へ引いて消える)
+  float m = band + 5.0 + max(0.0, 0.9 * mv - R) + (1.0 - uTy.y) * min(R, 1.5 * max(uView.x, uView.y));
+  float aa = 0.7 / uDprT;
+  a *= smoothstep(m - aa, m + aa, dE);
+  if (a < 0.003) discard;
+  o = vec4(D_PAPER * a, a);
+}`;
+
 export function mountMorph(root: HTMLElement) {
   const cv = root.querySelector<HTMLCanvasElement>('[data-canvas]')!;
   const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' });
@@ -4041,6 +4118,63 @@ export function mountMorph(root: HTMLElement) {
   let gkTau = -0.6, gkTauV = 0.1333, gkKey = '', gkRes: [number, number] = [0, 0];
   const GASK_OLD = new URLSearchParams(location.search).get('gask') === 'old', GKLN_JS = Math.log(321.9968943799899);
   let gkPh = 0, gkD = 0, gkSpd = GKLN_JS / 7.0;
+  // ---- 字の層(試し ?type=1 だけ)。網の場面(72〜84秒)で、細い長体の字の列を、網の円が切り抜く(TYPE_FS)。
+  // 字は図形として扱う: 列ごとに原文の別の所から、語の途中で切り出す(文として続けて読ませない)。和訳は付けない。
+  // 書体は Big Shoulders Display ExtraLight(SIL OFL 1.1。/lab/type/)。仮。書体と文は本人が決める
+  const TYPE_A = three && !GASK_OLD && new URLSearchParams(location.search).get('type') === '1';
+  const TYPE_SRC = 'SSIBILITY OF ANOTHER OBJECT EVERY STRUCTURE THE POSSIBILITY OF ANOTHER ORDER WHAT WE PERCEIVE AS NECESSARY MAY BE NOTHING MORE THAN AN ARRANGEMENT ';
+  let typeE = 0, typeOk = false, typeW = 0, typeH = 0;
+  const typeProg = TYPE_A ? build(FADE_VS, TYPE_FS) : null;
+  const typeTex = typeProg ? gl.createTexture() : null;
+  const tyU = typeProg ? { view: gl.getUniformLocation(typeProg, 'uView'), dpr: gl.getUniformLocation(typeProg, 'uDprT'), ty: gl.getUniformLocation(typeProg, 'uTy') } : null;
+  if (typeProg && typeTex) {
+    gl.activeTexture(gl.TEXTURE17); gl.bindTexture(gl.TEXTURE_2D, typeTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
+    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
+    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.useProgram(typeProg); gl.uniform1i(gl.getUniformLocation(typeProg, 'uTypeTex'), 17); gl.useProgram(prog);
+    const ff = new FontFace('SokiTypeA', `url(${root.dataset.base ?? ''}/lab/type/big-shoulders-display-latin-200-normal.woff2)`, { weight: '200' });
+    ff.load().then((f) => { document.fonts.add(f); typeOk = true; }).catch(() => {});
+  }
+  // 字の型を、画面と同じ大きさの画像に刷る(画面の大きさが変わった時だけ刷り直す)。黒地に白(赤 = 字の濃さ)
+  const typeRender = () => {
+    typeW = cv.width; typeH = cv.height;
+    const dpr = cv.width / Math.max(1, vw), mv = Math.min(vw, vh);
+    const c = document.createElement('canvas'); c.width = typeW; c.height = typeH;
+    const x = c.getContext('2d');
+    if (!x) return;
+    x.fillStyle = '#000'; x.fillRect(0, 0, typeW, typeH);
+    x.font = '200 100px SokiTypeA';
+    const capR = x.measureText('H').actualBoundingBoxAscent / 100 || 0.81;
+    // 止め絵 A の寸法(390 × 844 の画面で): 大文字の高さ 60、行の送り 116、1行目の上 107、左右の余白 6
+    const capH = 0.154 * mv, fs = capH / capR, pitch = 1.93 * capH, top = Math.max(96, 0.127 * vh);
+    const x0 = Math.max(6, 0.016 * vw), span = vw - 2 * x0, trk = 0.062 * fs;
+    x.font = `200 ${(fs * dpr).toFixed(2)}px SokiTypeA`;
+    x.fillStyle = '#fff'; x.textBaseline = 'alphabetic';
+    const L = TYPE_SRC.length, at = (k: number) => TYPE_SRC[((k % L) + L) % L];
+    const advC = new Map<string, number>(), adv = (ch: string) => { let v = advC.get(ch); if (v === undefined) { v = x.measureText(ch).width / dpr; advC.set(ch, v); } return v; };
+    for (let i = 0; top + i * pitch + capH <= vh * 0.9; i++) {
+      // 列ごとに、原文の別の所から(黄金比の間隔で)、語の途中で始める。1行目だけは原文の頭(もともと語の途中)
+      let st = i === 0 ? 0 : Math.round(i * L * 0.618);
+      if (i > 0) while (at(st) === ' ' || at(st - 1) === ' ') st++;
+      // 幅が span に いちばん近くなる字数を選び(空白で終わらない)、字間で左右の余白に ぴったり合わせる
+      let w = 0, best = 1, bestErr = 1e9;
+      for (let n = 1; n < 400; n++) {
+        w += adv(at(st + n - 1)) + (n > 1 ? trk : 0);
+        if (at(st + n - 1) !== ' ' && Math.abs(w - span) < bestErr) { bestErr = Math.abs(w - span); best = n; }
+        if (w > span * 1.2) break;
+      }
+      let sumA = 0;
+      for (let k = 0; k < best; k++) sumA += adv(at(st + k));
+      const tr = best > 1 ? (span - sumA) / (best - 1) : 0, by = (top + i * pitch + capH) * dpr;
+      let px = x0;
+      for (let k = 0; k < best; k++) { const ch = at(st + k); if (ch !== ' ') x.fillText(ch, px * dpr, by); px += adv(ch) + tr; }
+    }
+    gl!.activeTexture(gl!.TEXTURE17); gl!.bindTexture(gl!.TEXTURE_2D, typeTex);
+    gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.R8, gl!.RED, gl!.UNSIGNED_BYTE, c);
+    gl!.activeTexture(gl!.TEXTURE0);
+  };
   // 網を見る位置(z = 1/w の平面): 75〜84秒で、網の中ほどから、2つの大きな円の接点(0)へ寄る。前後は止める(粒の受け持ちを変えない)
   function gaskFrame(tv: number, ngr: number): [number, number] {
     const m = Math.min(vw, vh), u0 = Math.min(1, Math.max(0, (tv - 75) / 9)), u = u0 * u0 * (3 - 2 * u0);
@@ -5714,7 +5848,9 @@ export function mountMorph(root: HTMLElement) {
         gkD += (gkSpd * gkE * dt) / GKLN_JS;
         gkPh = gkD % 1; if (gkPh < 0) gkPh += 1;
         gl!.uniform4f(uGaskN, -1, gkD, gkPh, gkSpd * gkE);
+        typeE = TYPE_A ? sstep(72.3, 73.8, dtl) * (1 - sstep(82.6, 83.8, dtl)) : 0; // 字の層(?type=1)の出入り
       } else if (devOn && three && dtl >= 71 && dtl < 88) {
+        typeE = 0;
         if (dtl >= 75 && dtl < 84) {
           if (drawing) gkTauV = Math.max(-0.6, Math.min(0.9, gkTauV - penVY * 0.0025));
           else gkTauV += (0.1333 - gkTauV) * (1 - Math.exp(-dt / 1.5));
@@ -5723,7 +5859,7 @@ export function mountMorph(root: HTMLElement) {
         const tv = Math.min(84, Math.max(75, dtl)), key = `${tv.toFixed(4)},${gkTau.toFixed(5)},${vw},${vh}`;
         if (key !== gkKey) { gkKey = key; gkRes = gaskFrame(tv, TILES - 4096); }
         gl!.uniform4f(uGaskN, gkRes[0], gkRes[1], 0, 0);
-      } else { gkKey = ''; gl!.uniform4f(uGaskN, 0, 0, 0, 0); }
+      } else { gkKey = ''; gl!.uniform4f(uGaskN, 0, 0, 0, 0); typeE = 0; }
       // 機材の立体: 周ごとに替える(最初はカメラ α7 IV)。組み上がる少し前に入れ替える
       if (devOn && objReady && lastDevT < 33 && dtl >= 33 && subs.length) {
         // 決まった順(α7 IV から)に1つずつ。次の立体がまだ届いていなければ、いまの立体のまま(届いた周から替わる)
@@ -5858,6 +5994,18 @@ export function mountMorph(root: HTMLElement) {
         gl!.depthMask(true);
         gl!.useProgram(prog);
       }
+    }
+    // 1.5) 字の層(試し ?type=1): 網の円が切り抜く字。粒より先に刷る(粒の点が上に乗る)
+    if (typeProg && tyU && typeOk && devOn && typeE > 0.001) {
+      if (typeW !== cv.width || typeH !== cv.height) typeRender();
+      gl!.useProgram(typeProg);
+      gl!.uniform2f(tyU.view, vw, vh);
+      gl!.uniform1f(tyU.dpr, cv.width / Math.max(1, vw));
+      gl!.uniform4f(tyU.ty, gkPh, typeE, 0, 0);
+      gl!.enable(gl!.BLEND);
+      gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+      gl!.disable(gl!.BLEND);
+      gl!.useProgram(prog);
     }
     // 2) 面を描く
     gl!.uniform4f(uFrmN, lpSec ? lpNs : 0, TILES - 4096, lpSec && lpP > 0 ? lpP : 0, lpOff);
