@@ -1,0 +1,279 @@
+// 試作の共通部品: リファレンス P1〜P9 を「指で描くと、その規則が字に起きる」形に移す頁(/lab/type-p1/ など)で使う。
+// 画面(紙)・指・書体の読み込み・描き直しの段取りだけを持つ。それぞれの規則は typeP1.ts などに書く。
+// 字は ?type=1 を付けた時だけ組む(仮の情報・仮の書体)。白黒だけ(灰は使う)。
+
+export const PAPER = '#f4f1ea';
+export const INK = '#000';
+
+export type Pt = { x: number; y: number; t: number };
+export type FontSpec = { family: string; file: string; weight?: string; style?: string; vars?: string };
+export type Layer = { cv: HTMLCanvasElement; c: CanvasRenderingContext2D };
+
+export interface Kit {
+  root: HTMLElement;
+  ctx: CanvasRenderingContext2D;
+  W: number;
+  H: number;
+  dpr: number;
+  m: number; // 紙の余白
+  showType: boolean;
+  ready: boolean;
+  tall: boolean;
+  kick(): void;
+  layer(): Layer;
+  rnd(): number;
+}
+
+export interface Poster {
+  fonts: FontSpec[];
+  maxDpr?: number;
+  layout(k: Kit): void;
+  render(k: Kit, now: number): boolean; // true の間は、次のコマも描く
+  down?(k: Kit, id: number, p: Pt): void;
+  move?(k: Kit, id: number, pts: Pt[]): void;
+  up?(k: Kit, id: number, p: Pt): void;
+}
+
+export function mulberry32(a: number) {
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+export const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+export const smooth = (a: number, b: number, v: number) => {
+  const t = clamp((v - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+// 字の幅に合わせて、書体の大きさを決める(1行がちょうど幅 w に収まる大きさ)
+export function fitSize(c: CanvasRenderingContext2D, font: (px: number) => string, text: string, w: number): number {
+  c.font = font(100);
+  const mw = c.measureText(text).width;
+  return mw > 0 ? (100 * w) / mw : 100;
+}
+
+// 線を、ほぼ一定の間隔の点に置き直す(指の点は粗いので)
+export function resample(pts: Pt[], ds: number): Pt[] {
+  if (pts.length < 2) return pts.slice();
+  const out: Pt[] = [pts[0]];
+  let acc = 0;
+  for (let i = 1; i < pts.length; i++) {
+    let ax = pts[i - 1].x, ay = pts[i - 1].y, at = pts[i - 1].t;
+    const bx = pts[i].x, by = pts[i].y, bt = pts[i].t;
+    let d = Math.hypot(bx - ax, by - ay);
+    while (acc + d >= ds && d > 1e-6) {
+      const f = (ds - acc) / d;
+      ax += (bx - ax) * f;
+      ay += (by - ay) * f;
+      at += (bt - at) * f;
+      out.push({ x: ax, y: ay, t: at });
+      d = Math.hypot(bx - ax, by - ay);
+      acc = 0;
+    }
+    acc += d;
+  }
+  const L = pts[pts.length - 1];
+  const E = out[out.length - 1];
+  if (Math.hypot(L.x - E.x, L.y - E.y) > ds * 0.3) out.push(L);
+  return out;
+}
+
+// 点列の法線(前後 h 点の差から。曲がり角でも滑らか)
+export function normals(p: Pt[], h = 3): Float32Array {
+  const n = p.length;
+  const N = new Float32Array(n * 2);
+  for (let k = 0; k < n; k++) {
+    const a = p[Math.max(0, k - h)], b = p[Math.min(n - 1, k + h)];
+    let tx = b.x - a.x, ty = b.y - a.y;
+    const l = Math.hypot(tx, ty) || 1;
+    tx /= l;
+    ty /= l;
+    N[k * 2] = -ty;
+    N[k * 2 + 1] = tx;
+  }
+  return N;
+}
+
+export function polyPath(c: CanvasRenderingContext2D, p: { x: number; y: number }[], close = true) {
+  if (!p.length) return;
+  c.moveTo(p[0].x, p[0].y);
+  for (let i = 1; i < p.length; i++) c.lineTo(p[i].x, p[i].y);
+  if (close) c.closePath();
+}
+
+// ぼかした墨のかたまり(影の仕組みで、どの端末でもぼける)
+export function blurBlob(c: CanvasRenderingContext2D, dpr: number, draw: () => void, blur: number, color: string) {
+  c.save();
+  const off = 20000;
+  c.shadowColor = color;
+  c.shadowBlur = blur * dpr;
+  c.shadowOffsetX = off * dpr;
+  c.shadowOffsetY = 0;
+  c.translate(-off, 0);
+  c.fillStyle = color;
+  draw();
+  c.restore();
+}
+
+// 字の音の波形(P5 と同じ: 共振する雑音)。sign = 0 は上下どちらにも、まれに長い棘が出る
+export class Wave {
+  private v: number[] = [];
+  private a = 0;
+  private b = 0;
+  private r0: () => number;
+  constructor(seed: number, private r: number, private spikeP = 0, private sign = 0) {
+    this.r0 = mulberry32(seed);
+  }
+  private g() {
+    let u = 0;
+    while (u === 0) u = this.r0();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * this.r0());
+  }
+  at(k: number, per: number): number {
+    const v = this.v;
+    while (v.length <= k) {
+      const th = (2 * Math.PI) / Math.max(2.6, per);
+      const r = this.r, c = Math.cos(th);
+      const x = 2 * r * c * this.a - r * r * this.b + this.g();
+      this.b = this.a;
+      this.a = x;
+      const g0 = (1 + r * r) / ((1 - r * r) * ((1 + r * r) ** 2 - 4 * r * r * c * c));
+      let y = x / Math.sqrt(g0);
+      if (this.spikeP && this.r0() < this.spikeP) y += (this.sign || (this.r0() < 0.5 ? -1 : 1)) * (2.4 + 3.4 * this.r0());
+      v.push(y);
+    }
+    return v[k];
+  }
+}
+
+const loaded = new Map<string, Promise<boolean>>();
+function loadFonts(base: string, specs: FontSpec[]): Promise<void> {
+  return Promise.all(
+    specs.map((s) => {
+      const key = `${s.family}|${s.file}|${s.style ?? ''}`;
+      let p = loaded.get(key);
+      if (!p) {
+        const d: FontFaceDescriptors = { weight: s.weight ?? '400', style: s.style ?? 'normal' };
+        if (s.vars) (d as FontFaceDescriptors & { variationSettings?: string }).variationSettings = s.vars;
+        const f = new FontFace(s.family, `url(${base}/lab/type/${s.file}) format('woff2')`, d);
+        p = f
+          .load()
+          .then((ff) => {
+            document.fonts.add(ff);
+            return true;
+          })
+          .catch(() => false);
+        loaded.set(key, p);
+      }
+      return p;
+    }),
+  ).then(() => undefined);
+}
+
+export function mountPoster(root: HTMLElement, poster: Poster): () => void {
+  const canvas = root.querySelector<HTMLCanvasElement>('[data-canvas]')!;
+  const ctx = canvas.getContext('2d')!;
+  const base = root.dataset.base ?? '';
+  const rr = mulberry32((Math.random() * 1e9) | 0);
+  const k: Kit = {
+    root,
+    ctx,
+    W: 0,
+    H: 0,
+    dpr: 1,
+    m: 12,
+    showType: new URLSearchParams(location.search).get('type') === '1',
+    ready: false,
+    tall: true,
+    kick,
+    layer: () => {
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(k.W * k.dpr);
+      cv.height = Math.round(k.H * k.dpr);
+      const c = cv.getContext('2d')!;
+      c.setTransform(k.dpr, 0, 0, k.dpr, 0, 0);
+      return { cv, c };
+    },
+    rnd: rr,
+  };
+  let alive = true;
+  let dirty = true;
+  let raf = 0;
+  function kick() {
+    dirty = true;
+    if (!raf && alive) raf = requestAnimationFrame(frame);
+  }
+  function frame(now: number) {
+    raf = 0;
+    if (!dirty || !k.ready) return;
+    dirty = false;
+    ctx.setTransform(k.dpr, 0, 0, k.dpr, 0, 0);
+    if (poster.render(k, now)) kick();
+  }
+  function resize() {
+    k.W = Math.max(1, root.clientWidth);
+    k.H = Math.max(1, root.clientHeight);
+    k.dpr = Math.min(window.devicePixelRatio || 1, poster.maxDpr ?? 3);
+    k.m = Math.round(Math.min(k.W, k.H) * 0.036);
+    k.tall = k.H > k.W * 1.15;
+    canvas.width = Math.round(k.W * k.dpr);
+    canvas.height = Math.round(k.H * k.dpr);
+    if (k.ready) poster.layout(k);
+    kick();
+  }
+  const pos = (e: PointerEvent): Pt => {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top, t: e.timeStamp };
+  };
+  const live = new Set<number>();
+  const onDown = (e: PointerEvent) => {
+    if (!k.ready || live.size >= 2) return;
+    e.preventDefault();
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {}
+    live.add(e.pointerId);
+    poster.down?.(k, e.pointerId, pos(e));
+    kick();
+  };
+  const onMove = (e: PointerEvent) => {
+    if (!live.has(e.pointerId)) return;
+    const list = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
+    poster.move?.(k, e.pointerId, (list.length ? list : [e]).map(pos));
+    kick();
+  };
+  const onUp = (e: PointerEvent) => {
+    if (!live.has(e.pointerId)) return;
+    live.delete(e.pointerId);
+    poster.up?.(k, e.pointerId, pos(e));
+    kick();
+  };
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onUp);
+  const ro = new ResizeObserver(() => resize());
+  ro.observe(root);
+  resize();
+  loadFonts(base, poster.fonts).then(() => {
+    if (!alive) return;
+    k.ready = true;
+    poster.layout(k);
+    kick();
+  });
+  (window as unknown as { __tk: unknown }).__tk = { k, poster };
+  return () => {
+    alive = false;
+    cancelAnimationFrame(raf);
+    ro.disconnect();
+    canvas.removeEventListener('pointerdown', onDown);
+    canvas.removeEventListener('pointermove', onMove);
+    canvas.removeEventListener('pointerup', onUp);
+    canvas.removeEventListener('pointercancel', onUp);
+  };
+}
