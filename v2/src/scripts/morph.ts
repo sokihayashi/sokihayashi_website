@@ -4121,7 +4121,9 @@ export function mountMorph(root: HTMLElement) {
   // ---- 字の層(試し ?type=1 だけ)。網の場面(72〜84秒)で、細い長体の字の列を、網の円が切り抜く(TYPE_FS)。
   // 字は図形として扱う: 列ごとに原文の別の所から、語の途中で切り出す(文として続けて読ませない)。和訳は付けない。
   // 書体は Big Shoulders Display ExtraLight(SIL OFL 1.1。/lab/type/)。仮。書体と文は本人が決める
-  const TYPE_A = three && !GASK_OLD && new URLSearchParams(location.search).get('type') === '1';
+  // ?type=1: 止め絵 A のまま(行に語を組む)。?type=2: P5 の写し(字で面を作る。行間を詰め、1行は数字で語の空き無し、字間で両端までばらす)
+  const TYPE_MODE = three && !GASK_OLD ? ({ '1': 1, '2': 2 } as Record<string, number>)[new URLSearchParams(location.search).get('type') ?? ''] ?? 0 : 0;
+  const TYPE_A = TYPE_MODE > 0;
   const TYPE_SRC = 'SSIBILITY OF ANOTHER OBJECT EVERY STRUCTURE THE POSSIBILITY OF ANOTHER ORDER WHAT WE PERCEIVE AS NECESSARY MAY BE NOTHING MORE THAN AN ARRANGEMENT ';
   let typeE = 0, typeOk = false, typeW = 0, typeH = 0;
   const typeProg = TYPE_A ? build(FADE_VS, TYPE_FS) : null;
@@ -4147,29 +4149,69 @@ export function mountMorph(root: HTMLElement) {
     x.fillStyle = '#000'; x.fillRect(0, 0, typeW, typeH);
     x.font = '200 100px SokiTypeA';
     const capR = x.measureText('H').actualBoundingBoxAscent / 100 || 0.81;
-    // 止め絵 A の寸法(390 × 844 の画面で): 大文字の高さ 60、行の送り 116、1行目の上 107、左右の余白 6
-    const capH = 0.154 * mv, fs = capH / capR, pitch = 1.93 * capH, top = Math.max(96, 0.127 * vh);
-    const x0 = Math.max(6, 0.016 * vw), span = vw - 2 * x0, trk = 0.062 * fs;
-    x.font = `200 ${(fs * dpr).toFixed(2)}px SokiTypeA`;
-    x.fillStyle = '#fff'; x.textBaseline = 'alphabetic';
-    const L = TYPE_SRC.length, at = (k: number) => TYPE_SRC[((k % L) + L) % L];
+    const x0 = Math.max(6, 0.016 * vw), span = vw - 2 * x0;
     const advC = new Map<string, number>(), adv = (ch: string) => { let v = advC.get(ch); if (v === undefined) { v = x.measureText(ch).width / dpr; advC.set(ch, v); } return v; };
-    for (let i = 0; top + i * pitch + capH <= vh * 0.9; i++) {
-      // 列ごとに、原文の別の所から(黄金比の間隔で)、語の途中で始める。1行目だけは原文の頭(もともと語の途中)
-      let st = i === 0 ? 0 : Math.round(i * L * 0.618);
-      if (i > 0) while (at(st) === ' ' || at(st - 1) === ' ') st++;
-      // 幅が span に いちばん近くなる字数を選び(空白で終わらない)、字間で左右の余白に ぴったり合わせる
-      let w = 0, best = 1, bestErr = 1e9;
-      for (let n = 1; n < 400; n++) {
-        w += adv(at(st + n - 1)) + (n > 1 ? trk : 0);
-        if (at(st + n - 1) !== ' ' && Math.abs(w - span) < bestErr) { bestErr = Math.abs(w - span); best = n; }
-        if (w > span * 1.2) break;
+    const setFont = (fsCss: number) => { x.font = `200 ${(fsCss * dpr).toFixed(2)}px SokiTypeA`; advC.clear(); };
+    x.fillStyle = '#fff'; x.textBaseline = 'alphabetic';
+    if (TYPE_MODE === 2) {
+      // P5 の写し: 字で面を作る。行間を大文字の高さの 0.18 に詰めて、見出しの下から下端の手前までを字で埋める。
+      // 1行は数字だけ。語の空きは入れない(字は原文から空きを抜いた流れの、別の所から取る)。字間で両端までばらし、行ごとに字間を変える
+      const S2 = TYPE_SRC.replace(/ /g, ''), L2 = S2.length, at2 = (k: number) => S2[((k % L2) + L2) % L2];
+      const top2 = 96, availH = Math.max(120, vh - 64 - top2), lead = 0.18;
+      const capT = Math.min(0.25 * vw, 0.18 * vh), N = Math.max(3, Math.round((availH + lead * capT) / ((1 + lead) * capT)));
+      const cap2 = availH / (N + (N - 1) * lead);
+      setFont(cap2 / capR);
+      // 行ごとの字数(画面の縦横に関わらず同じ。横長の画面では字間が広がる)。どの行も字が離れる広さにする
+      // (詰めると語として読める: 試しで STRUCTURE・ORDER が読めた)。字間が大文字の高さの 0.25 より狭くなる時は、字を減らす
+      const COUNTS = [6, 4, 6, 5, 6, 4, 5, 3];
+      // 4字以上の語が丸ごと入る行は、始めの位置を1字ずつずらして避ける(原文の語と、つなぎ目にできやすい語)
+      const WORDS = [...new Set([...TYPE_SRC.split(' ').filter((v) => v.length >= 4), 'OTHER', 'EVER', 'VERY', 'THING', 'RANGE', 'THAT', 'HERE', 'WERE'])];
+      const pick = (st: number, n0: number) => {
+        let n = n0;
+        for (; n > 2; n--) {
+          let sum = 0;
+          for (let k = 0; k < n; k++) sum += adv(at2(st + k));
+          if ((span - sum) / (n - 1) >= 0.25 * cap2) break;
+        }
+        return n;
+      };
+      for (let i = 0; i < N; i++) {
+        const n0 = COUNTS[i % COUNTS.length];
+        let st = i === 0 ? 0 : Math.round(i * L2 * 0.618), best = pick(st, n0);
+        for (let tries = 0; tries < 24; tries++) {
+          let row = '';
+          for (let k = 0; k < best; k++) row += at2(st + k);
+          if (!WORDS.some((v) => row.includes(v))) break;
+          st++; best = pick(st, n0);
+        }
+        let sA = 0;
+        for (let k = 0; k < best; k++) sA += adv(at2(st + k));
+        const g = (span - sA) / (best - 1), by = (top2 + i * cap2 * (1 + lead) + cap2) * dpr;
+        let px = x0;
+        for (let k = 0; k < best; k++) { const ch = at2(st + k); x.fillText(ch, px * dpr, by); px += adv(ch) + g; }
       }
-      let sumA = 0;
-      for (let k = 0; k < best; k++) sumA += adv(at(st + k));
-      const tr = best > 1 ? (span - sumA) / (best - 1) : 0, by = (top + i * pitch + capH) * dpr;
-      let px = x0;
-      for (let k = 0; k < best; k++) { const ch = at(st + k); if (ch !== ' ') x.fillText(ch, px * dpr, by); px += adv(ch) + tr; }
+    } else {
+      // 止め絵 A の寸法(390 × 844 の画面で): 大文字の高さ 60、行の送り 116、1行目の上 107、左右の余白 6
+      const capH = 0.154 * mv, fs = capH / capR, pitch = 1.93 * capH, top = Math.max(96, 0.127 * vh), trk = 0.062 * fs;
+      setFont(fs);
+      const L = TYPE_SRC.length, at = (k: number) => TYPE_SRC[((k % L) + L) % L];
+      for (let i = 0; top + i * pitch + capH <= vh * 0.9; i++) {
+        // 列ごとに、原文の別の所から(黄金比の間隔で)、語の途中で始める。1行目だけは原文の頭(もともと語の途中)
+        let st = i === 0 ? 0 : Math.round(i * L * 0.618);
+        if (i > 0) while (at(st) === ' ' || at(st - 1) === ' ') st++;
+        // 幅が span に いちばん近くなる字数を選び(空白で終わらない)、字間で左右の余白に ぴったり合わせる
+        let w = 0, best = 1, bestErr = 1e9;
+        for (let n = 1; n < 400; n++) {
+          w += adv(at(st + n - 1)) + (n > 1 ? trk : 0);
+          if (at(st + n - 1) !== ' ' && Math.abs(w - span) < bestErr) { bestErr = Math.abs(w - span); best = n; }
+          if (w > span * 1.2) break;
+        }
+        let sumA = 0;
+        for (let k = 0; k < best; k++) sumA += adv(at(st + k));
+        const tr = best > 1 ? (span - sumA) / (best - 1) : 0, by = (top + i * pitch + capH) * dpr;
+        let px = x0;
+        for (let k = 0; k < best; k++) { const ch = at(st + k); if (ch !== ' ') x.fillText(ch, px * dpr, by); px += adv(ch) + tr; }
+      }
     }
     gl!.activeTexture(gl!.TEXTURE17); gl!.bindTexture(gl!.TEXTURE_2D, typeTex);
     gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.R8, gl!.RED, gl!.UNSIGNED_BYTE, c);
@@ -5848,7 +5890,7 @@ export function mountMorph(root: HTMLElement) {
         gkD += (gkSpd * gkE * dt) / GKLN_JS;
         gkPh = gkD % 1; if (gkPh < 0) gkPh += 1;
         gl!.uniform4f(uGaskN, -1, gkD, gkPh, gkSpd * gkE);
-        typeE = TYPE_A ? sstep(72.3, 73.8, dtl) * (1 - sstep(82.6, 83.8, dtl)) : 0; // 字の層(?type=1)の出入り
+        typeE = TYPE_A ? sstep(72.3, 73.8, dtl) * (1 - sstep(82.6, 83.8, dtl)) : 0; // 字の層(?type=1・2)の出入り
       } else if (devOn && three && dtl >= 71 && dtl < 88) {
         typeE = 0;
         if (dtl >= 75 && dtl < 84) {
