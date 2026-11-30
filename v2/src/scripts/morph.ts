@@ -3995,20 +3995,59 @@ void main(){
 
 // 字の層(試し ?type=p1〜p9): リファレンス P1〜P9 の規則で組んだ紙(別の canvas に描いた絵)を、ヒーローの絵に重ねる。
 // 紙の墨の濃さの分だけ、下の絵を反転する(黒い地では白い字、白い紙では黒い字。字と絵が重なる所では、絵が字を抜く)。
+// 表現の変わり目(uAb.x が 0 → 1): 前の表現の間に指が描いた跡(uOld にあって、いまの紙に無い墨)が、粒にほどけ、
+// 次の絵の形がある方へ引かれて、溶け込む。跡が抜いていた字画は、元に戻る。次の絵を見て動くので、場面ごとに動きが変わる。
 const TYPEP_FS = `#version 300 es
 precision highp float;
-uniform sampler2D uTypeTex;
+uniform sampler2D uTypeTex; // いまの紙
+uniform sampler2D uOld;     // 変わり目の直前の紙(跡つき)
+uniform sampler2D uFrame;   // ヒーローの絵(仕上げの前)
 uniform vec4 uRect; // 紙の置き場所(画面の画素。左・上・幅・高さ。上が原点)
 uniform vec2 uRes;
 uniform float uK;
+uniform vec3 uAb; // 吸収の進み(0〜1。範囲の外 = なし)、地が黒か、画素の倍率
 out vec4 o;
+float ink(sampler2D t, vec2 uv){
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
+  return clamp(1.0 - dot(texture(t, uv).rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.945, 0.0, 1.0);
+}
+float hsh(vec2 p){ p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+// 絵の「形」の濃さ: 黒い地なら明るい所、白い紙なら暗い所
+float matter(vec2 fc){
+  float y = dot(texture(uFrame, clamp(fc / uRes, 0.0, 1.0)).rgb, vec3(0.2126, 0.7152, 0.0722));
+  return uAb.y > 0.5 ? y : 1.0 - y;
+}
 void main(){
   vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
   vec2 uv = (p - uRect.xy) / uRect.zw;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
-  float y = dot(texture(uTypeTex, uv).rgb, vec3(0.2126, 0.7152, 0.0722));
-  float a = clamp(1.0 - y / 0.945, 0.0, 1.0) * uK;
-  o = vec4(vec3(a), 1.0);
+  float aB = ink(uTypeTex, uv);
+  float a = aB;
+  if (uAb.x > 0.0 && uAb.x < 1.0) {
+    float t = uAb.x, d = uAb.z;
+    float tt = t * t * (3.0 - 2.0 * t);
+    // 形がある方: まわり(近くと遠く、8方向)の形の濃さの重心
+    vec2 g = vec2(0.0);
+    for (int i = 0; i < 8; i++) {
+      float an = float(i) * 0.7853982;
+      vec2 dir = vec2(cos(an), sin(an));
+      g += dir * (matter(gl_FragCoord.xy + dir * 26.0 * d) + 0.7 * matter(gl_FragCoord.xy + dir * 70.0 * d));
+    }
+    g.y = -g.y;
+    float gl = length(g);
+    vec2 gn = gl > 0.04 ? g / gl : vec2(0.0);
+    vec2 cell = floor(p / (2.0 * d));
+    float h = hsh(cell), h2 = hsh(cell + 17.0);
+    // この画素に着く粒は、形から遠い側から来た(粒ごとに、進む速さが違う)
+    vec2 src = p - gn * tt * (16.0 + 120.0 * h) * d;
+    vec2 uvS = (src - uRect.xy) / uRect.zw;
+    float e = max(ink(uOld, uvS) - ink(uTypeTex, uvS), 0.0); // 跡の墨
+    float keep = step(t * 1.15, h2 + 0.15 * (1.0 - t));      // ほどける: 進むほど、粒がまばらになる
+    e *= keep * (1.0 - smoothstep(0.8, 1.0, t)) * (1.0 - clamp(matter(gl_FragCoord.xy), 0.0, 1.0) * smoothstep(0.3, 0.9, t)); // 形に着いた粒は、溶ける
+    float c = max(aB - ink(uOld, uv), 0.0); // 跡が抜いていた字画
+    a = clamp(aB - c * (1.0 - smoothstep(0.05, 0.7, t)) + e, 0.0, 1.0);
+  }
+  o = vec4(vec3(a * uK), 1.0);
 }`;
 
 export function mountMorph(root: HTMLElement) {
@@ -4273,17 +4312,24 @@ export function mountMorph(root: HTMLElement) {
   // 字の層(試し ?type=p1〜p9): P1〜P9 の紙。読み込みは、付けた時だけ
   const TYPE_P = three ? Number(/^p([1-9])$/.exec(new URLSearchParams(location.search).get('type') ?? '')?.[1] ?? 0) : 0;
   let tpl: PosterLayer | null = null;
-  let tplOk = false, tplW = 0, tplH = 0, tplTop = 0, tplBot = 0, tplK = 0, tplLast = 0;
+  let tplOk = false, tplW = 0, tplH = 0, tplTop = 0, tplBot = 0, tplK = 0, tplSeg = -1, tplAb = 1;
+  // 表現の変わり目(展開の時刻。おおよそ): 林 / しずく / 砂とクラドニ / 焼けた紙 / 針 / 植物 / 機材 / 4次元 / 管 / 銀河 / 網 / クライン
+  const TPL_CUTS = [4.6, 9.5, 17.5, 21.0, 27.5, 34.5, 39.6, 54.5, 61.5, 72.0, 84.0, 99.5];
   const tplProg = TYPE_P ? build(FADE_VS, TYPEP_FS) : null;
   const tplTex = tplProg ? gl.createTexture() : null;
-  const tplU = tplProg ? { rect: gl.getUniformLocation(tplProg, 'uRect'), res: gl.getUniformLocation(tplProg, 'uRes'), k: gl.getUniformLocation(tplProg, 'uK') } : null;
-  if (tplProg && tplTex) {
-    gl.activeTexture(gl.TEXTURE17); gl.bindTexture(gl.TEXTURE_2D, tplTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
-    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
-    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+  const tplOld = tplProg ? gl.createTexture() : null;
+  const tplU = tplProg ? { rect: gl.getUniformLocation(tplProg, 'uRect'), res: gl.getUniformLocation(tplProg, 'uRes'), k: gl.getUniformLocation(tplProg, 'uK'), ab: gl.getUniformLocation(tplProg, 'uAb') } : null;
+  if (tplProg && tplTex && tplOld) {
+    for (const [unit, tex] of [[gl.TEXTURE17, tplTex], [gl.TEXTURE18, tplOld]] as [number, WebGLTexture][]) {
+      gl.activeTexture(unit); gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+      for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
+      for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+    }
     gl.activeTexture(gl.TEXTURE0);
-    gl.useProgram(tplProg); gl.uniform1i(gl.getUniformLocation(tplProg, 'uTypeTex'), 17); gl.useProgram(prog);
+    gl.useProgram(tplProg);
+    gl.uniform1i(gl.getUniformLocation(tplProg, 'uTypeTex'), 17); gl.uniform1i(gl.getUniformLocation(tplProg, 'uOld'), 18); gl.uniform1i(gl.getUniformLocation(tplProg, 'uFrame'), 2);
+    gl.useProgram(prog);
     import('./typeHero').then((m) => m.mountTypeHero(TYPE_P, root.dataset.base ?? '')).then((L) => { if (dead) L?.dispose(); else tpl = L; }).catch(() => {});
   }
   // 紙の置き場所: 上はヘッダーの下から、下は送りの帯の上まで(指が届く範囲と、字の範囲をそろえる)
@@ -6303,13 +6349,26 @@ export function mountMorph(root: HTMLElement) {
         tplBot = lpSec && !NAV_FLICK ? navZone() : 0;
         tpl.resize(vw, Math.max(1, vh - tplTop - tplBot), Math.min(window.devicePixelRatio || 1, 2));
       }
-      if (devOn) { const dl = devLoop(devT)[0]; if (dl < tplLast - 5) tpl.reset(); tplLast = dl; } // ひと回りしたら、描いたものを消して最初の版面に戻す
-      if (tpl.tick(performance.now())) {
-        gl!.activeTexture(gl!.TEXTURE17); gl!.bindTexture(gl!.TEXTURE_2D, tplTex);
-        gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA, gl!.RGBA, gl!.UNSIGNED_BYTE, tpl.canvas);
+      const tplUp = (unit: number, tex: WebGLTexture | null) => {
+        gl!.activeTexture(unit); gl!.bindTexture(gl!.TEXTURE_2D, tex);
+        gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA, gl!.RGBA, gl!.UNSIGNED_BYTE, tpl!.canvas);
         gl!.activeTexture(gl!.TEXTURE2);
-        tplOk = true;
+      };
+      if (devOn) {
+        // 表現の変わり目: いまの紙(跡つき)を取っておき、紙を最初の版面に戻す。跡は、次の絵に吸収される(シェーダー)
+        const dl = devLoop(devT)[0];
+        let seg = 0;
+        for (const c of TPL_CUTS) if (dl >= c) seg++;
+        if (tplSeg >= 0 && seg !== tplSeg && tplOk && tpl.touched()) {
+          tpl.tick(performance.now());
+          tplUp(gl!.TEXTURE18, tplOld);
+          tpl.reset();
+          tplAb = 0.0001;
+        }
+        tplSeg = seg;
       }
+      if (tpl.tick(performance.now())) { tplUp(gl!.TEXTURE17, tplTex); tplOk = true; }
+      if (tplAb < 1) tplAb = Math.min(1, tplAb + gDt / 1.6);
       tplK += ((lpN > 0 ? 0 : 1) - tplK) * Math.min(1, gDt * (lpN > 0 ? 12 : 2.5)); // 情報の面へ送る間は、字を引く
       if (tplOk && tplK > 0.004) {
         const dpv = cv.width / Math.max(1, vw);
@@ -6317,6 +6376,7 @@ export function mountMorph(root: HTMLElement) {
         gl!.uniform4f(tplU.rect, 0, tplTop * dpv, cv.width, Math.max(1, (vh - tplTop - tplBot) * dpv));
         gl!.uniform2f(tplU.res, cv.width, cv.height);
         gl!.uniform1f(tplU.k, tplK);
+        gl!.uniform3f(tplU.ab, tplAb, darkV, dpv);
         gl!.enable(gl!.BLEND);
         gl!.blendFunc(gl!.ONE_MINUS_DST_COLOR, gl!.ONE_MINUS_SRC_COLOR);
         gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);

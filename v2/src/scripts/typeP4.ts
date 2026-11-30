@@ -2,7 +2,7 @@
 // 指は細い線画を描く。描いた線が囲んだ内側では、字が輪郭だけになる(重ねて囲むと、また黒に戻る)。線は字の輪郭と同じ細さ。
 // 押しただけの所は、小さな円の内側が輪郭になる。下段の大きな数字の黒い縦画が、離れて見た時の骨格になる。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。Instrument Serif と Bodoni Moda、SIL OFL)。
-import { INK, KEEP, PAPER, fitSize, polyPath, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, PAPER, fitSize, keepLen, polyPath, reel, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 type Row = { t: string; font: string; px: number; x: number; y: number; sx: number; sy: number };
 type Path = { pts: Pt[]; tap: boolean };
@@ -17,6 +17,11 @@ export function makeP4(): Poster {
   let lw = 1.1;
   let cap = 60;
 
+  // 線の合計が決まった長さを超えたら、古い端から巻き取る(押しただけの円は、古くなったら丸ごと消える)
+  function wind(k: Kit) {
+    reel([...paths, ...act.values()], keepLen(k), act.size);
+    for (let i = paths.length - 1; i >= 0; i--) if (paths[i].pts.length < 2) paths.splice(i, 1);
+  }
   const circle = (p: Pt, r: number): Pt[] => {
     const out: Pt[] = [];
     for (let i = 0; i < 40; i++) out.push({ x: p.x + Math.cos((i / 40) * Math.PI * 2) * r, y: p.y + Math.sin((i / 40) * Math.PI * 2) * r, t: p.t });
@@ -141,11 +146,13 @@ export function makeP4(): Poster {
     down(_k, id, p) {
       act.set(id, { pts: [p], tap: false });
     },
-    move(_k, id, pts) {
+    move(k, id, pts) {
       const q = act.get(id);
-      if (q) q.pts.push(...pts);
+      if (!q) return;
+      q.pts.push(...pts);
+      wind(k);
     },
-    up(_k, id, p) {
+    up(k, id, p) {
       const q = act.get(id);
       if (!q) return;
       act.delete(id);
@@ -153,7 +160,7 @@ export function makeP4(): Poster {
       const span = Math.max(...q.pts.map((a) => Math.hypot(a.x - q.pts[0].x, a.y - q.pts[0].y)));
       q.tap = span < 8;
       paths.push(q);
-      while (paths.length > KEEP) paths.shift();
+      wind(k);
     },
   };
 }

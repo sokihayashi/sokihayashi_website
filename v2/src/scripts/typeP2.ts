@@ -2,7 +2,7 @@
 // 見出しは語ごとに縦長のかたまり(明朝を横に縮めた長体。輪郭だけ)。指は、太い黒い字画を描く(幅の広いペン先。向きで太さが変わる)。
 // 黒い字画が字と重なる所では、字の輪郭が白い細線として残る(墨どうしは打ち消し合う)。小組みは空きに置く。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。SIL OFL)。
-import { INK, KEEP, PAPER, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, PAPER, keepLen, reel, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 type Word = { t: string; cx: number; cy: number; h: number; rot?: number };
 const TALL: Word[] = [
@@ -31,10 +31,15 @@ type Stroke = { pts: Pt[]; ang: number; L: number };
 
 export function makeP2(): Poster {
   let A: Layer | null = null; // 字(輪郭と小組み)
-  let B: Layer | null = null; // 描き終えた黒い字画
   let T: Layer | null = null; // 毎コマの合成
   const strokes: Stroke[] = [];
   const act = new Map<number, Stroke>();
+
+  // 黒い字画の合計が決まった長さを超えたら、古い端から巻き取る
+  function wind(k: Kit) {
+    reel([...strokes, ...act.values()], keepLen(k), act.size);
+    for (let i = strokes.length - 1; i >= 0; i--) if (strokes[i].pts.length < 2) strokes.splice(i, 1);
+  }
 
   // 幅の広いペン先で引いた形: 点ごとに、決まった向きのペン先の両端を結ぶ
   function nib(c: CanvasRenderingContext2D, s: Stroke) {
@@ -64,7 +69,6 @@ export function makeP2(): Poster {
     ],
     layout(k) {
       A = k.layer();
-      B = k.layer();
       T = k.layer();
       const c = A.c;
       const { W, H } = k;
@@ -105,18 +109,16 @@ export function makeP2(): Poster {
             ];
         SMALL.forEach((lines, i) => lines.forEach((ln, j) => c.fillText(ln, spots[i][0] * W, spots[i][1] * H + j * fs * 1.1)));
       }
-      B.c.fillStyle = INK;
-      for (const s of strokes) nib(B.c, s);
     },
     render(k) {
-      if (!A || !B || !T) return false;
+      if (!A || !T) return false;
       const c = k.ctx, t = T.c, { W, H } = k;
       t.save();
       t.setTransform(1, 0, 0, 1, 0, 0);
       t.clearRect(0, 0, T.cv.width, T.cv.height);
       t.restore();
-      t.drawImage(B.cv, 0, 0, W, H);
       t.fillStyle = INK;
+      for (const s of strokes) nib(t, s);
       for (const s of act.values()) nib(t, s);
       // 墨どうしは打ち消し合う: 黒い字画の中では、字の輪郭が白く残る
       t.globalCompositeOperation = 'xor';
@@ -132,28 +134,20 @@ export function makeP2(): Poster {
       const ang = (-(28 + 22 * k.rnd()) * Math.PI) / 180;
       act.set(id, { pts: [p], ang, L });
     },
-    move(_k, id, pts) {
+    move(k, id, pts) {
       const s = act.get(id);
-      if (s) s.pts.push(...pts);
+      if (!s) return;
+      s.pts.push(...pts);
+      wind(k);
     },
-    up(_k, id, p) {
+    up(k, id, p) {
       const s = act.get(id);
       if (!s) return;
       act.delete(id);
       s.pts.push(p);
       if (s.pts.length < 3) s.pts.push({ x: p.x + 0.5, y: p.y + 0.5, t: p.t });
       strokes.push(s);
-      if (B) {
-        B.c.fillStyle = INK;
-        if (strokes.length > KEEP) {
-          while (strokes.length > KEEP) strokes.shift();
-          B.c.save();
-          B.c.setTransform(1, 0, 0, 1, 0, 0);
-          B.c.clearRect(0, 0, B.cv.width, B.cv.height);
-          B.c.restore();
-          for (const q of strokes) nib(B.c, q);
-        } else nib(B.c, s);
-      }
+      wind(k);
     },
   };
 }

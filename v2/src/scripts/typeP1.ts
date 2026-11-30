@@ -2,7 +2,9 @@
 // 指が字の上を通るたびに、その字だけが別の書体に描き替わる。同じ字をもう一度通ると、次の書体へ。
 // 四隅は平明な字、上下の組は階段状の輪郭の字(Silkscreen を輪郭で)、中央は三段の階段に組んだ輪郭の明朝(Libre Caslon)。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。どれも SIL OFL)。
-import { INK, KEEP, PAPER, fitSize, type Kit, type Poster, type Pt } from './typeKit';
+import { INK, PAPER, fitSize, type Kit, type Poster, type Pt } from './typeKit';
+
+const KEEP_HITS = 8; // 替わったまま残る字の数(これより古い字から、元の書体に戻る)
 
 type Face = { family: string; weight: number; style?: string; scale: number; mode: 'stroke' | 'fill' };
 const SILK: Face = { family: 'KSilk', weight: 400, scale: 1, mode: 'stroke' };
@@ -25,8 +27,8 @@ type Cell = { ch: string; x: number; y: number; w: number; size: number; asc: nu
 
 export function makeP1(): Poster {
   let cells: Cell[] = [];
-  const last = new Map<number, { x: number; y: number; cell: number; list: number[] }>();
-  const marks: number[][] = []; // なぞった回ごとの、替えた字
+  const last = new Map<number, { x: number; y: number; cell: number }>();
+  const hits: number[] = []; // 替えた字(古い順)
 
   function addRow(k: Kit, text: string, face: Face, size: number, x: number, y: number, align: 'l' | 'r' | 'c', track = 0) {
     const c = k.ctx;
@@ -56,7 +58,7 @@ export function makeP1(): Poster {
     ],
     layout(k) {
       cells = [];
-      marks.length = 0;
+      hits.length = 0;
       const { W, H, m } = k;
       const c = k.ctx;
       const span = W - 2 * m;
@@ -116,17 +118,7 @@ export function makeP1(): Poster {
       return false;
     },
     down(k, id, p) {
-      const list: number[] = [];
-      marks.push(list);
-      while (marks.length > KEEP) {
-        for (const j of marks.shift()!) {
-          if (cells[j] && !marks.some((m) => m.includes(j))) {
-            cells[j].face = cells[j].base;
-            cells[j].k = -1;
-          }
-        }
-      }
-      last.set(id, { x: p.x, y: p.y, cell: -1, list });
+      last.set(id, { x: p.x, y: p.y, cell: -1 });
       this.move!(k, id, [p]);
     },
     move(k, id, pts) {
@@ -151,7 +143,14 @@ export function makeP1(): Poster {
               const e = cells[hit];
               e.k = e.k < 0 ? Math.floor(k.rnd() * SWAPS.length) : (e.k + 1) % SWAPS.length;
               e.face = SWAPS[e.k];
-              if (!s.list.includes(hit)) s.list.push(hit);
+              hits.push(hit);
+              while (hits.length > KEEP_HITS) {
+                const j = hits.shift()!;
+                if (cells[j] && !hits.includes(j)) {
+                  cells[j].face = cells[j].base;
+                  cells[j].k = -1;
+                }
+              }
             }
           }
         }

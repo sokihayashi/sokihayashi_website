@@ -4,8 +4,37 @@
 
 export const PAPER = '#f4f1ea';
 export const INK = '#000';
-// 残す跡の数: これを超えると、古い跡から消えて、字が元に戻る(ヒーローの帯が、古い所から巻き取られるのと同じ規則)
+// 跡の残り方(ヒーローの帯が、古い所から巻き取られるのと同じ規則):
+// 線で残る跡は、合計の長さが keepLen を超えると、描いているそばから古い端が巻き取られ、字が元に戻る。
+// 形で残る跡(P3 の細線と墨、P6 の透明体、P9 の区画)は、KEEP 個を超えると古いものから消える。
 export const KEEP = 3;
+export const keepLen = (k: { W: number; H: number }) => 1.2 * (k.W + k.H);
+// 古い端から、合計が budget に収まるまで削る。items は古い順。最後の keepLast 本(いま描いている線)は、短くなっても残す。
+// 削った長さは cut に足す(波の位置を、削っても動かさないため)。変わったら true。点が 2 つ未満になった線は、呼んだ側が捨てる
+export function reel(items: { pts: Pt[]; cut?: number }[], budget: number, keepLast = 0): boolean {
+  let total = 0;
+  for (const it of items) for (let i = 1; i < it.pts.length; i++) total += Math.hypot(it.pts[i].x - it.pts[i - 1].x, it.pts[i].y - it.pts[i - 1].y);
+  let over = total - budget;
+  if (over <= 0) return false;
+  for (let n = 0; n < items.length && over > 0; n++) {
+    const it = items[n], p = it.pts;
+    const min = n >= items.length - keepLast ? 2 : 1; // 描いている線は、2点は残す
+    while (over > 0 && p.length > min) {
+      const d = Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y);
+      if (d <= over || p.length === 2 && min === 1) {
+        p.shift();
+        over -= d;
+        it.cut = (it.cut ?? 0) + d;
+      } else {
+        const f = over / d;
+        p[0] = { x: p[0].x + (p[1].x - p[0].x) * f, y: p[0].y + (p[1].y - p[0].y) * f, t: p[0].t + (p[1].t - p[0].t) * f };
+        it.cut = (it.cut ?? 0) + over;
+        over = 0;
+      }
+    }
+  }
+  return true;
+}
 
 export type Pt = { x: number; y: number; t: number };
 export type FontSpec = { family: string; file: string; weight?: string; style?: string; vars?: string };
@@ -186,7 +215,8 @@ export interface PosterLayer {
   move(id: number, pts: Pt[]): void;
   up(id: number, p: Pt): void;
   tick(now: number): boolean; // 描き直したら true
-  reset(): void; // 描いたものを消して、最初の版面に戻す
+  reset(): void; // 描いたものを消して、最初の版面に戻す(触れている指は、そこから描き続ける)
+  touched(): boolean; // 最後に戻してから、指が触れたか
   dispose(): void;
 }
 
@@ -221,7 +251,8 @@ export function createLayer(canvas: HTMLCanvasElement, base: string, make: () =>
     },
     rnd: rr,
   };
-  const live = new Set<number>();
+  const live = new Map<number, Pt>(); // 触れている指と、その最後の位置
+  let touched = false;
   loadFonts(base, poster.fonts).then(() => {
     if (!alive) return;
     k.ready = true;
@@ -244,13 +275,15 @@ export function createLayer(canvas: HTMLCanvasElement, base: string, make: () =>
     },
     down(id, p) {
       if (!k.ready || live.size >= 2) return false;
-      live.add(id);
+      live.set(id, p);
+      touched = true;
       poster.down?.(k, id, p);
       kick();
       return true;
     },
     move(id, pts) {
       if (!live.has(id)) return;
+      if (pts.length) live.set(id, pts[pts.length - 1]);
       poster.move?.(k, id, pts);
       kick();
     },
@@ -268,11 +301,15 @@ export function createLayer(canvas: HTMLCanvasElement, base: string, make: () =>
       return true;
     },
     reset() {
-      live.clear();
       poster = make();
-      if (k.ready) poster.layout(k);
+      touched = live.size > 0;
+      if (k.ready) {
+        poster.layout(k);
+        for (const [id, p] of live) poster.down?.(k, id, p);
+      }
       kick();
     },
+    touched: () => touched,
     dispose() {
       alive = false;
     },

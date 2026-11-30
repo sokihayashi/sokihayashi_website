@@ -6,7 +6,7 @@
 // 速くなぞると細く切れる(縦になぞれば縦画が1本だけ欠ける)。ゆっくりなぞると太く裂ける(行に沿えば一語が長く裂ける)。
 // 押したままにすると、星形の輪郭がその場で膨らむ。波の細かさと振れ幅は行ごとに違う(P5 で行ごとに波が違うのと同じ)。
 
-import { KEEP, mountPoster, type Kit, type Layer, type Poster } from './typeKit';
+import { keepLen, mountPoster, type Kit, type Layer, type Poster } from './typeKit';
 
 const PAPER = '#f4f1ea';
 const INK = '#000';
@@ -93,6 +93,7 @@ class Band {
   private rs: number[] = [];
   private st = { acc: 0, cr: 0, px: 0, py: 0 };
   private done = 0;
+  private head = 0; // 巻き取った標本の数(古い端から)
   private v = 0.45;
   private lt = 0;
   private wT: Wave;
@@ -176,21 +177,30 @@ class Band {
       this.done++;
     }
   }
+  // 残っている長さ(標本は ds ごと)
+  len(): number {
+    return (this.xs.length - this.head) * this.P.ds;
+  }
+  // 古い端から、長さ d だけ巻き取る(少なくとも min だけは残す)。巻き取れた長さを返す
+  trim(d: number, min = 0): number {
+    const n = Math.max(0, Math.min(Math.round(d / this.P.ds), this.xs.length - this.head - Math.ceil(min / this.P.ds)));
+    this.head += n;
+    return n * this.P.ds;
+  }
   shape(): Shape {
-    // 確定した標本に、まだ確定していない末尾を足して形を作る
-    let X = this.xs, Y = this.ys, R = this.rs;
+    // 巻き取った所を除き、確定した標本に、まだ確定していない末尾を足して形を作る
+    const X = this.xs.slice(this.head), Y = this.ys.slice(this.head), R = this.rs.slice(this.head);
     if (this.done + 1 < this.rx.length) {
-      X = X.slice();
-      Y = Y.slice();
-      R = R.slice();
       const st = { ...this.st };
       for (let i = this.done; i + 1 < this.rx.length; i++) this.seg(i, st, X, Y, R);
     }
-    return this.geom(X, Y, R);
+    return this.geom(X, Y, R, this.head);
   }
-  private geom(X: number[], Y: number[], R: number[]): Shape {
+  // k0: 巻き取った標本の数。波は標本の通し番号で引くので、巻き取っても残りの形は動かない
+  private geom(X: number[], Y: number[], R: number[], k0: number): Shape {
     const P = this.P;
     const n = X.length;
+    if (n < 2) return { fill: new Float32Array(0), lines: [] };
     const NX = new Float32Array(n), NY = new Float32Array(n);
     const h = 4;
     for (let k = 0; k < n; k++) {
@@ -205,18 +215,18 @@ class Band {
       NX[k] = -ty / l;
       NY[k] = tx / l;
     }
-    const pmAt = (k: number) => P.voice(Y[Math.min(k, n - 1)]).pm;
+    const pmAt = (k: number) => P.voice(Y[Math.max(0, Math.min(k - k0, n - 1))]).pm;
     const perE = (k: number) => (P.perE * pmAt(k)) / P.ds;
     const perC = (k: number) => (P.perC * pmAt(k)) / P.ds;
     const offT = new Float32Array(n), offB = new Float32Array(n), A = new Float32Array(n), V = new Float32Array(n);
     const perV = () => (P.cap * 2.2) / P.ds;
     for (let k = 0; k < n; k++) {
       const vc = P.voice(Y[k]);
-      V[k] = clamp(Math.exp(0.55 * this.wV.at(k, perV)), 0.3, 2.4);
+      V[k] = clamp(Math.exp(0.55 * this.wV.at(k + k0, perV)), 0.3, 2.4);
       const rk = R[k] * clamp(0.35 + 0.65 * V[k], 0.4, 1.5); // 静かな所では帯も細る
       A[k] = (P.ampE + 0.25 * R[k]) * vc.am * V[k];
-      offT[k] = rk + A[k] * Math.max(0.04, 0.72 + 0.48 * this.wT.at(k, perE));
-      offB[k] = rk + A[k] * Math.max(0.04, 0.72 + 0.48 * this.wB.at(k, perE));
+      offT[k] = rk + A[k] * Math.max(0.04, 0.72 + 0.48 * this.wT.at(k + k0, perE));
+      offB[k] = rk + A[k] * Math.max(0.04, 0.72 + 0.48 * this.wB.at(k + k0, perE));
     }
     const pts: number[] = [];
     for (let k = 0; k < n; k++) pts.push(X[k] + NX[k] * offT[k], Y[k] + NY[k] * offT[k]);
@@ -245,7 +255,7 @@ class Band {
       const s = k * P.ds;
       const env = smooth(0, 10, s) * smooth(0, 10, len - s);
       const amp = (R[k] * clamp(0.35 + 0.65 * V[k], 0.4, 1.5) + 0.55 * A[k]) * 0.92 * env * clamp((V[k] - 0.35) / 1.0, 0.08, 1);
-      const w = clamp(this.wC.at(k, perC), -1.7, 1.7) / 1.7;
+      const w = clamp(this.wC.at(k + k0, perC), -1.7, 1.7) / 1.7;
       tr.push(X[k] + NX[k] * amp * w, Y[k] + NY[k] * amp * w);
     }
     const fill = new Float32Array(pts);
@@ -315,12 +325,13 @@ function tracePath(c: CanvasRenderingContext2D, p: Float32Array, closed: boolean
 }
 
 export function makeP5(): Poster {
-  let T: Layer | null = null; // 字(指が通った所は抜ける)
-  let Ln: Layer | null = null; // 描き終えた輪郭と波の線
+  let T: Layer | null = null; // 字(組んだまま。跡は、毎回この上に重ねる)
   let W = 0, H = 0;
   let rows: Row[] = [];
   let fs = 0, adv = 0, margin = 0;
-  const strokes: Shape[] = [];
+  // 残っている跡(古い順)。帯は古い端から巻き取られ、星形は丸ごと消える
+  type Item = { band: Band | null; shape: Shape; len: number };
+  const items: Item[] = [];
   let P: Params = makeParams(60);
   let seedN = (Math.floor(Math.random() * 1e6) | 1) >>> 0;
 
@@ -407,76 +418,67 @@ export function makeP5(): Poster {
     for (const l of s.lines) tracePath(c, l.p, l.closed);
     c.stroke();
   }
-  function apply(s: Shape) {
-    if (!T || !Ln) return;
-    T.c.save();
-    T.c.globalCompositeOperation = 'destination-out';
-    T.c.beginPath();
-    tracePath(T.c, s.fill, true);
-    T.c.fill('nonzero');
-    T.c.restore();
-    strokeShape(Ln.c, s);
-  }
-  let kit: Kit | null = null;
-  function rebuild() {
-    if (!T || !Ln || !kit) return;
-    for (const L of [T, Ln]) {
-      L.c.save();
-      L.c.setTransform(1, 0, 0, 1, 0, 0);
-      L.c.clearRect(0, 0, L.cv.width, L.cv.height);
-      L.c.restore();
-    }
-    drawType(kit);
-    for (const s of strokes) apply(s);
-  }
-  const commit = (s: Shape) => {
-    strokes.push(s);
-    if (strokes.length > KEEP) {
-      // 古い跡から消す(字が元に戻る)
-      while (strokes.length > KEEP) strokes.shift();
-      rebuild();
-    } else apply(s);
-  };
 
   type Ptr = { x0: number; y0: number; t0: number; seed: number; burst: Burst; band: Band | null };
   const ptrs = new Map<number, Ptr>();
   const burstR = (ms: number) => P.cap * (0.14 + 1.36 * (1 - Math.exp(-ms / 1200)));
+  const addBurst = (p: Ptr, ms: number) => {
+    const R = burstR(ms);
+    items.push({ band: null, shape: p.burst.shape(P, R), len: 4 * R });
+  };
+  // 跡の合計が決まった長さを超えたら、古い端から巻き取る(描いている線も、それだけで超えたら、後ろから消えていく)
+  function reelIn() {
+    let total = 0;
+    for (const it of items) total += it.len;
+    for (const p of ptrs.values()) if (p.band) total += p.band.len();
+    let over = total - keepLen({ W, H });
+    while (over > 0 && items.length) {
+      const it = items[0];
+      if (!it.band || it.len <= over + 12) {
+        over -= it.len;
+        items.shift();
+      } else {
+        const d = it.band.trim(over);
+        it.len -= d;
+        it.shape = it.band.shape();
+        over = 0;
+      }
+    }
+    for (const p of ptrs.values()) if (p.band && over > 0) over -= p.band.trim(over, 12);
+  }
 
   return {
     fonts: [{ family: FAMILY, file: 'ibm-plex-mono-latin-300-normal.woff2', weight: '300' }],
     layout(k) {
-      kit = k;
       W = k.W;
       H = k.H;
       T = k.layer();
-      Ln = k.layer();
       layoutRows(T.c);
       drawType(k);
-      for (const s of strokes) apply(s);
     },
     render(k, now) {
-      if (!T || !Ln) return false;
+      if (!T) return false;
       const c = k.ctx;
-      const act: Shape[] = [];
+      const shapes: Shape[] = items.map((it) => it.shape);
       let growing = false;
       for (const p of ptrs.values()) {
-        if (p.band) act.push(p.band.shape());
+        if (p.band) shapes.push(p.band.shape());
         else if (now - p.t0 > 110) {
-          act.push(p.burst.shape(P, burstR(now - p.t0)));
+          shapes.push(p.burst.shape(P, burstR(now - p.t0)));
           growing = true;
         } else growing = true;
       }
       c.fillStyle = PAPER;
       c.fillRect(0, 0, W, H);
       c.drawImage(T.cv, 0, 0, W, H);
-      if (act.length) {
+      if (shapes.length) {
+        // 跡の内側は、字画が抜ける。そのあと、すべての輪郭と波の線を引く
         c.fillStyle = PAPER;
         c.beginPath();
-        for (const s of act) tracePath(c, s.fill, true);
+        for (const s of shapes) tracePath(c, s.fill, true);
         c.fill('nonzero');
+        for (const s of shapes) strokeShape(c, s);
       }
-      c.drawImage(Ln.cv, 0, 0, W, H);
-      for (const s of act) strokeShape(c, s);
       return growing;
     },
     down(_k, id, p) {
@@ -489,12 +491,13 @@ export function makeP5(): Poster {
       for (const q of pts) {
         if (!p.band) {
           if (Math.hypot(q.x - p.x0, q.y - p.y0) > 7) {
-            if (q.t - p.t0 > HOLD_MS) commit(p.burst.shape(P, burstR(q.t - p.t0)));
+            if (q.t - p.t0 > HOLD_MS) addBurst(p, q.t - p.t0);
             p.band = new Band(P, p.seed, p.x0, p.y0, p.t0);
             p.band.add(q.x, q.y, q.t);
           }
         } else p.band.add(q.x, q.y, q.t);
       }
+      reelIn();
     },
     up(_k, id, q) {
       const p = ptrs.get(id);
@@ -503,8 +506,9 @@ export function makeP5(): Poster {
       if (p.band) {
         p.band.add(q.x, q.y, q.t);
         p.band.finish();
-        commit(p.band.shape());
-      } else commit(p.burst.shape(P, burstR(q.t - p.t0)));
+        items.push({ band: p.band, shape: p.band.shape(), len: p.band.len() });
+      } else addBurst(p, q.t - p.t0);
+      reelIn();
     },
   };
 }
