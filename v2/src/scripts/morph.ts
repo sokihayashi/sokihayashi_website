@@ -4499,6 +4499,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.activeTexture(gl!.TEXTURE0);
     tubeOk = true;
   };
+  const TUBE_TYPE = false; // 2026-11-30 本人「ヒモは文字なくていいや」: 管に字は刷らない(仕組みは残してある)
   const TUBE_FIT = 2.0, TUBE_FLIP = false; // 字の横の詰め具合(大きいほど、管に沿って細長い字が多く並ぶ)と、上下の向き
   // 紙の置き場所: 上はヘッダーの下から、下は送りの帯の上まで(指が届く範囲と、字の範囲をそろえる)
   const tplPt = (e: PointerEvent, r: DOMRect) => ({ x: e.clientX - r.left, y: e.clientY - r.top - tplTop, t: e.timeStamp });
@@ -5758,6 +5759,15 @@ export function mountMorph(root: HTMLElement) {
   let downT = 0;
   let strayed = 0; // 押してから、指がどれだけ動いたか
   let waitMove = false;
+  // パソコン(マウス): 押さずに動かすだけで描く(2026-11-30 本人「マウスの動きをメインにしちゃっていいよ」。以前は、押したまま動かす時だけ描いた)。
+  // 動かし始めた所が線の始まり。0.4秒止めるか、外へ出ると、その線は終わる。押す(クリック)は、今まで通りタップとして働く
+  let hov = false, hovT = 0, hovId = -1, hovX = 0, hovY = 0;
+  const hovEnd = () => {
+    if (!hov) return;
+    hov = false;
+    if (drawing) { drawing = false; stroke = false; idle = 0.9; }
+    tpl?.up(hovId, { x: hovX, y: hovY - tplTop, t: performance.now() });
+  };
   // 押した瞬間(タップ・クリック。2026-11-28 本人「歪むだけなの残念。クリックやタップも使ってもっと動かせそう」):
   // 押した所と時刻を4つまで覚え、芽の衝撃の輪・植物(しなり・綿毛)・銀河の光が使う。クラドニの間は「板を叩く」: 押した所で次の鳴り方が決まり、砂が跳ねる
   const shk = new Float32Array(16);
@@ -5774,6 +5784,7 @@ export function mountMorph(root: HTMLElement) {
     }
   };
   function onDown(e: PointerEvent) {
+    hovEnd(); // マウスで描いている途中に押したら、線を終えて、ふつうの押す操作へ
     if (isUI(e.target) || (e.pointerType === 'mouse' && e.button !== 0)) return;
     if (three && e.pointerType === 'touch' && (e.clientX < 20 || e.clientX > window.innerWidth - 20)) return; // 画面の左右の端(戻る操作)は描かない
     if (e.pointerType === 'touch' && inNav(e.clientY)) return; // 下端の帯は送り(描かない)
@@ -5815,6 +5826,17 @@ export function mountMorph(root: HTMLElement) {
     const r = root.getBoundingClientRect();
     ptX = e.clientX - r.left;
     ptY = e.clientY - r.top;
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      if (!drawing && !hov && !isUI(e.target) && !panelOpen && !openOn) {
+        hov = true; hovId = e.pointerId;
+        penX = ptX; penY = ptY; lastPX = ptX; lastPY = ptY;
+        downX = ptX; downY = ptY; downT = now; strayed = 9; // 9: 押しただけ(タップ・長押し)とは数えない
+        drawing = true; auto = false; over = 1; waitMove = false;
+        if (devCanDraw()) begin(penX, penY);
+        tpl?.down(e.pointerId, tplPt(e, r));
+      }
+      if (hov) { hovT = now; hovX = ptX; hovY = ptY; }
+    }
     if (tpl) { const cl = (e.getCoalescedEvents && e.getCoalescedEvents()) || []; tpl.move(e.pointerId, (cl.length ? cl : [e]).map((q) => tplPt(q, r))); }
     if (e.pointerType === 'mouse') over = 1;
     ptrMouse = e.pointerType === 'mouse';
@@ -5839,6 +5861,7 @@ export function mountMorph(root: HTMLElement) {
     }
   }
   function onLeave(e: PointerEvent) {
+    if (e.pointerType === 'mouse') hovEnd();
     if (e.pointerType === 'mouse' && !drawing) over = 0;
   }
   root.addEventListener('pointerdown', onDown);
@@ -6000,6 +6023,7 @@ export function mountMorph(root: HTMLElement) {
     raf = requestAnimationFrame(tick);
     const dt = Math.min(0.05, Math.max(0.001, (t - last) / 1000));
     gDt = dt;
+    if (hov && now - hovT > 0.4) hovEnd();
     last = t;
     now = (t - t0) / 1000;
     // LP: 送りの進み。送りきったら絵を止める(上へ戻すと、同じ秒から続く)
@@ -6517,7 +6541,7 @@ export function mountMorph(root: HTMLElement) {
         tplBot = lpSec && !NAV_FLICK ? navZone() : 0;
         tpl.resize(vw, Math.max(1, vh - tplTop - tplBot), Math.min(window.devicePixelRatio || 1, 2));
       }
-      if (tplMix && !tubeOk && tpl.k.ready) tubeRender(); // 書体が届いたら、管の字を刷る
+      if (TUBE_TYPE && tplMix && !tubeOk && tpl.k.ready) tubeRender(); // 書体が届いたら、管の字を刷る
       const tplUp = (unit: number, tex: WebGLTexture | null) => {
         gl!.activeTexture(unit); gl!.bindTexture(gl!.TEXTURE_2D, tex);
         gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA, gl!.RGBA, gl!.UNSIGNED_BYTE, tpl!.canvas);
