@@ -110,6 +110,7 @@ uniform vec4 uLn;            // 機材(線の磨き): 効かせるか / 線の�
 uniform float uRingOld;      // 1 = 4次元の輪を、2026-11-30 の作り直しの前の見え方(d4DTiger)で(?ring=old)
 uniform vec4 uCut4;          // 4次元の輪(切り口): 切る面の位置(4つめの軸の向きへ)/ 切る向き(x–w の面の角)/ 切る向き(y–w の面の角)/ 切る向き(z–w の面の角)
 uniform vec4 uCut4V;         // 4次元の輪(切り口): 大きさ(px / 単位)/ 見下ろす角 / 画面の中での傾き / 横を向く角
+uniform vec4 uTubeF;         // 管(2026-11-30): 指の位置で 縄の よりが変わる。巻きの位相の ずれ(rad)/ 巻きの半径の倍率(ゆるむ・締まる)/ 1 = 以前の反応(?tube=old。指の跡で粒が押される)/ -
 uniform float uGalOld;       // 1 = 銀河を、2026-11-30 の作り直しの前の見え方(粒の もや)で(?gal=old)
 uniform vec4 uGalV;          // 銀河(線の版): 画面の中での傾き rad / 大きさ px / 横のずれ px / 縦のずれ px
 uniform vec4 uCut4O;         // 4次元の輪(切り口): 画面の中の ずれ(px。x, y)/ - / -
@@ -2857,10 +2858,10 @@ vec3 dStrandX(int k, float u, float v, float r, float S4){
   vec3 T = normalize(C1 - C0 + vec3(1e-5));
   vec3 Nn = dKnotP(normalize(h + n4 * 0.05), S4) - C;
   vec3 N = normalize(Nn - dot(Nn, T) * T + vec3(1e-6)), B = cross(T, N);
-  float Rw = S4 * 0.24, ph = 6.0 * u + 2.0943951 * float(k); // 芯のまわりに 6 回巻く(ゆるく。管どうしの間に白い隙間が残る)
+  float Rw = S4 * 0.24 * uTubeF.y, ph = 6.0 * u + 2.0943951 * float(k) + uTubeF.x; // 芯のまわりに 6 回巻く(ゆるく。管どうしの間に白い隙間が残る)。2026-11-30: 指の横の位置で 3本が芯のまわりを回り(よりが送られ、上下の重なりが入れ替わる)、縦の位置で よりが ゆるむ・締まる
   vec3 S = C + Rw * (cos(ph) * N + sin(ph) * B);
   // 管の断面: 管の向き(巻いた線の接線)に垂直な円
-  float ph1 = 6.0 * (u + 0.01) + 2.0943951 * float(k);
+  float ph1 = 6.0 * (u + 0.01) + 2.0943951 * float(k) + uTubeF.x;
   vec3 C2 = dKnotP(dKnot4(u + 0.01), S4);
   vec3 S1 = C2 + Rw * (cos(ph1) * N + sin(ph1) * B);
   vec3 Ts = normalize(S1 - S + vec3(1e-5));
@@ -3850,10 +3851,10 @@ O sDev(){
   else if (tt < 49.0) { // 2026-11-28(監査: 迷路の粒が管へ飛ぶ途中が、点の散らばりに見えた): 迷路から管へは切り、管は 何もない所から 伸びていく(まだ伸びていない所の粒は出さない)
     A = dTubes(tt); B = A; float gr = dsm(45.5, 48.4, tt) * 1.15;
     if (gr < dvTu) { A.hs = vec2(0.0); B.hs = vec2(0.0); }
-    push = 0.0; wk = 0.5; wr = 80.0;
+    push = 0.0; wk = 0.5 * uTubeF.z; wr = 80.0; // 2026-11-30: 指の跡で粒が押される(歪む)のは やめた(?tube=old で以前のまま)
   }
-  else if (tt < 52.0) { A = dTubes(tt); B = A; push = 0.0; wk = 0.5; wr = 80.0; }
-  else if (tt < 55.0) { A = dTubes(tt); B = dGal(tt); b = step(53.5, tt); push = 0.0; wk = 0.6 * b; wr = 90.0; } // 2026-11-28 本人「縄から宇宙につながる所が無理やり」: 管 → 銀河は、拍で切る(刷りの反転が戻る 61.5秒と同時)
+  else if (tt < 52.0) { A = dTubes(tt); B = A; push = 0.0; wk = 0.5 * uTubeF.z; wr = 80.0; }
+  else if (tt < 55.0) { A = dTubes(tt); B = dGal(tt); b = step(53.5, tt); push = 0.0; wk = 0.6 * b * uGalOld; wr = 90.0; } // 2026-11-28 本人「縄から宇宙につながる所が無理やり」: 管 → 銀河は、拍で切る(刷りの反転が戻る 61.5秒と同時)
   else if (tt < 64.0) { A = dGal(tt); B = A; push = 0.0; wk = 0.7 * uGalOld; wr = 100.0; }
   else if (tt < 64.0) { A = dGal(tt); B = A; push = 0.0; wk = 0.7 * uGalOld; wr = 100.0; }
   else if (tt < 67.0) { // 2026-11-28(監査: 束の線が円へ飛ぶ途中が、乱れた線の交差に見えた): 銀河 → 網は、刷りの反転(72秒)で切る。網は、大きな円から先に、その場に現れる(飛ばない)
@@ -6421,6 +6422,9 @@ export function mountMorph(root: HTMLElement) {
   const kmArr = new Float32Array(32);
   let kOff: Cx = [0, 0], kFlowS = 0, kFlowV = 0.16;
   // 2026-11-30 クライン(模様の版。既定): 画素ごとに群のタイルを求めて白黒に塗る(KP_FS)。?klein=old で 粒で潜る版、?klein=sphere で球
+  const TUBE_OLD = new URLSearchParams(location.search).get('tube') === 'old'; // 確認用: 管の 指への反応を 以前のまま(指の跡で粒が押される)
+  const uTubeFL = U('uTubeF');
+  let tbTw = 0, tbLo = 0;
   const GASK_PREV = new URLSearchParams(location.search).get('gask') === 'prev'; // 確認用: 網の 指への反応を 2026-11-30 の入れ替えの前に(指の跡で輪が曲がる)。?gask=old は それより前の 流れ込む網
   const uGkFL = U('uGkF');
   let gkCrk = 0, gkTapS: [number, number, number, number] | null = null;
@@ -7546,6 +7550,11 @@ export function mountMorph(root: HTMLElement) {
       gl!.uniform1f(u.objOn, devOn && objReady ? 1 : 0);
       gl!.uniform1f(u.ring4, RING4 ? 1 : 0);
       gl!.uniform1f(u.kOld, KLEIN_OLD ? 1 : KLEIN_PAT ? 2 : 0);
+      { // 管: 指・マウスの横の位置 = よりの位相(左右の端で ±半回り)、縦の位置 = よりの ゆるさ(上で ゆるみ、下で締まる)。離すと もとの縄へ戻る
+        const on = !TUBE_OLD && devOn && dtl >= 54 && dtl < 61.6 ? fingOn : 0, kt = 1 - Math.exp(-dt / 0.18);
+        tbTw += ((fingX / Math.max(1, vw) - 0.5) * 2 * Math.PI * on - tbTw) * kt; tbLo += ((0.5 - fingY / Math.max(1, vh)) * 0.95 * on - tbLo) * kt;
+        gl!.uniform4f(uTubeFL, tbTw, Math.exp(tbLo), TUBE_OLD ? 1 : 0, 0);
+      }
       { const port = vw < vh; gl!.uniform1f(uGalOldL, GAL_OLD ? 1 : 0); gl!.uniform4f(uGalVL, port ? GLP.rollP : GLP.rollL, port ? Math.min(vw, vh * 0.462) * 0.95 * GLP.kP : vw * GLP.kL, (port ? GLP.oxP : GLP.oxL) * vw, (port ? GLP.oyP : GLP.oyL) * vh); }
       // クライン(模様の版): 群の生成元 t = ta + i·tb と、渦の中心・寄り・帯の深さ。触らない間は 時刻だけで決まる(止めても同じ絵)。
       // 指・マウスがある間は、その位置が t(横 = ねじれ、縦 = 境への近さ。上ほど太く単純、下ほど込み入る)。タップ = 渦の中心が そこへ移り、帯の白黒が入れ替わる
