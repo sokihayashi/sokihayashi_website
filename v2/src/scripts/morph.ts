@@ -4352,6 +4352,9 @@ uniform vec4 uCarL;  // 機材(作り直し): 灯り(x, y。実画素・下が�
 uniform vec4 uCarW;  // 機材(作り直し): 入れ替えの帯(起点 x, y。実画素・下が原点 / 帯の半分の幅(実画素)/ 出すか)
 uniform float uKPat; // クライン(模様の版): 光のにじみを止める度合い(白と黒の硬い境を ぼかさない)
 uniform float uLPn;  // LP: 送っている間は、版や反転をかけず、そのままの絵へ寄せる(枠線を、下の HTML の線と同じ色で見せる)
+// 軽量化(2026-11-30): まわりの明るさの上限・下限を 8画素の升ごとに持つ小さな絵。にじみ・きらめき・外の輪郭は、まわりに しきい値を超える画素が無ければ 結果が 0 と決まっているので、読み出しを飛ばす(結果は同じ)
+uniform sampler2D uMax; // r: まわりの明るさ(輝度)の上限 / g: まわりの明るさ(rgb の平均)の上限 / b: 同じく下限。上限は切り上げ、下限は切り捨ててある
+uniform vec2 uMaxOn;    // x: 使うか(0 なら 飛ばさない)/ y: 確認用(?postdbg=1): 読み出しを行った所を色で出す(赤 = にじみ, 緑 = きらめき, 青 = 外の輪郭)
 in vec2 vUv;
 out vec4 o;
 float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -4565,7 +4568,10 @@ void main(){
   c.r = mix(c.r, texture(uImg, vUv + vec2(px.x * sh, 0.0)).r, dg);
   c.b = mix(c.b, texture(uImg, vUv - vec2(px.x * sh, 0.0)).b, dg);
   c *= 1.0 - dg * 0.07 * (0.5 + 0.5 * sin(gl_FragCoord.y * 3.14159 * 0.5));
-  if (uCarO.x > 0.001) c = max(c, vec3(0.925, 0.918, 0.895) * carOut(gl_FragCoord.xy) * uCarO.x); // 機材(線の磨き): 外の輪郭(このあとの刷りの反転・粒は、ほかの線と同じに掛かる)
+  vec3 mxv = uMaxOn.x > 0.5 ? texelFetch(uMax, ivec2(gl_FragCoord.xy) / 8, 0).rgb : vec3(1.0, 1.0, 0.0);
+  vec3 dbgV = vec3(0.0);
+  // 外の輪郭は、まわりの円が ぜんぶ地(平均 < 0.022)か ぜんぶ体(≥ 0.022)なら 0(c は 0 以上なので max(c, 0) = c)。その時は 25回の読み出しを飛ばす
+  if (uCarO.x > 0.001 && mxv.g >= 0.02 && (uCarT > 0.5 || mxv.b <= 0.0245)) { dbgV.b = 1.0; c = max(c, vec3(0.925, 0.918, 0.895) * carOut(gl_FragCoord.xy) * uCarO.x); } // 機材(線の磨き): 外の輪郭(このあとの刷りの反転・粒は、ほかの線と同じに掛かる)
   // アナログ: 粒子、周辺の落ち、黒の浮き、わずかな暖かさ
   float n = h(floor(gl_FragCoord.xy / 1.5) + fract(uTime * 7.0) * 91.0) - 0.5;
   c += n * 0.05 * an * (1.0 - clamp(uGrade.x + uGrade.y + uGrade.z, 0.0, 1.0)); // 立体の版では、下のパートごとの粒に置き換える
@@ -4581,7 +4587,10 @@ void main(){
     float th = mix(0.6, 0.22, g4);
     float R = uRes.y * mix(0.010, 0.016, g4);
     vec3 bl = vec3(0.0), blr = vec3(0.0), wr = vec3(0.0);
-    for (int i = 0; i < 12; i++) {
+    // 軽量化: にじみ(bl・blr)は c3・c4 にしか足されず、g3・g4 が掛かる。g3 = g4 = 0 の時(紙の場面)、掛ける数が 0 の時(クラインの模様)、まわりに しきい値 th を超える画素が無い時は、12回の読み出しを飛ばす(どれも 結果は 0 で同じ)
+    bool blOn = g3 + g4 > 0.0 && 1.0 - uCarO.w * uCarO.x != 0.0 && 1.0 - uKPat != 0.0 && mxv.r >= th - 0.002;
+    if (blOn) dbgV.r = 1.0;
+    if (blOn) for (int i = 0; i < 12; i++) {
       float a = float(i) * 2.39996 + uTime * 0.0;
       float r = (float(i) + 1.0) / 12.0 * R;
       vec3 s = texture(uImg, uv + vec2(cos(a), sin(a)) * r * px).rgb;
@@ -4612,6 +4621,8 @@ void main(){
     c = c * (1.0 - g2 - g3 - g4) + c2 * g2 + c3 * g3 + c4 * g4;
 
     // ---- 粒(グレイン)。パートごとに、粒の大きさ・動き方・色の混ざり方を変える。
+    // 軽量化: 映画の見え方が 1 の間(展開の 1.4秒から先)は、この粒は 0 を掛けて足されるだけなので、計算しない
+    if (uCine < 1.0) {
     vec2 cp = gl_FragCoord.xy / max(uDpr, 1.0); // CSS の画素で
     int fr = int(floor(uTime * 24.0));          // フィルムは毎秒24コマ。粒も24回だけ入れ替わる(60回だとデジタルのノイズに見える)
     float lc = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -4631,6 +4642,7 @@ void main(){
       gr += (vec3(m) + vec3(cg, -cg * 0.4, -cg * 0.6) * 0.18) * (0.075 * grainAmt(lc, 0.0) + 0.011) * g4;
     }
     c += gr * (1.0 - uCine);
+    }
   }
   // 画面のきまり(無限): 画面の中心に、画面そのものを 小さく・回して 何重にも重ねる。光は足し合わせる(黒地なので、奥へ続く入れ子に見える)
   if (uDroste > 0.001) {
@@ -4677,7 +4689,8 @@ void main(){
     c = mix(c, m, uCine);
   }
   // グレア: いちばん明るい所(重なって飽和した光、照らされた面)にだけ、十字の細いきらめき(本人が見せた、クロームのきらめき)
-  if (uGlare > 0.001) {
+  if (uGlare > 0.001 && mxv.r >= mix(0.94, 0.8, uGrade.z) - 0.002) { // 軽量化: まわりに しきい値を超える画素が無ければ、きらめきは 0。24回の読み出しを飛ばす
+    dbgV.g = 1.0;
     float gs = 0.0, hth = mix(0.94, 0.8, uGrade.z); // 4次元(光の線)では、重なった所がきらめく
     for (int k = 1; k <= 6; k++) {
       float d = float(k) * 2.1 * max(uDpr, 1.0);
@@ -4692,6 +4705,42 @@ void main(){
   c = mix(c, vec3(1.0) - c, uInv);
   if (uLPn > 0.0) c = mix(c, texture(uImg, vUv).rgb, uLPn);
   o = vec4(max(c, 0.0), 1.0);
+  if (uMaxOn.y > 0.5) o = vec4(dbgV, 1.0);
+}`;
+
+// 軽量化(2026-11-30): 仕上げの読み出しを飛ばすための、まわりの明るさの上限・下限の絵を作る(8画素の升ごと)
+// 1) 升の中の 64画素の 上限・下限 → 2) 横に広げる → 3) 縦に広げる(にじみ・きらめき・外の輪郭が読みに行く半径ぶん)
+const MAXR_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uImg;
+uniform ivec2 uSz; // もとの絵の大きさ
+out vec4 o;
+void main(){
+  ivec2 b = ivec2(gl_FragCoord.xy) * 8;
+  float ml = 0.0, mm = 0.0, mn = 1.0;
+  for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+    vec3 c = texelFetch(uImg, min(b + ivec2(x, y), uSz - 1), 0).rgb;
+    ml = max(ml, dot(c, vec3(0.2126, 0.7152, 0.0722)));
+    float m = dot(c, vec3(0.3333)); mm = max(mm, m); mn = min(mn, m);
+  }
+  // 8ビットに入れる時、上限は 1段 切り上げ、下限は 1段 切り捨てる(丸めで「超えていない」と見誤らないように)
+  o = vec4(min(1.0, (floor(ml * 255.0) + 1.0) / 255.0), min(1.0, (floor(mm * 255.0) + 1.0) / 255.0), max(0.0, (ceil(mn * 255.0) - 1.0) / 255.0), 1.0);
+}`;
+const MAXD_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uImg;
+uniform ivec2 uSz;  // 小さな絵の大きさ
+uniform ivec3 uDir; // 広げる向き(x, y)と、広げる升の数
+out vec4 o;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 m = vec3(0.0, 0.0, 1.0);
+  for (int i = -8; i <= 8; i++) {
+    if (abs(i) > uDir.z) continue;
+    vec3 s = texelFetch(uImg, clamp(p + uDir.xy * i, ivec2(0), uSz - 1), 0).rgb;
+    m.rg = max(m.rg, s.rg); m.b = min(m.b, s.b);
+  }
+  o = vec4(m, 1.0);
 }`;
 
 // ---- クライン(模様の版 2026-11-30。本人「4次元以降がただ歪むだけ」「動かさなくても強さがある必要」。採点: ぼやけている・15秒ほぼ同じ絵・四辺に触れない)
@@ -5160,6 +5209,17 @@ export function mountMorph(root: HTMLElement) {
   gl.uniform1i(gl.getUniformLocation(floor, 'uShadow'), 3);
   gl.useProgram(post);
   gl.uniform1i(gl.getUniformLocation(post, 'uImg'), 2);
+  // 軽量化(2026-11-30): 仕上げの読み出しを飛ばすための小さな絵(MAXR_FS・MAXD_FS)。?maxskip=0 で使わない(前と同じ読み出し)。?postdbg=1 で、読み出しを行った所を色で見る
+  const mxQs = new URLSearchParams(location.search);
+  const mxR = mxQs.get('maxskip') === '0' ? null : build(FADE_VS, MAXR_FS), mxD = mxR ? build(FADE_VS, MAXD_FS) : null;
+  const MAXSKIP = !!mxR && !!mxD, POSTDBG = mxQs.get('postdbg') === '1';
+  const puMaxOn = gl.getUniformLocation(post, 'uMaxOn');
+  gl.uniform1i(gl.getUniformLocation(post, 'uMax'), 24);
+  const mxU = MAXSKIP ? { rSz: gl.getUniformLocation(mxR!, 'uSz'), dSz: gl.getUniformLocation(mxD!, 'uSz'), dDir: gl.getUniformLocation(mxD!, 'uDir') } : null;
+  if (MAXSKIP) { gl.useProgram(mxR); gl.uniform1i(gl.getUniformLocation(mxR!, 'uImg'), 2); gl.useProgram(mxD); gl.uniform1i(gl.getUniformLocation(mxD!, 'uImg'), 24); gl.useProgram(post); }
+  const mxTex = [gl.createTexture(), gl.createTexture()], mxFbo = [gl.createFramebuffer(), gl.createFramebuffer()];
+  let mxW = 1, mxH = 1;
+  const mxLast = [0, 0, 0, 0, 0, 0]; // 確認用: 直前のコマの 小さな絵を使ったか / 広げた升の数 / 外の輪郭・きらめき・にじみが働いたか / 光の分散の強さ
   const pu = { beat: gl.getUniformLocation(post, 'uBeat'), dark: gl.getUniformLocation(post, 'uDark'), glare: gl.getUniformLocation(post, 'uGlare'), cine: gl.getUniformLocation(post, 'uCine'), sunG: gl.getUniformLocation(post, 'uSunG'), droste: gl.getUniformLocation(post, 'uDroste'), inv: gl.getUniformLocation(post, 'uInv'), boost: gl.getUniformLocation(post, 'uBoost'), dpr: gl.getUniformLocation(post, 'uDpr'), grade: gl.getUniformLocation(post, 'uGrade'), analog: gl.getUniformLocation(post, 'uAnalog'), time: gl.getUniformLocation(post, 'uTime'), res: gl.getUniformLocation(post, 'uRes'), lpn: gl.getUniformLocation(post, 'uLPn'), car: gl.getUniformLocation(post, 'uCar'), carL: gl.getUniformLocation(post, 'uCarL'), carW: gl.getUniformLocation(post, 'uCarW') };
   const fl = { view: gl.getUniformLocation(floor, 'uView'), light: gl.getUniformLocation(floor, 'uLight'), solid: gl.getUniformLocation(floor, 'uSolid') };
   gl.useProgram(fade);
@@ -5979,6 +6039,19 @@ export function mountMorph(root: HTMLElement) {
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, keepFbo);
     gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, keepTex, 0);
     gl!.clear(gl!.COLOR_BUFFER_BIT);
+    // 軽量化: まわりの明るさの上限・下限の小さな絵(8画素の升ごと)。2枚を行き来して広げる
+    mxW = Math.ceil(w / 8); mxH = Math.ceil(h / 8);
+    gl!.activeTexture(gl!.TEXTURE24);
+    for (let i = 0; i < 2; i++) {
+      gl!.bindTexture(gl!.TEXTURE_2D, mxTex[i]);
+      gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA8, mxW, mxH, 0, gl!.RGBA, gl!.UNSIGNED_BYTE, null);
+      for (const p of [gl!.TEXTURE_MIN_FILTER, gl!.TEXTURE_MAG_FILTER]) gl!.texParameteri(gl!.TEXTURE_2D, p, gl!.NEAREST);
+      for (const p of [gl!.TEXTURE_WRAP_S, gl!.TEXTURE_WRAP_T]) gl!.texParameteri(gl!.TEXTURE_2D, p, gl!.CLAMP_TO_EDGE);
+      gl!.bindFramebuffer(gl!.FRAMEBUFFER, mxFbo[i]);
+      gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, mxTex[i], 0);
+    }
+    gl!.activeTexture(gl!.TEXTURE2);
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, keepFbo);
   }
 
   // 影の地図(光から見た近さ)。立体のときだけ描く。
@@ -7919,6 +7992,41 @@ export function mountMorph(root: HTMLElement) {
     boost *= Math.exp(-gDt / (cine > 0.5 ? 0.11 : 0.25));
     gl!.uniform1f(pu.time, now);
     gl!.uniform2f(pu.res, cv.width, cv.height);
+    // 軽量化: にじみ・きらめき・外の輪郭の どれかが働く時だけ、まわりの明るさの上限・下限の小さな絵を作る(紙の場面では作らない)。
+    // 下の式は、上で uCarO・uGlare・uGrade・uKPat に入れた値と同じ条件。広げる半径は、3つの読み出しが届く いちばん遠い所 + 2画素
+    {
+      const dpv = cv.width / Math.max(1, vw);
+      const mCar = devOn ? (ringPost && !lnPost ? 1 - lpN : lnPost * (1 - lpN)) : 0;
+      const mGl = carOn ? 0 : lnPost ? glareV * (beatQ === 9 ? 0 : CLP.glare) : glareV;
+      const mBl = grade[0] + grade[1] + grade[2] > 0.001 && grade[1] + grade[2] > 0 && !kpOn;
+      const mK = Math.ceil((Math.max(cv.height * 0.016, 12.6 * Math.max(dpv, 1), Math.max(RGP.outRP, RGP.outRL, CLP.outRP, CLP.outRL) * dpv) + 2) / 8);
+      const mOn = MAXSKIP && mK <= 8 && (mCar > 0.001 || mGl > 0.001 || mBl);
+      if (mOn && mxU) {
+        gl!.useProgram(mxR);
+        gl!.bindFramebuffer(gl!.FRAMEBUFFER, mxFbo[0]);
+        gl!.viewport(0, 0, mxW, mxH);
+        gl!.uniform2i(mxU.rSz, cv.width, cv.height);
+        gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+        gl!.useProgram(mxD);
+        gl!.uniform2i(mxU.dSz, mxW, mxH);
+        gl!.activeTexture(gl!.TEXTURE24);
+        gl!.bindFramebuffer(gl!.FRAMEBUFFER, mxFbo[1]);
+        gl!.bindTexture(gl!.TEXTURE_2D, mxTex[0]);
+        gl!.uniform3i(mxU.dDir, 1, 0, mK);
+        gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+        gl!.bindFramebuffer(gl!.FRAMEBUFFER, mxFbo[0]);
+        gl!.bindTexture(gl!.TEXTURE_2D, mxTex[1]);
+        gl!.uniform3i(mxU.dDir, 0, 1, mK);
+        gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+        gl!.bindTexture(gl!.TEXTURE_2D, mxTex[0]);
+        gl!.activeTexture(gl!.TEXTURE2);
+        gl!.bindFramebuffer(gl!.FRAMEBUFFER, null);
+        gl!.viewport(0, 0, cv.width, cv.height);
+        gl!.useProgram(post);
+      }
+      gl!.uniform2f(puMaxOn, mOn ? 1 : 0, POSTDBG ? 1 : 0);
+      mxLast[0] = mOn ? 1 : 0; mxLast[1] = mK; mxLast[2] = mCar; mxLast[3] = mGl; mxLast[4] = mBl ? 1 : 0; mxLast[5] = (0.75 * grade[1] + 0.7 * grade[2]) * (kpOn ? 0.3 : 1);
+    }
     gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
     // 4.5) 字の層(試し ?type=p1〜p9): 紙の墨の分だけ、できあがった画面を反転する。残像には入れない(字が字の残像を打ち消してしまう)
     if (tplProg && tplU && tpl) {
@@ -8028,7 +8136,7 @@ export function mountMorph(root: HTMLElement) {
       devHold = hold;
     },
     get devT() { return devLoop(devT); },
-    get dbg() { return { chlB, chlX, drawing, chlHold, chlR, carM, carA: carA?.idx ?? -1, carB: carB?.idx ?? -1, objEx, drawT: now - objDrawT, tune: tuneMu, subs: subs.map((x) => x.idx) }; }, // 確認用
+    get dbg() { return { post: mxLast.slice(), chlB, chlX, drawing, chlHold, chlR, carM, carA: carA?.idx ?? -1, carB: carB?.idx ?? -1, objEx, drawT: now - objDrawT, tune: tuneMu, subs: subs.map((x) => x.idx) }; }, // 確認用
     auto(on: boolean) {
       autoOn = on;
       if (!on) {
