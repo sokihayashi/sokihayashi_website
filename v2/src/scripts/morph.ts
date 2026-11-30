@@ -123,6 +123,12 @@ uniform vec4 uTy4;   // 4次元: (出すか, 大文字の高さ(立体の単位)
 uniform vec4 uTy4A[6]; // 4次元: 行ごとに (行の真ん中の点 xyz(切り口の座標。JS が、輪の軸の上に置き、輪の面に半分沈む奥行きにする), 画面の中の傾き rad)
 uniform vec4 uTy4B[6]; // 4次元: 行ごとに (窓の始まりの点, 窓の始まり(字高の何倍か。流れる), 奥行きの振れ rad, 見えている半分の長さ(入りで真ん中から伸びる))
 uniform vec4 uTy4S;  // 4次元: (窓に入る点の数, 点の総数, 窓の半分の長さ(字高の何倍か), 文の全長)
+uniform highp sampler2D uTyFld; // クラドニ・芽: 画面に組んだ和文までの距離の絵(R = 距離 ÷ DMAX、GB = 距離が増える向き、A = 墨)
+uniform vec4 uTyChl;  // クラドニ・芽: (前の鳴り方での字の重み, 次の鳴り方での字の重み, 字へ行く砂の範囲(墨からの距離 px), DMAX px)
+uniform vec4 uTyChl2; // クラドニ・芽: (字画のそばで式を差し替える幅 b(px), 字の砂が 節の線へ引かれる度合い(0 = 字のまま / 1 = ほぼ節の線), 指で字がほどける強さ, 字へ行った砂の粒の大きさの倍率)
+uniform vec4 uTyGk;   // 網: (出すか, 字の数, 1周あたりの段の数, 縁に残す粒の割合 0..1)
+uniform vec4 uTyGk2;  // 網: (字の升の大きさ ÷ 穴の半径, 画面より大きい穴で 縁に残す割合, 字の傾き rad, 段ごとの傾きの振れ rad)
+uniform vec4 uTyGr;   // 芽: (下の行ほど 字へ行く根を減らす度合い, 字の根の毛の長さ px, 出すか(既定は出さない。確認用 window.__morph.typ.grOn = 1), -)
 uniform vec4 uTy4R;  // 4次元: (-, 残す割合(出で点線になって消える), 線の太さの倍率, 字画に沿う線の半分の長さ(字高に対する割合))
 #endif
 out vec2 vQ; out vec2 vUV; out vec2 vCell; out vec2 vShape; out vec2 vRib;
@@ -1855,7 +1861,56 @@ float chlRing(vec2 uv, out vec2 g){
   g = -k * sin(k * r) * d * asp / r;
   return cos(k * r);
 }
+#ifdef TY_FORM
+// ---- 字(?type=mix): 砂の一部が、節の線ではなく 字へ集まる(P4: 行を左右いっぱいに組んだ大きい字。線だけの絵が 字を貫いて全面に走り、絵の区画ごとに 字の塗りと抜きが入れ替わる)。
+// 字専用の粒は無い。字の墨から uTyChl.z px の内で眠っていた砂だけが 字へ行き、ほかの砂は もとのクラドニの線へ行く(節の線の図形は そのまま残り、砂が減る分だけ細くなる)。
+// 字の刷り方は、クラドニの区画(板が上へ揺れる側 / 下へ揺れる側)で入れ替わる: 上へ揺れる側では 砂が墨の上に乗り(細い1本の線)、下へ揺れる側では 墨から少し離れた両側に乗る(中抜きの字)。
+// 節の線が その境。鳴り方が替わると 区画が入れ替わり、字の砂は 墨 ⇔ 輪郭 へ跳ねて移る。
+// (はじめは 式そのものに 字からの距離を混ぜた。字のまわりの式が正に持ち上がり、字の塊の中から 節の線が消えて「砂で書いた字」だけになった。輪を重ねると ふくらんだ太い字になった)
+float dvTyW = 0.0;  // chlProj を呼ぶ側が入れる(dChl: 前の鳴り方・次の鳴り方それぞれの字の重み / dGrass: 次の鳴り方の重み)
+float dvTyOn = 0.0; // chlProj が返す: この砂が 字へ行ったか
+float dvTyHol = 0.0; // 1 = どの区画でも中抜き(芽: 毛の根は 墨の両側の輪郭に並ぶ)
+vec3 tyFld(vec2 uv){ // 板の uv → (字の墨までの距離 px, 板の uv での勾配)
+  vec4 T = textureLod(uTyFld, dPlate(uv) / uView, 0.0);
+  vec2 n = T.gb * 2.0 - 1.0; float co = cos(uChlR), si = sin(uChlR);
+  return vec3(T.r * uTyChl.w, vec2(co * n.x + si * n.y, -si * n.x + co * n.y) * dPlateL());
+}
+float tyWk(vec2 uv){ // その場所で、字へ行く砂の割合
+  vec2 fq = dPlate(uv) - uFing.xy;
+  float w = dvTyW * (1.0 - uTyChl2.z * uFing.z * exp(-dot(fq, fq) / (2.0 * 110.0 * 110.0))); // 指の所は、字がほどけて 砂が節へ流れる
+  return clamp(w * (1.0 - 0.8 * uChlFx.z), 0.0, 1.0);                                        // 鳴らし続ける(長押し)と、全体がほどける
+}
+#endif
 vec2 chlProj(vec2 uv, float n, float m, float sg, float ring){
+#ifdef TY_FORM
+  dvTyOn = 0.0;
+  if (dvTyW > 0.001) {
+    vec3 T = tyFld(uv);
+    float wk = tyWk(uv), PL = dPlateL(), L2 = PL * PL;
+    if (T.x < uTyChl.z && hsh(uint(gI) * 131U + 7U) < wk) {
+      // 字画のすぐそばで眠っていた砂は、字画そのものへ(細い1本の砂の線。字を囲む輪・中抜きは やめた: 丸い袋文字に見えた)
+      for (int i = 0; i < 3; i++) { uv -= T.x * T.yz / L2; T = tyFld(uv); }
+      // 字の砂も、節の線へ わずかに引かれる(字は 板の揺れの形に沿って 少し歪む)
+      { float gr = CHL_K * D_PI * max(abs(n), abs(m)), f = chlF(uv, n, m, sg); vec2 g = chlG(uv, n, m, sg); uv -= uTyChl2.y * f * g / (dot(g, g) + 0.15 * gr * gr); }
+      dvTyOn = 1.0;
+      return uv;
+    }
+    // ほかの砂は 節の線へ行く。ただし 字画のすぐそば(幅 b)では、式を「字画で 0、離れると正」に差し替える:
+    // 板が上へ揺れる側では 0 になるのは字画だけ(細い1本)。下へ揺れる側では、字画の縁(b ほど離れた所)にも 0 の線ができ、節の線は そこへ なめらかに曲がって つながる
+    // (節の線は 字画を横切らず、字画の縁を回って 向こうへ続く)。(2回めの試し。1回めは、距離を読み替えて 線を字画へ吸い寄せた。線が ひび割れのように折れ、砂が散った)
+    float b = uTyChl2.x, kk = 1.5707963 / b;
+    for (int i = 0; i < 5; i++) {
+      float f = chlF(uv, n, m, sg); vec2 g = chlG(uv, n, m, sg);
+      float ph = min(kk * T.x, 1.5707963), w = wk * (1.0 - smoothstep(0.6 * b, 1.8 * b, T.x));
+      f = mix(f, 2.0 * sin(ph), w); g = mix(g, 2.0 * kk * cos(ph) * T.yz, w);
+      vec2 st = f * g / (dot(g, g) + 1e-3);
+      float lim = mix(0.08, 0.7 * b / PL, w);
+      float L = length(st); if (L > lim) st *= lim / L;
+      uv -= st; T = tyFld(uv);
+    }
+    return uv;
+  }
+#endif
   for (int i = 0; i < 5; i++) {
     float f = chlF(uv, n, m, sg); vec2 g = chlG(uv, n, m, sg);
     if (ring > 0.001) { vec2 gr; float fr = chlRing(uv, gr); f = mix(f, fr, ring); g = mix(g, gr, ring); }
@@ -1873,8 +1928,16 @@ DP dChl(float t, float kt){
   vec2 c = uView * 0.5;
   vec2 uv0 = dPlateUV(dSandScr());
   float ring = 0.0; // 指の所から輪が広がるのは やめた(本人 2026-11-28: 歪むだけ)。叩く(タップ)・鳴らし続ける(長押し)に替えた。以前: uFing.z * 0.85 * (1.0 - kt)
+#ifdef TY_FORM
+  dvTyW = uTyChl.x;
+  vec2 ua = chlProj(uv0, uChl.x, uChl.y, uChl2.x, ring); float tyA = dvTyOn;
+  dvTyW = uTyChl.y;
+  vec2 ub = chlProj(uv0, uChl.z, uChl.w, uChl2.y, ring); float tyB = dvTyOn;
+  dvTyW = 0.0;
+#else
   vec2 ua = chlProj(uv0, uChl.x, uChl.y, uChl2.x, ring);
   vec2 ub = chlProj(uv0, uChl.z, uChl.w, uChl2.y, ring);
+#endif
   float x = uChl2.z;
   // 2026-11-30 本人「動きの質自体が弱い」: 以前は、全部の砂が同じ調子で、前の線から次の線へ まっすぐ滑っていた(形の入れ替えに見えた)。
   // 砂の動きに直した: 新しい鳴り方で大きく揺れる所(腹)にいる粒ほど、先に、強く弾かれる。節の近くの粒は、ほとんど動かない。
@@ -1898,7 +1961,12 @@ DP dChl(float t, float kt){
   vec2 hd = vec2(hsh(uint(gI) * 17U + uint(uChlFx.y) * 31U), hsh(uint(gI) * 23U + uint(uChlFx.y) * 37U)) - 0.5;
   uv += hd * uChlFx.x * 0.17 * 0.55 * (1.0 - kt);
   vec2 p = dPlate(uv);
+#ifdef TY_FORM
+  float tySz = mix(1.0, uTyChl2.w, mix(tyA, tyB, ee)); // 字へ行った砂は、細かい粒に
+  return dDot(dCam(vec3(p.x - c.x, 5.0 + lift * (1.0 - kt) + 40.0 * uChlFx.x * hsh(uint(gI) * 7U + uint(uChlFx.y)), p.y - c.y), kt), vec2(tySz * 1.05 * (1.0 + 0.5 * uChlFx.x) * (1.0 + 0.3 * arc * amp)), 0.0, mix(D_INK, D_PAPER * (0.8 + 0.2 * dvA1), dExpo(p - c, t))); // 紙が焼けると、砂の図形は白く抜ける(ネガ)
+#else
   return dDot(dCam(vec3(p.x - c.x, 5.0 + lift * (1.0 - kt) + 40.0 * uChlFx.x * hsh(uint(gI) * 7U + uint(uChlFx.y)), p.y - c.y), kt), vec2(1.05 * (1.0 + 0.5 * uChlFx.x) * (1.0 + 0.3 * arc * amp)), 0.0, mix(D_INK, D_PAPER * (0.8 + 0.2 * dvA1), dExpo(p - c, t))); // 紙が焼けると、砂の図形は白く抜ける(ネガ)
+#endif
 }
 // ---- 鉄の針と磁石(aidoga_lab「RINGING METAL」: 眠った粉が、力の線に沿って立つ)
 // 磁石は しずくの真ん中(のちに塔が立つ所)の上。時間とともに 1 → 2 → 4 → 8 本。指も磁石(いちばん強い)。
@@ -2040,16 +2108,34 @@ DP dGrass(float t, float kt){
   float n = uChl.z, m = uChl.w, sg = uChl2.y, PL = dPlateL();
   vec2 buv = vec2(hsh(uint(bid) * 13U + 17U), hsh(uint(bid) * 19U + 5U));
   float h1 = hsh(uint(bid) * 7U + 3U), h2 = hsh(uint(bid) * 29U + 11U), h3 = hsh(uint(bid) * 43U + 5U), h4 = hsh(uint(bid) * 53U + 23U);
+#ifdef TY_FORM
+  // 字(?type=mix)の試し(既定では出さない: uTyGr.z = 0。2026-11-30 に作って見たが、字は 毛の生えない黒い区画に 毛の切れ端で書いた落書きになり、毛の絵は字に何も応えなかった = 絵に字を足しただけ)。
+  // クラドニの文が、そのまま毛の根になる(P3: 同じ組みが、上は線のまま読め、下は黒い塊に沈む)。字の根の毛は短い(字が毛で埋まらない)。
+  // 画面の下へ行くほど 字へ行く根を減らし、長い毛のクラドニに 字が沈む
+  dvTyW = uTyGr.z * uTyChl.y * (1.0 - uTyGr.x * smoothstep(0.45, 0.92, 0.5 + (buv.y - 0.5) * 1.08));
+  dvTyHol = 1.0;
   vec2 uv = chlProj(dPlateUV(c + (buv - 0.5) * uView * 1.08), n, m, sg, 0.0);
+  float tyR = dvTyOn; dvTyW = 0.0; dvTyHol = 0.0;
+  vec2 tyE = vec2(1.0, 0.0);
+  if (tyR > 0.5) { vec2 nn = tyFld(uv).yz; nn /= length(nn) + 1e-4; tyE = vec2(-nn.y, nn.x) * (h2 < 0.5 ? 1.0 : -1.0); } // 字の根の毛は、字画に沿って寝る(輪郭の線になる)
+#else
+  vec2 uv = chlProj(dPlateUV(c + (buv - 0.5) * uView * 1.08), n, m, sg, 0.0);
+#endif
   float gref = CHL_K * D_PI * max(abs(n), abs(m));
   float Lc = PL / (CHL_K * max(max(abs(n), abs(m)), 1.0)); // 模様の細かさ(節から腹までの およその距離)。毛の長さは これに合わせる
   float side = lng || h2 < 0.84 ? 1.0 : -1.0; // 毛は、板が上へ揺れる側(f > 0)に生える。反対側は、短い下毛だけ(線の片側は くっきり残る → 図形が、毛の面と 黒い面の 入れ替わりとして読める)
+#ifdef TY_FORM
+  if (tyR < 0.5)
+#endif
   { vec2 g0 = chlG(uv, n, m, sg); uv += side * g0 / (length(g0) + 1e-4) * h4 * 2.0 / PL; } // 根は、線の芯の幅(約4px)の中
   vec2 R = dPlate(uv) - c;
   vec2 Rs = dScr(dCam(vec3(R.x, 0.0, R.y), kt));
   float cls = lng ? 2.0 : side < 0.0 || h1 < 0.5 ? 0.0 : 1.0;
   float hr = fract(h1 * 7.31 + h3);
   float len = min(Lc * (cls < 0.5 ? 0.06 + 0.08 * hr : cls < 1.5 ? 0.16 + 0.34 * hr : 0.5 + 0.6 * hr * hr), 150.0 * PL / 1100.0);
+#ifdef TY_FORM
+  if (tyR > 0.5) len = min(len, uTyGr.y * (0.5 + hr));
+#endif
   // 生える順: 左下の画面の外から、弧の前線が渡る
   float fr = length(R - (vec2(-0.15, 1.1) * uView - c)) / (length(uView) * 1.2);
   float T0 = 20.0 + fr * 3.2 + h3 * 0.45;
@@ -2096,6 +2182,9 @@ DP dGrass(float t, float kt){
     vec2 g = chlG(q, n, m, sg); float gl = length(g);
     vec2 e = side * g / (gl + 1e-4), tau = vec2(-g.y, g.x) / (gl + 1e-4);
     float a = min(th + float(k) * bend * 4.0 / fn, 1.32);
+#ifdef TY_FORM
+    if (tyR > 0.5) { e = tyE; tau = vec2(-e.y, e.x); a = (h4 - 0.5) * 0.5 + float(k) * 0.1; gl = gref; }
+#endif
     if (k > 0) go *= smoothstep(-0.45, -0.05, dot(dp, e)); // 尾根(隣の線から来た毛と出会う所)を越えたら、そこで止まる(越えて折れ曲がらない)
     vec2 d = e * cos(a) + tau * sin(a) + Wuv * (0.3 + 1.2 * float(k) / fn);
     d /= max(length(d), 1e-3);
@@ -3147,6 +3236,33 @@ DP dGaskDive(float t){
     float Rb = Rs / grow; // 生まれた時の大きさ
     if (Rs > 0.0 && hsh(uint(gI) * 23U + uint(k) * 31U + uint(tr) * 7U) < min(1.0, 28.0 / max(Rb, 1.0))) break;
   }
+#ifdef TY_FORM
+  // ---- 字(?type=mix)の試し。**既定では出さない(TYP.gkOn = 0。網は字なし)**。2026-11-30 に 2通り作って見た: 網の すき間に 細い かなが 数個 置かれるだけで、
+  // J04 の「触れ合うまで詰めた字の塊」にならず(中くらいの穴が 画面に 7つほどしか無い)、円を字に置き換えただけに見えた。画面より大きい穴の字は 点の雲になった。確認用に window.__morph.typ.gkOn = 1。
+  // 穴1つに1字。円の縁へ行っていた粒が、その穴の字の字画へ行く(J04: 大きさの違う明朝の字を、傾けて、触れ合うまで詰める)。
+  // 円の詰め合わせが、そのまま字の詰め合わせになる(字のための粒は足していない)。どの字かは 穴の大きさの段で決まる: 大きい穴ほど 文の前の字。
+  // 段は「大きさ ÷ 潜った深さ」で数えるので、潜っても 穴の字は替わらず、文の先の字が 奥から育ってくる。13px より小さい穴は円のまま。画面より大きい穴は、細い円弧と、画面を横切る巨大な細い字画
+  if (uTyGk.x > 0.5 && Rs > 13.0 && Rs < 5.0 * max(uView.x, uView.y)) {
+    vec2 Sin = gkScr(gkInv(M0, M1, f, nf + nrm * 0.01), Z, ro);
+    vec2 Cs = S0 + normalize(Sin - S0 + 1e-6) * Rs; // 穴の中心(画面)
+    float tier = floor(uTyGk.z * (log(Rs / 100.0) / GKLN - uGaskN.y));
+    int ci = int(mod(-tier, uTyGk.y));
+    bool giant = Rs > 0.55 * min(uView.x, uView.y);
+    vec2 fq = Cs - uFing.xy;
+    float fk = uFing.z * exp(-dot(fq, fq) / (2.0 * 140.0 * 140.0)); // 指の近くの穴は、字が縁へ ほどけて 円に戻る
+    if (hsh(uint(gI) * 37U + uint(k) * 3U) > max(giant ? uTyGk2.y : uTyGk.w, fk)) {
+      vec3 g = tyPt(int(uTyI.y) + ci * ${2048} + int(hsh(uint(gI) * 41U + uint(k) * 5U) * ${2048}.0));
+      float em = uTyGk2.x * Rs;
+      vec2 gp = g.xy + (vec2(hsh(uint(gI) * 43U + uint(k) * 11U), hsh(uint(gI) * 47U + uint(k) * 13U)) - 0.5) * min(0.007, 1.2 / em); // 少し散らす(大きい字の字画が 点の格子にならない)
+      float an = uTyGk2.z + (mod(tier, 3.0) - 1.0) * uTyGk2.w, co = cos(an), si = sin(an);
+      vec2 Pt = Cs + em * vec2(co * gp.x - si * gp.y, si * gp.x + co * gp.y);
+      float fadeT = smoothstep(0.0, 0.12, a) * (1.0 - smoothstep(0.85, 1.0, a));
+      gkRank = clamp(1.0 - log(max(Rs, 1.0)) / log(500.0), 0.0, 1.0);
+      bool offT = Pt.x < -20.0 || Pt.y < -20.0 || Pt.x > uView.x + 20.0 || Pt.y > uView.y + 20.0;
+      return dDot(vec3(offT ? uView * 0.5 : Pt, 0.0), vec2(offT ? 0.0 : clamp(0.62 + Rs * 0.006, 0.62, 1.2) * fadeT), 1.0, D_PAPER);
+    }
+  }
+#endif
   float band = min(0.03 * Rs, 0.022 * min(uView.x, uView.y)) * step(2.5, Rs);
   float u = pow(hsh(uint(gI) * 29U + uint(k) * 7U), 2.4); // 縁ほど濃く(点の輪が立つように、縁へ寄せた)
   vec2 P = gkScr(gkInv(M0, M1, f, nf + nrm * (band * u / max(Ln, 1e-3))), Z, ro);
@@ -5133,9 +5249,28 @@ export function mountMorph(root: HTMLElement) {
   let tyForm: TypeForm | null = null;
   // 確認用の数値(window.__morph.typ)。cap: 字高(立体の単位)/ frac: 字に回す粒の割合 / flow: 流れる速さ(字高 / 秒)/ gap: 行の間(軸に沿って。立体の単位)
   // tilt: 行ごとの 画面の中の傾き(rad。P7: 行ごとに違う)/ swing: 行ごとの 奥行きの振れ / pct: 行の下の面の高さの、何割の所に 行を置くか(大きいほど 字が手前に出て、隠れる所が減る)
-  const TYP = { cap: 0.5, frac: 0.22, flow: 0.25, gap: 1.22, gapL: 1.12, zoff: 0.28, pct: 0.66, lift: 0, dot: 1, x0: -9, n: 0, err: '', seg: 0.026, tilt: [0.2, -0.1, 0.14, -0.18, 0.07], swing: [0, 0, 0, 0, 0], dz: [-9, -9, -9, -9, -9] as number[] };
-  const tfU = TYPE_FORM ? { i: U('uTyI'), t4: U('uTy4'), t4a: U('uTy4A'), t4b: U('uTy4B'), t4s: U('uTy4S'), t4r: U('uTy4R') } : null;
+  const TYP = { cap: 0.5, frac: 0.22, flow: 0.25, gap: 1.22, gapL: 1.12, zoff: 0.28, pct: 0.66, lift: 0, dot: 1, x0: -9, n: 0, err: '', seg: 0.026, chlW: 0, chlNow: 0, chlReach: 0.25, chlSuck: 0.3, chlWarp: 0.1, chlFing: 1, chlDot: 0.62, chlHold: 0, gkOn: 0, gkTm: 12, gkEdge: 0, gkEm: 2.0, gkGiant: 0.35, gkTilt: -0.3, gkSwing: 0.18, grOn: 0, grLow: 0.9, grLen: 14, tilt: [0.2, -0.1, 0.14, -0.18, 0.07], swing: [0, 0, 0, 0, 0], dz: [-9, -9, -9, -9, -9] as number[] };
+  const tfU = TYPE_FORM ? { gk: U('uTyGk'), gk2: U('uTyGk2'), fld: U('uTyFld'), chl: U('uTyChl'), chl2: U('uTyChl2'), gr: U('uTyGr'), i: U('uTyI'), t4: U('uTy4'), t4a: U('uTy4A'), t4b: U('uTy4B'), t4s: U('uTy4S'), t4r: U('uTy4R') } : null;
   const ty4D = [0, 0, 0, 0, 0, 0]; let ty4Init = false; // 行ごとの奥行き(なめらかに追う)
+  // クラドニ・芽の字: 距離の絵(頂点シェーダーの 16枚め。?type=mix の時だけ作る)と、字の重み(鳴り方が替わるたびに 前 ← 次 と送る)
+  const tyFldTex = TYPE_FORM ? gl.createTexture() : null;
+  let tyFldKey = '', tyFldGap = 13, tyFldMax = 52, tyWa = 0, tyWb = 0;
+  if (tfU && tyFldTex) {
+    gl.activeTexture(gl.TEXTURE22); gl.bindTexture(gl.TEXTURE_2D, tyFldTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 128, 128, 0]));
+    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
+    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(tfU.fld, 22);
+  }
+  const tyFldMake = (W: number, H: number) => {
+    if (!tyForm || !tyFldTex) return;
+    const f = tyForm.field(W, H);
+    gl!.activeTexture(gl!.TEXTURE22); gl!.bindTexture(gl!.TEXTURE_2D, tyFldTex);
+    gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA, f.w, f.h, 0, gl!.RGBA, gl!.UNSIGNED_BYTE, f.data);
+    gl!.activeTexture(gl!.TEXTURE0);
+    tyFldGap = f.gap; tyFldMax = f.dmax; tyFldKey = `${W},${H}`;
+  };
   let ty4C = 1, ty4Key = '';
   const tyLb = (xs: Float32Array, x: number) => { let lo = 0, hi = xs.length; while (lo < hi) { const m = (lo + hi) >> 1; if (xs[m] < x) lo = m + 1; else hi = m; } return lo; };
   if (TYPE_FORM) setTimeout(() => { if (!dead) import('./typeForm').then((m) => m.loadTypeForm(root.dataset.base ?? '')).then((F) => {
@@ -6038,9 +6173,11 @@ export function mountMorph(root: HTMLElement) {
   const GRASS_OLD = new URLSearchParams(location.search).get('grass') === 'old'; // 確認用: 芽(毛)の場面を、作り直しの前の見え方で見る
   const JOIN_OLD = GRASS_OLD || new URLSearchParams(location.search).get('join') === 'old'; // 確認用: 毛 → 植物のつなぎを、作り直しの前(粒が まっすぐ飛んで入れ替わる)で見る
   const FLAT = new URLSearchParams(location.search).get('flat') === '1'; // 確認用
+  let tyWant = 0; // 字(?type=mix): いまの時刻で、字を砂に入れるか(毎コマ 決める)
   const chlTo = (m: number[]) => {
     if (m[0] === chlB[0] && m[1] === chlB[1] && m[2] === chlB[2]) return;
     chlA = chlB; chlB = m; chlX = 0; boost = Math.max(boost, 0.16);
+    tyWa = tyWb; tyWb = tyWant;
   };
   // 4次元の回り: なぞると回り、離すと慣性で回り続けて、もとの速さに戻る
   const rot4 = [0, 0.4, 0], rv4 = [0.3, 0.19, 0.08];
@@ -6972,6 +7109,22 @@ export function mountMorph(root: HTMLElement) {
         sndV += (Math.min(1, spd / 1800) - sndV) * (1 - Math.exp(-dt / 0.045));
         sfx.rub(sndKind(dtl), drawing, sndV, ptX / Math.max(1, vw), spd > 1 ? penVY / Math.hypot(penVX, penVY) : 0, chlB, [carMorph ? 1 : 0, gkD, kFlowS, rot4[0], rot4[1], rot4[2], ptY / Math.max(1, vh)]); // 末尾の配列: 場面の状態(機材の入れ替わり・網の深さ・クラインの深さ・4次元の向き・指の縦)。ひとりでに起きる出来事の音に使う
       }
+      // 字(?type=mix)の試し。**既定では出さない(TYP.chlW = 0。クラドニと芽は 字なし)**。2026-11-30 に 4通り作って見て、どれも外れた:
+      //   式に 字からの距離の輪を混ぜる → 字が 輪に囲まれた丸い袋文字に / 砂の一部を字へ → 節の線が 字を まっすぐ横切るだけ(砂で書いた字)/
+      //   節の線を 字画へ吸い寄せる → 線が ひび割れのように折れ、合格した図形が壊れた / 字画のそばだけ式を差し替える → 節の線が 字画の手前で切れるだけで、曲がって つながらない。
+      //   芽は、毛の生えない黒い区画に 毛の切れ端で書いた落書きになった。記録: /home/claude/panel/out_type.md。確認用に window.__morph.typ.chlW = 1(と grOn = 1)で出せる。
+      // クラドニの文は 10.6秒の鳴り方の替わり目に、砂が跳ねて入る(滑らせない)。そのあとは 鳴り方が替わっても 字は残り、芽の場面まで続く
+      if (tfU) {
+        tyWant = devOn && tyForm && tyFldKey && dtl >= 10.3 && dtl < 27.5 ? TYP.chlW : 0;
+        if (TYP.chlW > 0 && tyForm && devOn && dtl >= 8.5 && dtl < 27.5 && tyFldKey !== `${vw},${vh}`) tyFldMake(vw, vh);
+        if (!devOn || dtl < 9.5 || dtl >= 27.5) { tyWa = 0; tyWb = 0; }
+        else if (tyWant > 0 && tyWb !== tyWant && dtl >= 10.6 && chlX >= 1 && !tuneOn) { chlI = (chlI + 1) % CHL.length; chlTo(CHL[chlI]); chlAt = now; }
+        if (TYP.chlNow) { tyWa = tyWant; tyWb = tyWant; } // 確認用: 跳ねて入るのを待たずに、字を入れた絵を見る
+        gl!.uniform4f(tfU.chl, tyWa, tyWb, Math.min(tyFldGap * TYP.chlReach, 11), tyFldMax);
+        gl!.uniform4f(tfU.chl2, Math.min(tyFldGap * TYP.chlSuck, 4.5), TYP.chlWarp, TYP.chlFing, TYP.chlDot);
+        gl!.uniform4f(tfU.gr, TYP.grLow, TYP.grLen * Math.max(vw, vh) * 1.3 / 1100, TYP.grOn, 0);
+        if (TYP.chlHold && chlX >= 1) chlAt = now; // 確認用: 鳴り方を替えずに、落ち着いた絵を見る
+      }
       // 紙の鳴り方
       if (devOn && dtl >= 9.5 && dtl < 17.0) {
         if (drawing) chlAt = now; // 触っている間は、鳴り方を変えない(指の輪が主役)
@@ -7142,6 +7295,15 @@ export function mountMorph(root: HTMLElement) {
         gkD += (gkSpd * gkE * dt) / GKLN_JS;
         gkPh = gkD % 1; if (gkPh < 0) gkPh += 1;
         gl!.uniform4f(uGaskN, -1, gkD, gkPh, gkSpd * gkE);
+        // 字(?type=mix): 穴1つに1字。出は 82.8秒から 字が縁へ戻り、円だけの網になってから切る
+        if (tfU) {
+          if (tyForm && TYP.gkOn) {
+            const c01 = (x: number) => Math.min(1, Math.max(0, x)), e = c01((dtl - 82.8) / 1.1);
+            gl!.uniform4f(tfU.i, TY_ROW0 * 1024, (TY_ROW0 + TY_T4ROWS) * 1024, 0, 0);
+            gl!.uniform4f(tfU.gk, 1, tyForm.gk.nc, TYP.gkTm, Math.max(TYP.gkEdge, e * e * (3 - 2 * e)));
+            gl!.uniform4f(tfU.gk2, TYP.gkEm, TYP.gkGiant, TYP.gkTilt, TYP.gkSwing);
+          } else gl!.uniform4f(tfU.gk, 0, 1, 1, 1);
+        }
         typeE = TYPE_A ? sstep(72.3, 73.8, dtl) * (1 - sstep(82.6, 83.8, dtl)) : 0; // 字の層(?type=1・2)の出入り
       } else if (devOn && three && dtl >= 71 && dtl < 88) {
         typeE = 0;

@@ -1,6 +1,6 @@
 // ヒーロー(/lab/morph-3d/)の ?type=mix だけが読み込む。字を「絵の上に重ねる紙」にせず、絵の粒の行き先・絵の式そのものにするための材料を作る。
 //   t4:  4次元の輪の穴を通る1行の英文。塗りの点を、x の小さい順に(座標は 大文字の高さ = 1)
-//   gk:  網の穴1つに1字。和文の字ごとの輪郭の点(座標は 升の中 −0.5〜0.5)
+//   gk:  網の穴1つに1字。和文の字ごとの塗りの点(座標は 升の中 −0.5〜0.5)
 //   field: クラドニ・芽。画面に組んだ和文までの距離と、その向き(砂が集まる線の式に混ぜる)
 // 文は本人のもの。句点まで そのまま(切らない・言い換えない)。書体は仮(/lab/type/SOURCES.md)。
 // 画面には出さない canvas に描いて読むだけ。毎コマの仕事は無い。
@@ -10,7 +10,7 @@ export const TY_CHL = 'ものの形を決めているのは、ものそれ自体
 export const TY_GK = '線を引くことで面が生まれ、面を重ねることで奥行きが生まれる。';
 // クラドニの行の割り(組み。文の順は そのまま)。縦長 7行 / 横長 4行。字の大きさ = 行の幅 ÷ 字の数(ベタ組みで左右いっぱい)
 const CHL_TALL = [3, 5, 5, 4, 4, 5, 5], CHL_WIDE = [6, 8, 8, 9];
-export const GK_PER = 2048; // 網: 1字あたりの輪郭の点の数
+export const GK_PER = 2048; // 網: 1字あたりの点の数
 
 type Spec = { family: string; file: string; weight: string; vars?: string };
 const FONTS: Spec[] = [
@@ -80,7 +80,8 @@ function buildT4(maxPts: number) {
   return { pts, n, len: Wc / CH, xs };
 }
 
-// 和文の字ごとの輪郭の点(墨の画素のうち、隣に墨でない画素があるもの)
+// 和文の字ごとの塗りの点(墨の画素から、まんべんなく拾う)。
+// (はじめは輪郭の点にした。大きい字が 中抜きの袋文字になった。塗りの点なら、どの大きさでも 細い明朝の字画のまま)
 function buildGk() {
   const chars = [...TY_GK], S = 320, F = 256, c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true })!;
   c.width = S; c.height = S;
@@ -89,14 +90,13 @@ function buildGk() {
     x.clearRect(0, 0, S, S);
     x.font = `200 ${F}px KNotoJP, serif`; x.fillStyle = '#000'; x.textBaseline = 'alphabetic'; x.textAlign = 'center';
     x.fillText(ch, S / 2, S / 2 + F * 0.38); // 仮想ボディ(全角の升)の中心を、升の中心に
-    const im = x.getImageData(0, 0, S, S).data, on = (px: number, py: number) => px >= 0 && py >= 0 && px < S && py < S && im[(py * S + px) * 4 + 3] > 100;
-    const ed: number[] = [], sd = strokeDir(im, S, S);
-    for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) if (on(px, py) && !(on(px - 1, py) && on(px + 1, py) && on(px, py - 1) && on(px, py + 1))) ed.push(px, py);
-    const m = ed.length / 2;
+    const im = x.getImageData(0, 0, S, S).data, ink: number[] = [];
+    for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) if (im[(py * S + px) * 4 + 3] > 90) ink.push(px, py);
+    const m = ink.length / 2;
     for (let i = 0; i < GK_PER; i++) {
       const j = m ? Math.min(m - 1, Math.floor(((i + r()) / GK_PER) * m)) : 0, o = (ci * GK_PER + i) * 2;
-      pts[o] = m ? (ed[j * 2] + 0.5 + (r() - 0.5) * 0.9 - S / 2) / F : 0;
-      pts[o + 1] = m ? packY((ed[j * 2 + 1] + 0.5 + (r() - 0.5) * 0.9 - S / 2) / F, sd(ed[j * 2], ed[j * 2 + 1])) : packY(0, 0); // y は下向き(画面と同じ)。向きも canvas のまま
+      pts[o] = m ? (ink[j * 2] + 0.5 + (r() - 0.5) * 0.9 - S / 2) / F : 0;
+      pts[o + 1] = packY(m ? (ink[j * 2 + 1] + 0.5 + (r() - 0.5) * 0.9 - S / 2) / F : 0, 0); // y は下向き(画面と同じ)
     }
   });
   return { pts, nc: chars.length };
