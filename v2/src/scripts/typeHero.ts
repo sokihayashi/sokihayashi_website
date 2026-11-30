@@ -20,7 +20,8 @@ const MAKERS: Record<number, () => Promise<Maker>> = {
 //   線・林 P4(指の線と字が同じ細線を取り合う) / しずく P7(透明な液体) / 砂・クラドニ P5(音の波形) / 焼けた紙 P3(ぼけた墨 = 焦げ)
 //   針 P1(1字ずつ別の形) / 植物 P8(有機的な余白の輪郭) / 機材 P9(同じ情報をちがう倍率で) / 4次元 P6(透明体 = 二つ目の窓)
 //   管 P2(太い黒い帯) / 銀河 P1(星ごとにちがう字) / 網 P8(円の内周を回る字) / クライン P9(自己相似の倍率)
-export const MIX = [4, 7, 5, 3, 1, 8, 9, 6, 2, 1, 8, 9];
+// 0 = 平らな紙は出さない。管は、字を管そのものに刷る(本人が「ダメじゃない」とした 11a。morph.ts の uTubeTy)
+export const MIX = [4, 7, 5, 3, 1, 8, 9, 6, 0, 1, 8, 9];
 // 語は仮: 本人の英文(EVERY OBJECT THE POSSIBILITY OF ANOTHER OBJECT …)から、短い語を除いて順に並べたもの。場面ごとに、3語ずつずらして使う
 const WORDS = ['EVERY', 'STRUCTURE', 'POSSIBILITY', 'ANOTHER', 'ORDER', 'WHAT', 'PERCEIVE', 'NECESSARY', 'NOTHING', 'MORE', 'THAN', 'ARRANGEMENT', 'OBJECT'];
 const wordsFor = (scene: number) => WORDS.map((_, i) => WORDS[(i + scene * 3) % WORDS.length]);
@@ -34,7 +35,9 @@ export async function mountTypeHero(n: number, base: string): Promise<TypeHero |
     await Promise.all(Object.keys(MAKERS).map(async (key) => { mk[+key] = await MAKERS[+key](); }));
     const fonts: FontSpec[] = [];
     for (const key of Object.keys(mk)) fonts.push(...mk[+key]().fonts);
-    const scene = (s: number) => () => mk[MIX[((s % MIX.length) + MIX.length) % MIX.length]](wordsFor(s));
+    const blank: Maker = () => ({ fonts: [], layout() {}, render(k) { k.ctx.fillStyle = '#f4f1ea'; k.ctx.fillRect(0, 0, k.W, k.H); return false; } });
+  mk[0] = blank;
+  const scene = (s: number) => () => mk[MIX[((s % MIX.length) + MIX.length) % MIX.length]](wordsFor(s));
     return { layer: createLayer(document.createElement('canvas'), base, scene(0), { showType: true, fonts }), scene };
   }
   const get = MAKERS[n];

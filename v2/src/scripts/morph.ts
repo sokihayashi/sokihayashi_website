@@ -105,6 +105,7 @@ out vec2 vScr;   // 画面での位置(px)
 out float vTrans; // 紙の裏から光が当たっている度合い
 out vec4 vGl;     // xyz: 面の向き / w: ガラスとして塗る割合(ガラスの帯)
 out float vClear; // 透明なガラスの割合
+out vec3 vTy;      // 管に刷る字(試し ?type=mix): 管に沿う位置(0〜1)・管を巻く角・何本めの管か(負 = 刷らない)
 const float Mf = ${M}.0;
 const int Mi = ${M};
 const int NVi = ${NV};
@@ -1726,6 +1727,7 @@ DP dLine(){
 // 「線と、写した線の点どうしを結ぶ」は、後の 線の束(円と、写した円)と同じ規則。冒頭で、その文法を先に見せる。
 bool dvWeb;
 float dvTu; // 管の上での位置(0〜1)。管が輪に沿って伸びる順番に使う
+vec3 dvTy = vec3(0.0, 0.0, -1.0); // 管に刷る字: この面の、管の上での位置(管の面の小片だけが入れる)
 // ---- 筆文字「林」と、輪郭の点どうしを結ぶ直線の網(REF 11: 書の筆画と、その輪郭の点を結ぶ網)
 // 描いた線が、そのまま筆文字に組み変わり、輪郭の点どうしを まっすぐ結ぶ網が伸びる。網の一部は、指で描いた線にも結ぶ。
 vec2 dGlyphPt(int i){ vec2 p = texelFetch(uGlyph, ivec2(i % 1024, i / 1024), 0).xy; float h = uView.y * 0.97; return uView * 0.5 + (p - 0.5) * vec2(h * uGlyphN.z, h); }
@@ -2460,6 +2462,11 @@ DP dTubes(float t){
     float trc = dTrace(dScr(Xw), 70.0);
     bool sw = trc > 0.35 + 0.2 * dvA2; // なぞった所だけ、白黒が入れ替わる
     if (shell) { bool back = dot(Xw - Ax, eye - Xw) < 0.0; return dSeg(Pa, Pb, back ? hw : 0.0, sw ? fill : ln, 1.0); }
+    { // 字を刷る向き: 小片の四角は画面の上で作るので、その「横」が、管を巻く向きと逆になることがある。逆なら裏返して刷る
+      vec3 Xv = c3 + dStrandX(i, u, v + 0.12, rr, S4);
+      vec2 dd = Pb.xy - Pa.xy;
+      dvTy = vec3(u / TAU, v, float(i) * 2.0 + (dot(vec2(-dd.y, dd.x), Xv.xy - Xw.xy) < 0.0 ? 1.0 : 0.0));
+    }
     return dSeg(Pa, Pb, hw, sw ? ln : fill, 1.0);
   }
   int k2 = k - 2 * NUu * NVv;
@@ -3300,7 +3307,7 @@ void main(){
   if (uPass > 0.5) {
     // 影の地図: 光から見た近さだけを書く。立体の紙だけが影を落とす。
     vec3 m = toShadow(wp);
-    vQ = aQ; vShape = vec2(1.0); vMix = vec4(0.0, 1.0, 0.0, 1.0); vLit = vec4(1.0, 0.0, 0.0, 0.0); vAlt = vec4(0.0);
+    vQ = aQ; vTy = vec3(0.0, 0.0, -1.0); vShape = vec2(1.0); vMix = vec4(0.0, 1.0, 0.0, 1.0); vLit = vec4(1.0, 0.0, 0.0, 0.0); vAlt = vec4(0.0);
     vUV = vec2(0.5); vCell = vec2(0.0); vRib = vec2(10.0, 0.0); vTint = vec3(1.0); vLine = PAPER; vPar = 0.0; vScr = vec2(0.0); vTrans = 0.0; vGl = vec4(0.0, 0.0, 1.0, 0.0); vClear = 0.0;
     gl_Position = solidW < 0.5 || sc < 0.02 ? vec4(2.0, 2.0, 2.0, 1.0) : vec4(m.xy * 2.0, m.z * 2.0 - 1.0, 1.0);
     return;
@@ -3320,6 +3327,7 @@ void main(){
   float wk = w < 0.5 ? A.work : B.work;
   vCell = vec2(mod(wk, AT.x), floor(wk / AT.x));
   vQ = aQ;
+  vTy = dvTy;
   vShape = mix(A.shape, B.shape, w) * sc;
   vMix = vec4(mix(A.round, B.round, w), alpha, mix(A.line, B.line, w), mix(A.face, B.face, w));
   vLit = vec4(mix(A.lit, B.lit, w), mix(A.gloss, B.gloss, w), mix(A.tex, B.tex, w), mix(A.ridge, B.ridge, w));
@@ -3341,6 +3349,7 @@ uniform float uSharp;
 in vec2 vQ; in vec2 vUV; in vec2 vCell; in vec2 vShape; in vec2 vRib;
 in vec4 vMix; in vec4 vLit; in vec4 vAlt; in vec3 vTint; in vec3 vLine; in float vPar; in vec2 vScr; in float vTrans;
 in vec4 vGl; in float vClear;
+in vec3 vTy; uniform sampler2D uTubeTy; // 管に刷る字(試し ?type=mix)。ふだんは空の絵
 uniform float uTime; uniform vec2 uView;
 uniform sampler2D uDAtlas;
 uniform sampler2D uBAtlas; // 被写体を抜いて補った背景
@@ -3482,6 +3491,13 @@ void main(){
     col = mix(col, g, vGl.w);
   }
   // 不透明さ 1 = ふつうに重なる / 0 = 光として足す。
+  if (vTy.z > -0.5) {
+    // 管に刷る字(本人が「ダメじゃない」とした 11a: 字が帯になって管に巻きつく)。管の面の白黒を、字の所だけ入れ替える。字の帯は、管のまわりに3本(どの向きから見ても、1本は手前に来る)
+    float sid = floor(vTy.z * 0.5 + 0.01), fl = vTy.z - sid * 2.0 > 0.5 ? -1.0 : 1.0;
+    float tu = vTy.x + vQ.x * 0.62 / 420.0, tv = fract((vTy.y + fl * vQ.y * 0.2) / 6.2831853 * 3.0);
+    float ink = texture(uTubeTy, vec2(tu, (sid + clamp(tv, 0.02, 0.98)) / 3.0)).r;
+    col = mix(col, vec3(0.975, 0.968, 0.95) - col, ink);
+  }
   o = vec4(col * cov, vMix.y * cov);
 }`;
 
@@ -4412,7 +4428,7 @@ export function mountMorph(root: HTMLElement) {
   let tplMix: ((scene: number) => () => Poster) | null = null, tplScene = -1;
   let tplOk = false, tplW = 0, tplH = 0, tplTop = 0, tplBot = 0, tplK = 0, tplSeg = -1, tplAb = 1, tplLaw = 0;
   // 表現の変わり目(展開の時刻。おおよそ): 林 / しずく / 砂とクラドニ / 焼けた紙 / 針 / 植物 / 機材 / 4次元 / 管 / 銀河 / 網 / クライン
-  const TPL_CUTS = [4.6, 9.5, 17.5, 21.0, 27.5, 34.5, 39.6, 54.5, 61.5, 72.0, 84.0, 99.5];
+  const TPL_CUTS = [4.6, 9.5, 17.5, 21.0, 27.5, 34.5, 42.8, 56.0, 62.0, 72.0, 84.0, 99.5]; // 2026-11-30: 機材は 42.8 まで続く(実機で、4次元の字が機材にかかっていた)。管は 56〜62
   // 吸収にかける秒(次の表現ごと。並びは uLaw と同じ: 線 / しずく / 砂 / 焼けた紙 / 針 / 植物 / 機材 / 4次元 / 管 / 銀河 / 網 / クライン)
   const TPL_DUR = [1.3, 1.8, 1.6, 2.0, 1.5, 1.9, 1.5, 1.8, 1.8, 2.2, 1.4, 2.0];
   const tplProg = TYPE_P ? build(FADE_VS, TYPEP_FS) : null;
@@ -4432,6 +4448,41 @@ export function mountMorph(root: HTMLElement) {
     gl.useProgram(prog);
     import('./typeHero').then((m) => m.mountTypeHero(TYPE_P, root.dataset.base ?? '')).then((L) => { if (dead) L?.layer.dispose(); else if (L) { tpl = L.layer; tplMix = L.scene; } }).catch(() => {});
   }
+  // 管に刷る字(?type=mix の時だけ中身を入れる。ふだんは空の絵をつないでおく: つながないと、別の絵を字として読んでしまう)
+  const tubeTex = gl.createTexture();
+  let tubeOk = false;
+  gl.activeTexture(gl.TEXTURE20); gl.bindTexture(gl.TEXTURE_2D, tubeTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
+  for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.useProgram(prog); gl.uniform1i(gl.getUniformLocation(prog, 'uTubeTy'), 20);
+  // 3本の管に、1本ずつ別の句(本人の英文。仮)。管に沿って繰り返す。字は細い明朝の大文字
+  const tubeRender = () => {
+    const TW = 4096, RH = 96, c = document.createElement('canvas');
+    c.width = TW; c.height = RH * 3;
+    const x = c.getContext('2d')!;
+    x.fillStyle = '#000'; x.fillRect(0, 0, TW, RH * 3);
+    x.fillStyle = '#fff'; x.strokeStyle = '#fff'; x.lineWidth = 3; x.lineJoin = 'round'; x.textBaseline = 'alphabetic'; // 細い横画が管の小片の継ぎ目で消えるので、少し太らせる
+    const rows = ['EVERY OBJECT THE POSSIBILITY OF ANOTHER OBJECT ', 'EVERY STRUCTURE THE POSSIBILITY OF ANOTHER ORDER ', 'WHAT WE PERCEIVE AS NECESSARY MAY BE NOTHING MORE THAN AN ARRANGEMENT '];
+    rows.forEach((t, r) => {
+      x.font = '400 118px KCaslon, serif';
+      const tr = 14, adv = (ch: string) => x.measureText(ch).width + tr;
+      const w = [...t].reduce((a, ch) => a + adv(ch), 0);
+      const reps = Math.max(1, Math.round((TW * TUBE_FIT) / w)), sx = TW / (reps * w);
+      x.save(); x.translate(0, r * RH); x.scale(sx, 1);
+      let px = 0;
+      for (let k = 0; k < reps; k++) for (const ch of t) { if (ch !== ' ') { x.fillText(ch, px + tr / 2, RH * 0.92); x.strokeText(ch, px + tr / 2, RH * 0.92); } px += adv(ch); }
+      x.restore();
+    });
+    gl!.activeTexture(gl!.TEXTURE20); gl!.bindTexture(gl!.TEXTURE_2D, tubeTex);
+    gl!.pixelStorei(gl!.UNPACK_FLIP_Y_WEBGL, TUBE_FLIP);
+    gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.R8, gl!.RED, gl!.UNSIGNED_BYTE, c);
+    gl!.pixelStorei(gl!.UNPACK_FLIP_Y_WEBGL, false);
+    gl!.activeTexture(gl!.TEXTURE0);
+    tubeOk = true;
+  };
+  const TUBE_FIT = 2.0, TUBE_FLIP = false; // 字の横の詰め具合(大きいほど、管に沿って細長い字が多く並ぶ)と、上下の向き
   // 紙の置き場所: 上はヘッダーの下から、下は送りの帯の上まで(指が届く範囲と、字の範囲をそろえる)
   const tplPt = (e: PointerEvent, r: DOMRect) => ({ x: e.clientX - r.left, y: e.clientY - r.top - tplTop, t: e.timeStamp });
   const typeProg = TYPE_A ? build(FADE_VS, TYPE_MODE >= 3 ? TYPE3_FS : TYPE_FS) : null;
@@ -6449,6 +6500,7 @@ export function mountMorph(root: HTMLElement) {
         tplBot = lpSec && !NAV_FLICK ? navZone() : 0;
         tpl.resize(vw, Math.max(1, vh - tplTop - tplBot), Math.min(window.devicePixelRatio || 1, 2));
       }
+      if (tplMix && !tubeOk && tpl.k.ready) tubeRender(); // 書体が届いたら、管の字を刷る
       const tplUp = (unit: number, tex: WebGLTexture | null) => {
         gl!.activeTexture(unit); gl!.bindTexture(gl!.TEXTURE_2D, tex);
         gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA, gl!.RGBA, gl!.UNSIGNED_BYTE, tpl!.canvas);
