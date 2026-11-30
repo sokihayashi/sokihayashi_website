@@ -2,7 +2,7 @@
 // 指でなぞると、なぞった範囲いっぱいに、1字を引き伸ばした輪郭の細線が立つ(縦になぞれば縦に伸びて、行をまたぐ)。
 // 押したままにすると、そこに、ぼけた墨のかたまりが育つ。細線は、白地では黒く、墨の中では白く見える(上下をつなぐ)。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。Fraunces、SIL OFL)。
-import { INK, KEEP, PAPER, blurBlob, fitSize, mulberry32, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, KEEP, PAPER, blurBlob, wd, fitSize, mulberry32, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 const ROWS = ['soki', 'hayashi', 'design', 'video', 'vj'];
 const INFO = ['SOKI HAYASHI', 'DESIGN / VIDEO / VJ', 'TOKYO', '2026', 'SOKI-HAYASHI.COM'];
@@ -13,7 +13,9 @@ type Out = { ch: string; x0: number; y0: number; x1: number; y1: number };
 type Blob = { x: number; y: number; r: number; seed: number };
 type Act = { p0: Pt; p: Pt; ch: string; moved: boolean; blob: Blob | null };
 
-export function makeP3(): Poster {
+export function makeP3(words?: string[]): Poster {
+  const RW = words ? [0, 1, 2, 3, 4].map((i) => wd(words, i).toLowerCase()) : ROWS;
+  const GL = words ? RW.join('') : GLYPHS;
   let L: Layer | null = null; // 字(塗り)
   let M: Layer | null = null; // 描き終えた墨のかたまり(ぼかし済み)
   let T: Layer | null = null;
@@ -94,13 +96,13 @@ export function makeP3(): Poster {
         const cols = k.tall ? 3 : 5;
         INFO.forEach((t, i) => c.fillText(t, m + (i % cols) * ((W - 2 * m) / cols), m + fi + Math.floor(i / cols) * fi * 1.25));
         // 丸い字の行(行間を詰める)
-        const longest = ROWS.reduce((a, b) => (b.length > a.length ? b : a));
+        const longest = RW.reduce((a, b) => (b.length > a.length ? b : a));
         let fs = fitSize(c, (px) => `350 ${px}px KFraunces`, longest, (W - 2 * m) * 0.98);
         const top = m + fi * 3.4;
-        fs = Math.min(fs, ((H * (k.tall ? 0.62 : 0.9)) - top) / (ROWS.length * 0.86));
+        fs = Math.min(fs, ((H * (k.tall ? 0.62 : 0.9)) - top) / (RW.length * 0.86));
         c.font = `350 ${fs}px KFraunces`;
         cap = c.measureText('h').actualBoundingBoxAscent || fs * 0.7;
-        ROWS.forEach((t, i) => c.fillText(t, m, top + cap + i * fs * 0.86));
+        RW.forEach((t, i) => c.fillText(t, m, top + cap + i * fs * 0.86));
       }
       for (const b of blobs) blobDraw(M.c, k, b);
     },
@@ -133,7 +135,7 @@ export function makeP3(): Poster {
       return busy;
     },
     down(k, id, p) {
-      act.set(id, { p0: p, p, ch: GLYPHS[gi++ % GLYPHS.length], moved: false, blob: null });
+      act.set(id, { p0: p, p, ch: GL[gi++ % GL.length], moved: false, blob: null });
     },
     move(k, id, pts) {
       const a = act.get(id);

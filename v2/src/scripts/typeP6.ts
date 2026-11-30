@@ -2,11 +2,11 @@
 // 上半分は白地に黒の明朝、下半分は黒地に白の幅広のゴシック。指で囲んだ形が透明体になり、その内側だけ、下の版面(字と白黒の境)がずれて見える。
 // 縁では、ずれがもっと強くなる。囲んだ線が自分と交わると、交わりの内側は元の版面のまま(穴)。透明体は3つまで残る。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。Bodoni Moda・Unbounded・Archivo、SIL OFL)。
-import { INK, KEEP, PAPER, fitSize, polyPath, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, KEEP, PAPER, capital, fitSize, polyPath, wd, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 type Lens = { poly: Pt[]; cx: number; cy: number; s: number; dx: number; dy: number };
 
-export function makeP6(): Poster {
+export function makeP6(words?: string[]): Poster {
   let B: Layer | null = null; // 元の版面
   let C: Layer | null = null; // 元の版面 + 残っている透明体
   let R: Layer | null = null; // 縁の帯の作業用
@@ -112,8 +112,9 @@ export function makeP6(): Poster {
       if (k.showType) {
         c.textBaseline = 'alphabetic';
         // 上: 白地に黒の明朝(2行。左と右に寄せる)
-        const t1 = 'Soki', t2 = 'Hayashi';
-        const f1 = Math.min(fitSize(c, (v) => `400 ${v}px KBodoni`, t2, span * 0.98), split * 0.3);
+        const t1 = words ? capital(wd(words, 0)) : 'Soki', t2 = words ? capital(wd(words, 1)) : 'Hayashi';
+        const t12 = t1.length > t2.length ? t1 : t2;
+        const f1 = Math.min(fitSize(c, (v) => `400 ${v}px KBodoni`, t12, span * 0.98), split * 0.3);
         c.fillStyle = INK;
         c.font = `400 ${f1}px KBodoni`;
         c.fillText(t1, m, m + f1 * 0.78);
@@ -128,7 +129,7 @@ export function makeP6(): Poster {
         c.font = `400 ${f2}px KBodoni`;
         c.fillText('SOKI HAYASHI', m, split - f2 * 0.12);
         // 下: 黒地に白の幅広のゴシック(左右に振る)
-        const rows = ['DESIGN', 'VIDEO', 'VJ', 'TOKYO', '2026'];
+        const rows = words ? [2, 3, 4, 5, 6].map((i) => wd(words, i).toUpperCase()) : ['DESIGN', 'VIDEO', 'VJ', 'TOKYO', '2026'];
         const each = (H - split - m) / rows.length;
         c.fillStyle = PAPER;
         rows.forEach((t, i) => {

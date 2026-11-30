@@ -2,7 +2,7 @@
 // 指が字の上を通るたびに、その字だけが別の書体に描き替わる。同じ字をもう一度通ると、次の書体へ。
 // 四隅は平明な字、上下の組は階段状の輪郭の字(Silkscreen を輪郭で)、中央は三段の階段に組んだ輪郭の明朝(Libre Caslon)。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。どれも SIL OFL)。
-import { INK, PAPER, fitSize, type Kit, type Poster, type Pt } from './typeKit';
+import { INK, PAPER, capital, fitSize, wd, type Kit, type Poster, type Pt } from './typeKit';
 
 const KEEP_HITS = 8; // 替わったまま残る字の数(これより古い字から、元の書体に戻る)
 
@@ -25,7 +25,7 @@ const font = (f: Face, px: number) => `${f.style ?? 'normal'} ${f.weight} ${px.t
 
 type Cell = { ch: string; x: number; y: number; w: number; size: number; asc: number; desc: number; base: Face; face: Face; k: number };
 
-export function makeP1(): Poster {
+export function makeP1(words?: string[]): Poster {
   let cells: Cell[] = [];
   const last = new Map<number, { x: number; y: number; cell: number }>();
   const hits: number[] = []; // 替えた字(古い順)
@@ -69,8 +69,8 @@ export function makeP1(): Poster {
       addRow(k, '2026', PLAIN, cs, m, H - m - cs * 0.22, 'l');
       addRow(k, 'Tokyo', PLAIN, cs, W - m, H - m - cs * 0.22, 'r');
       // 上下の組(階段状の輪郭)。どの行も同じ大きさで、いちばん長い行が幅に収まる
-      const TOP = ['DESIGN/', 'VIDEO'];
-      const BOT = ['VJ/LIVE', 'VISUAL'];
+      const TOP = words ? [wd(words, 0).toUpperCase(), wd(words, 1).toUpperCase()] : ['DESIGN/', 'VIDEO'];
+      const BOT = words ? [wd(words, 5).toUpperCase(), wd(words, 6).toUpperCase()] : ['VJ/LIVE', 'VISUAL'];
       const longest = [...TOP, ...BOT].reduce((a, b) => (b.length > a.length ? b : a));
       const fb = Math.min(fitSize(c, (px) => font(SILK, px), longest, span * 0.98), H * (k.tall ? 0.085 : 0.12));
       const lb = fb * 1.02;
@@ -79,9 +79,10 @@ export function makeP1(): Poster {
       const botY = H - m - cs * 1.6 - (BOT.length - 1) * lb - fb * 0.12;
       BOT.forEach((t, i) => addRow(k, t, SILK, fb, W / 2, botY + i * lb, 'c'));
       // 中央の三段(輪郭の明朝。右下へ階段)
-      const MID = ['Soki', 'Hayashi', 'Works'];
+      const MID = words ? [capital(wd(words, 2)), capital(wd(words, 3)), capital(wd(words, 4))] : ['Soki', 'Hayashi', 'Works'];
+      const midLong = MID.reduce((a, b) => (b.length > a.length ? b : a));
       const top2 = topY + lb * (TOP.length - 1) + fb * 0.5, bot2 = botY - fb * 1.1;
-      const fc = Math.min(fitSize(c, (px) => font(CASLON, px), 'Hayashi', span * 0.62), (bot2 - top2) / 3.3);
+      const fc = Math.min(fitSize(c, (px) => font(CASLON, px), midLong, span * 0.62), (bot2 - top2) / 3.3);
       const step = (span * 0.34) / 2;
       const y0 = (top2 + bot2) / 2 - fc * 0.95 + fc * 0.36;
       MID.forEach((t, i) => addRow(k, t, CASLON, fc, m + span * 0.08 + i * step, y0 + i * fc * 0.95, 'l'));

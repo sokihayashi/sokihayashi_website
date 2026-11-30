@@ -18,7 +18,7 @@
 // 確認用: window.__morph = { phase(v), auto(on), draw(pts), state }
 
 import { makeSfx } from './sfx';
-import type { PosterLayer } from './typeKit';
+import type { Poster, PosterLayer } from './typeKit';
 
 const M = 640; // なぞった跡を覚えておく数(輪になっていて、古いものから上書きする)
 const SEG = 32; // 作品1つぶんの長さ(跡の数)
@@ -3995,8 +3995,8 @@ void main(){
 
 // 字の層(試し ?type=p1〜p9): リファレンス P1〜P9 の規則で組んだ紙(別の canvas に描いた絵)を、ヒーローの絵に重ねる。
 // 紙の墨の濃さの分だけ、下の絵を反転する(黒い地では白い字、白い紙では黒い字。字と絵が重なる所では、絵が字を抜く)。
-// 表現の変わり目(uAb.x が 0 → 1): 前の表現の間に指が描いた跡(uOld にあって、いまの紙に無い墨)が、粒にほどけ、
-// 次の絵の形がある方へ引かれて、溶け込む。跡が抜いていた字画は、元に戻る。次の絵を見て動くので、場面ごとに動きが変わる。
+// 表現の変わり目(uAb.x が 0 → 1): 前の表現の間に指が描いた跡(uOld にあって、いまの紙に無い墨)が、
+// 次の表現の法則で変形して、次の絵に吸収される(2026-11-30 本人の案。法則は変わり目ごとに専用: uLaw)。跡が抜いていた字画は、元に戻る。
 const TYPEP_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uTypeTex; // いまの紙
@@ -4006,17 +4006,34 @@ uniform vec4 uRect; // 紙の置き場所(画面の画素。左・上・幅・�
 uniform vec2 uRes;
 uniform float uK;
 uniform vec3 uAb; // 吸収の進み(0〜1。範囲の外 = なし)、地が黒か、画素の倍率
+uniform int uLaw; // 次の表現: 0 線 / 1 しずく / 2 砂 / 3 焼けた紙 / 4 針 / 5 植物 / 6 機材 / 7 4次元 / 8 管 / 9 銀河 / 10 網 / 11 クライン
 out vec4 o;
 float ink(sampler2D t, vec2 uv){
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
   return clamp(1.0 - dot(texture(t, uv).rgb, vec3(0.2126, 0.7152, 0.0722)) / 0.945, 0.0, 1.0);
 }
 float hsh(vec2 p){ p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hsh(i), hsh(i + vec2(1.0, 0.0)), f.x), mix(hsh(i + vec2(0.0, 1.0)), hsh(i + vec2(1.0, 1.0)), f.x), f.y); }
+// 跡の墨(画面の画素の位置で)
+float tr(vec2 s){ vec2 u = (s - uRect.xy) / uRect.zw; return max(ink(uOld, u) - ink(uTypeTex, u), 0.0); }
 // 絵の「形」の濃さ: 黒い地なら明るい所、白い紙なら暗い所
 float matter(vec2 fc){
   float y = dot(texture(uFrame, clamp(fc / uRes, 0.0, 1.0)).rgb, vec3(0.2126, 0.7152, 0.0722));
   return uAb.y > 0.5 ? y : 1.0 - y;
 }
+// 形がある方(上が原点の向き): まわり(近くと遠く、8方向)の形の濃さの重心
+vec2 toForm(float d){
+  vec2 g = vec2(0.0);
+  for (int i = 0; i < 8; i++) {
+    float an = float(i) * 0.7853982;
+    vec2 dir = vec2(cos(an), sin(an));
+    g += dir * (matter(gl_FragCoord.xy + dir * 26.0 * d) + 0.7 * matter(gl_FragCoord.xy + dir * 70.0 * d));
+  }
+  g.y = -g.y;
+  float l = length(g);
+  return l > 0.04 ? g / l : vec2(0.0);
+}
+vec2 rot(vec2 v, float a){ float c = cos(a), s = sin(a); return vec2(c * v.x - s * v.y, s * v.x + c * v.y); }
 void main(){
   vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
   vec2 uv = (p - uRect.xy) / uRect.zw;
@@ -4026,24 +4043,103 @@ void main(){
   if (uAb.x > 0.0 && uAb.x < 1.0) {
     float t = uAb.x, d = uAb.z;
     float tt = t * t * (3.0 - 2.0 * t);
-    // 形がある方: まわり(近くと遠く、8方向)の形の濃さの重心
-    vec2 g = vec2(0.0);
-    for (int i = 0; i < 8; i++) {
-      float an = float(i) * 0.7853982;
-      vec2 dir = vec2(cos(an), sin(an));
-      g += dir * (matter(gl_FragCoord.xy + dir * 26.0 * d) + 0.7 * matter(gl_FragCoord.xy + dir * 70.0 * d));
-    }
-    g.y = -g.y;
-    float gl = length(g);
-    vec2 gn = gl > 0.04 ? g / gl : vec2(0.0);
+    vec2 C = uRect.xy + 0.5 * uRect.zw;
+    float S = min(uRect.z, uRect.w);
     vec2 cell = floor(p / (2.0 * d));
     float h = hsh(cell), h2 = hsh(cell + 17.0);
-    // この画素に着く粒は、形から遠い側から来た(粒ごとに、進む速さが違う)
-    vec2 src = p - gn * tt * (16.0 + 120.0 * h) * d;
-    vec2 uvS = (src - uRect.xy) / uRect.zw;
-    float e = max(ink(uOld, uvS) - ink(uTypeTex, uvS), 0.0); // 跡の墨
-    float keep = step(t * 1.15, h2 + 0.15 * (1.0 - t));      // ほどける: 進むほど、粒がまばらになる
-    e *= keep * (1.0 - smoothstep(0.8, 1.0, t)) * (1.0 - clamp(matter(gl_FragCoord.xy), 0.0, 1.0) * smoothstep(0.3, 0.9, t)); // 形に着いた粒は、溶ける
+    float end = 1.0 - smoothstep(0.8, 1.0, t);
+    float e = 0.0;
+    if (uLaw == 1) {
+      // しずく: 線が墨としてにじみ、玉になって沈む
+      float r = (1.5 + 13.0 * tt) * d, b = tr(p - vec2(0.0, 10.0 * tt * d));
+      for (int i = 0; i < 8; i++) { float an = float(i) * 0.7853982 + h * 0.8; b += tr(p - vec2(0.0, 10.0 * tt * d) + vec2(cos(an), sin(an)) * r * (0.55 + 0.45 * hsh(cell + float(i)))); }
+      b /= 9.0;
+      e = smoothstep(0.1 + 0.75 * t * t, 0.16 + 0.8 * t * t, b + 0.06 * (vn(p / (9.0 * d)) - 0.5)) * end;
+    } else if (uLaw == 2) {
+      // 砂とクラドニ: 線が砂粒に崩れ、模様の線へ集まる
+      vec2 gn = toForm(d);
+      e = tr(p - gn * tt * (16.0 + 120.0 * h) * d + (vec2(h, h2) - 0.5) * 6.0 * tt * d);
+      e *= step(t * 1.15, h2 + 0.15 * (1.0 - t)) * end * (1.0 - clamp(matter(gl_FragCoord.xy), 0.0, 1.0) * smoothstep(0.3, 0.9, t));
+    } else if (uLaw == 3) {
+      // 焼けた紙: 線が、むらのある火に端から焼かれ、灰の点が上がる
+      float n = 0.7 * vn(p / (42.0 * d)) + 0.3 * vn(p / (11.0 * d));
+      float bt = 0.04 + 0.62 * n; // この画素が焼ける時刻
+      if (t < bt) {
+        float near = smoothstep(bt - 0.07, bt, t); // 焼ける直前は、焦げて太る
+        e = tr(p);
+        if (near > 0.0) for (int i = 0; i < 4; i++) { float an = float(i) * 1.5707963; e = max(e, near * tr(p + vec2(cos(an), sin(an)) * 1.8 * d)); }
+      } else {
+        float u = t - bt;
+        e = tr(p + vec2(sin(p.y * 0.07 / d + h * 6.283) * 5.0 * u * 8.0, 150.0 * u) * d) * step(0.78, h2) * (1.0 - smoothstep(0.08, 0.36, u));
+      }
+      e *= end;
+    } else if (uLaw == 4) {
+      // 針: 線が、場ごとに向きのそろった短い針に砕ける
+      float an = 6.283 * vn(p / (120.0 * d)) + 0.5;
+      vec2 dir = vec2(cos(an), sin(an)), nr = vec2(-dir.y, dir.x);
+      float st = 3.0 * tt * d;
+      for (int i = -4; i <= 4; i++) e = max(e, tr(p + dir * float(i) * st) * (1.0 - 0.1 * abs(float(i))));
+      float lane = hsh(vec2(floor(dot(p, nr) / (1.6 * d)), floor(dot(p, dir) / (26.0 * d))));
+      e *= step(0.75 * tt, lane) * (1.0 - smoothstep(0.55, 1.0, t) * step(lane, 0.9)) * end;
+    } else if (uLaw == 5) {
+      // 植物: 線が、上へ茎のように伸びて、根もとから消える
+      float col = hsh(vec2(floor(p.x / (2.0 * d)), 3.0));
+      float len = tt * 9.0 * d * (0.4 + 0.9 * col);
+      for (int i = 0; i < 8; i++) {
+        float k = float(i);
+        e = max(e, tr(p + vec2(sin(k * 0.8 + p.x * 0.03 / d) * k * 0.7 * tt * d, k * len)) * (1.0 - smoothstep(0.35, 1.0, t) * (1.0 - k / 8.0) * 1.4));
+      }
+      e *= step(0.5 * tt, col + 0.2) * end;
+    } else if (uLaw == 6) {
+      // 機材: 線が、水平と垂直の製図の線に折れる(升目の線へ寄る)
+      float g = 16.0 * d, kq = 1.0 - 0.93 * tt;
+      vec2 f = (fract(p / g + 0.5) - 0.5) * g; // いちばん近い升目の線からの ずれ
+      vec2 sv = p + vec2(f.x / kq - f.x, 0.0), sh = p + vec2(0.0, f.y / kq - f.y);
+      vec2 fv = (fract(sv / g + 0.5) - 0.5) * g, fh = (fract(sh / g + 0.5) - 0.5) * g;
+      float ev = abs(f.x / kq) <= 0.5 * g && abs(fv.x) <= abs(fv.y) ? tr(sv) : 0.0;
+      float eh = abs(f.y / kq) <= 0.5 * g && abs(fh.y) < abs(fh.x) ? tr(sh) : 0.0;
+      e = max(ev, eh) * (1.0 - smoothstep(0.7, 1.0, t)) * end;
+    } else if (uLaw == 7 || uLaw == 8) {
+      // 4次元: 線が渦に巻かれて、輪の面へ寄る。管: 線が、半径ごとに逆向きにねじれて、結び目へ吸われる
+      vec2 q = p - C;
+      float r = length(q);
+      float ang = uLaw == 7 ? 1.7 * tt * exp(-r / (0.45 * S)) : 1.3 * tt * sin(r / (46.0 * d)) * exp(-r / (0.8 * S));
+      vec2 gn = toForm(d);
+      e = tr(C + rot(q, -ang) - gn * tt * (10.0 + 90.0 * h) * d);
+      e *= step(t * 1.2, h2 + 0.3 * (1.0 - t)) * end * (1.0 - clamp(matter(gl_FragCoord.xy), 0.0, 1.0) * smoothstep(0.35, 0.9, t));
+    } else if (uLaw == 9) {
+      // 銀河: 線が、内ほど速く回って渦の腕に流れ、星の点になる
+      vec2 q = p - C;
+      float r = length(q);
+      float ang = tt * 2.6 * (70.0 * d) / (r + 50.0 * d);
+      e = tr(C + rot(q, -ang) * (1.0 + 0.25 * tt));
+      float star = hsh(floor(p / (1.5 * d)));
+      e *= mix(1.0, step(0.86, star) * 1.6, smoothstep(0.15, 0.7, t)) * end;
+    } else if (uLaw == 10) {
+      // 網: 線が、奥の一点へ縮んで落ちる
+      vec2 q = p - C;
+      float kq = 1.0 - 0.985 * tt;
+      e = tr(C + rot(q, 0.9 * tt) / kq) * (1.0 - smoothstep(0.75, 1.0, t)) * end;
+    } else if (uLaw == 11) {
+      // クライン: 線が、半分・その半分の写しに増えて、群れになる
+      float lv = tt * 3.0, l0 = floor(lv), fr = lv - l0;
+      vec2 q = (p - uRect.xy) / uRect.zw;
+      for (int i = 0; i < 2; i++) {
+        float n = exp2(l0 + float(i));
+        vec2 ti = floor(q * n), tq = fract(q * n);
+        if (mod(ti.x, 2.0) > 0.5) tq.x = 1.0 - tq.x; // 隣の写しは鏡像
+        if (mod(ti.y, 2.0) > 0.5) tq.y = 1.0 - tq.y;
+        e += tr(uRect.xy + tq * uRect.zw) * (i == 0 ? 1.0 - fr : fr);
+      }
+      e *= mix(1.0, step(0.45 * t, h2), smoothstep(0.5, 1.0, t)) * end;
+    } else {
+      // 線(最初へ戻る所): すべてが、斜め28度の一本の線に畳まれる
+      vec2 u = vec2(cos(0.4887), -sin(0.4887)), nr = vec2(-u.y, u.x);
+      float dd = dot(p - C, nr), kq = 1.0 - 0.985 * tt;
+      float sdist = dd / kq;
+      e = abs(sdist) < 0.75 * length(uRect.zw) ? tr(p + nr * (sdist - dd)) : 0.0;
+      e = min(1.0, e * (1.0 + 2.0 * tt)) * (1.0 - smoothstep(0.85, 1.0, t)) * end;
+    }
     float c = max(aB - ink(uOld, uv), 0.0); // 跡が抜いていた字画
     a = clamp(aB - c * (1.0 - smoothstep(0.05, 0.7, t)) + e, 0.0, 1.0);
   }
@@ -4310,15 +4406,19 @@ export function mountMorph(root: HTMLElement) {
   const TYPE_SRC = 'SSIBILITY OF ANOTHER OBJECT EVERY STRUCTURE THE POSSIBILITY OF ANOTHER ORDER WHAT WE PERCEIVE AS NECESSARY MAY BE NOTHING MORE THAN AN ARRANGEMENT ';
   let typeE = 0, typeOk = false, typeW = 0, typeH = 0;
   // 字の層(試し ?type=p1〜p9): P1〜P9 の紙。読み込みは、付けた時だけ
-  const TYPE_P = three ? Number(/^p([1-9])$/.exec(new URLSearchParams(location.search).get('type') ?? '')?.[1] ?? 0) : 0;
+  const TYPE_Q = new URLSearchParams(location.search).get('type') ?? '';
+  const TYPE_P = three ? (TYPE_Q === 'mix' ? 10 : Number(/^p([1-9])$/.exec(TYPE_Q)?.[1] ?? 0)) : 0; // 1〜9: その規則で通す / 10(mix): 場面ごとに規則と語を替える
   let tpl: PosterLayer | null = null;
-  let tplOk = false, tplW = 0, tplH = 0, tplTop = 0, tplBot = 0, tplK = 0, tplSeg = -1, tplAb = 1;
+  let tplMix: ((scene: number) => () => Poster) | null = null, tplScene = -1;
+  let tplOk = false, tplW = 0, tplH = 0, tplTop = 0, tplBot = 0, tplK = 0, tplSeg = -1, tplAb = 1, tplLaw = 0;
   // 表現の変わり目(展開の時刻。おおよそ): 林 / しずく / 砂とクラドニ / 焼けた紙 / 針 / 植物 / 機材 / 4次元 / 管 / 銀河 / 網 / クライン
   const TPL_CUTS = [4.6, 9.5, 17.5, 21.0, 27.5, 34.5, 39.6, 54.5, 61.5, 72.0, 84.0, 99.5];
+  // 吸収にかける秒(次の表現ごと。並びは uLaw と同じ: 線 / しずく / 砂 / 焼けた紙 / 針 / 植物 / 機材 / 4次元 / 管 / 銀河 / 網 / クライン)
+  const TPL_DUR = [1.3, 1.8, 1.6, 2.0, 1.5, 1.9, 1.5, 1.8, 1.8, 2.2, 1.4, 2.0];
   const tplProg = TYPE_P ? build(FADE_VS, TYPEP_FS) : null;
   const tplTex = tplProg ? gl.createTexture() : null;
   const tplOld = tplProg ? gl.createTexture() : null;
-  const tplU = tplProg ? { rect: gl.getUniformLocation(tplProg, 'uRect'), res: gl.getUniformLocation(tplProg, 'uRes'), k: gl.getUniformLocation(tplProg, 'uK'), ab: gl.getUniformLocation(tplProg, 'uAb') } : null;
+  const tplU = tplProg ? { rect: gl.getUniformLocation(tplProg, 'uRect'), res: gl.getUniformLocation(tplProg, 'uRes'), k: gl.getUniformLocation(tplProg, 'uK'), ab: gl.getUniformLocation(tplProg, 'uAb'), law: gl.getUniformLocation(tplProg, 'uLaw') } : null;
   if (tplProg && tplTex && tplOld) {
     for (const [unit, tex] of [[gl.TEXTURE17, tplTex], [gl.TEXTURE18, tplOld]] as [number, WebGLTexture][]) {
       gl.activeTexture(unit); gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -4330,7 +4430,7 @@ export function mountMorph(root: HTMLElement) {
     gl.useProgram(tplProg);
     gl.uniform1i(gl.getUniformLocation(tplProg, 'uTypeTex'), 17); gl.uniform1i(gl.getUniformLocation(tplProg, 'uOld'), 18); gl.uniform1i(gl.getUniformLocation(tplProg, 'uFrame'), 2);
     gl.useProgram(prog);
-    import('./typeHero').then((m) => m.mountTypeHero(TYPE_P, root.dataset.base ?? '')).then((L) => { if (dead) L?.dispose(); else tpl = L; }).catch(() => {});
+    import('./typeHero').then((m) => m.mountTypeHero(TYPE_P, root.dataset.base ?? '')).then((L) => { if (dead) L?.layer.dispose(); else if (L) { tpl = L.layer; tplMix = L.scene; } }).catch(() => {});
   }
   // 紙の置き場所: 上はヘッダーの下から、下は送りの帯の上まで(指が届く範囲と、字の範囲をそろえる)
   const tplPt = (e: PointerEvent, r: DOMRect) => ({ x: e.clientX - r.left, y: e.clientY - r.top - tplTop, t: e.timeStamp });
@@ -6359,16 +6459,30 @@ export function mountMorph(root: HTMLElement) {
         const dl = devLoop(devT)[0];
         let seg = 0;
         for (const c of TPL_CUTS) if (dl >= c) seg++;
-        if (tplSeg >= 0 && seg !== tplSeg && tplOk && tpl.touched()) {
+        seg %= TPL_CUTS.length; // 最後の区間(線へ戻った所)は、最初の区間と同じ表現
+        if (tplMix) {
+          // 混ぜる版: 場面ごとに、紙(規則と語)を替える。前の場面の字と跡は、まるごと、次の表現の法則で変形して吸収される
+          if (tplScene !== seg) {
+            if (tplScene >= 0 && tplOk) {
+              tpl.tick(performance.now());
+              tplUp(gl!.TEXTURE18, tplOld);
+              tplAb = 0.0001;
+              tplLaw = seg;
+            }
+            tpl.swap(tplMix(seg));
+            tplScene = seg;
+          }
+        } else if (tplSeg >= 0 && seg !== tplSeg && tplOk && tpl.touched()) {
           tpl.tick(performance.now());
           tplUp(gl!.TEXTURE18, tplOld);
           tpl.reset();
           tplAb = 0.0001;
+          tplLaw = seg; // 次の表現の法則で、跡を変形する
         }
         tplSeg = seg;
       }
       if (tpl.tick(performance.now())) { tplUp(gl!.TEXTURE17, tplTex); tplOk = true; }
-      if (tplAb < 1) tplAb = Math.min(1, tplAb + gDt / 1.6);
+      if (tplAb < 1) tplAb = Math.min(1, tplAb + gDt / TPL_DUR[tplLaw]);
       tplK += ((lpN > 0 ? 0 : 1) - tplK) * Math.min(1, gDt * (lpN > 0 ? 12 : 2.5)); // 情報の面へ送る間は、字を引く
       if (tplOk && tplK > 0.004) {
         const dpv = cv.width / Math.max(1, vw);
@@ -6377,6 +6491,7 @@ export function mountMorph(root: HTMLElement) {
         gl!.uniform2f(tplU.res, cv.width, cv.height);
         gl!.uniform1f(tplU.k, tplK);
         gl!.uniform3f(tplU.ab, tplAb, darkV, dpv);
+        gl!.uniform1i(tplU.law, tplLaw);
         gl!.enable(gl!.BLEND);
         gl!.blendFunc(gl!.ONE_MINUS_DST_COLOR, gl!.ONE_MINUS_SRC_COLOR);
         gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);

@@ -2,12 +2,12 @@
 // 指は細い線画を描く。描いた線が囲んだ内側では、字が輪郭だけになる(重ねて囲むと、また黒に戻る)。線は字の輪郭と同じ細さ。
 // 押しただけの所は、小さな円の内側が輪郭になる。下段の大きな数字の黒い縦画が、離れて見た時の骨格になる。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。Instrument Serif と Bodoni Moda、SIL OFL)。
-import { INK, PAPER, fitSize, keepLen, polyPath, reel, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, PAPER, fitSize, keepLen, polyPath, reel, wd, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 type Row = { t: string; font: string; px: number; x: number; y: number; sx: number; sy: number };
 type Path = { pts: Pt[]; tap: boolean };
 
-export function makeP4(): Poster {
+export function makeP4(words?: string[]): Poster {
   let S: Layer | null = null; // 黒ベタの字
   let O: Layer | null = null; // 輪郭の字
   let T1: Layer | null = null;
@@ -56,7 +56,7 @@ export function makeP4(): Poster {
         const c = S.c;
         const small = Math.max(11, Math.min(W, H) * 0.045);
         rows.push({ t: 'SOKI HAYASHI', font: 'KInstr', px: small, x: m, y: m + small * 0.8, sx: 1, sy: 1 });
-        const big = ['DESIGN', 'VIDEO', 'AT TOKYO', 'VJ LIVE'];
+        const big = words ? [0, 1, 2, 3].map((i) => wd(words, i).toUpperCase()) : ['DESIGN', 'VIDEO', 'AT TOKYO', 'VJ LIVE'];
         const nums = '2026';
         // 下段の大きな数字(縦に伸ばす)が下の 3 割、行が残り
         const numH = H * (k.tall ? 0.3 : 0.36);

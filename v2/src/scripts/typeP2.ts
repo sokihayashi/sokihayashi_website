@@ -2,7 +2,7 @@
 // 見出しは語ごとに縦長のかたまり(明朝を横に縮めた長体。輪郭だけ)。指は、太い黒い字画を描く(幅の広いペン先。向きで太さが変わる)。
 // 黒い字画が字と重なる所では、字の輪郭が白い細線として残る(墨どうしは打ち消し合う)。小組みは空きに置く。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。SIL OFL)。
-import { INK, PAPER, keepLen, reel, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, PAPER, keepLen, reel, resample, wd, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 type Word = { t: string; cx: number; cy: number; h: number; rot?: number };
 const TALL: Word[] = [
@@ -29,7 +29,7 @@ const SMALL = [
 
 type Stroke = { pts: Pt[]; ang: number; L: number };
 
-export function makeP2(): Poster {
+export function makeP2(words?: string[]): Poster {
   let A: Layer | null = null; // 字(輪郭と小組み)
   let T: Layer | null = null; // 毎コマの合成
   const strokes: Stroke[] = [];
@@ -76,7 +76,8 @@ export function makeP2(): Poster {
         c.strokeStyle = INK;
         c.lineJoin = 'round';
         c.textBaseline = 'alphabetic';
-        for (const w of k.tall ? TALL : WIDE) {
+        for (const [wi, w0] of (k.tall ? TALL : WIDE).entries()) {
+          const w = words ? { ...w0, t: wd(words, wi).toUpperCase() } : w0;
           const capH = w.h * H;
           c.font = `400 100px KBodoni`;
           const cap100 = c.measureText('H').actualBoundingBoxAscent || 70;

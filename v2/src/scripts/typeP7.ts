@@ -2,7 +2,7 @@
 // 指でなぞった所に、太さの変わる液体の筋と、離れた滴ができる。白地の上では液体はほとんど見えず、
 // 黒い字画をまたぐ所でだけ、縁と厚みが急に見え、内側にその字画の断片が拡大されて映る。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。Archivo、SIL OFL)。
-import { INK, KEEP, PAPER, Wave, clamp, fitSize, mulberry32, normals, polyPath, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, KEEP, PAPER, Wave, wd, clamp, fitSize, mulberry32, normals, polyPath, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 const WORDS = ['soki', 'hayashi', 'design', 'video', 'vj', 'tokyo'];
 const ANG = [-7, 5, -3, 8, -10, 4];
@@ -11,7 +11,7 @@ const GREY = '#8d8a84';
 type Liq = { pts: Pt[]; seed: number; endDrops: number };
 type Geo = { runs: { L: Pt[]; R: Pt[]; c: Pt[]; w: number[]; n: Float32Array; k0: number }[]; drops: { x: number; y: number; r: number }[] };
 
-export function makeP7(): Poster {
+export function makeP7(words?: string[]): Poster {
   let T: Layer | null = null; // 字(墨)
   let G: Layer | null = null; // 灰の小組み
   let Lc: Layer | null = null; // 描き終えた液体
@@ -170,7 +170,13 @@ export function makeP7(): Poster {
         const c = T.c;
         const fi = Math.max(9, Math.min(W, H) * 0.03);
         const top = m + fi * 4.2;
-        const list = k.tall ? WORDS : ['soki hayashi', 'design video', 'vj tokyo'];
+        const list = words
+          ? k.tall
+            ? [0, 1, 2, 3, 4, 5].map((i) => wd(words, i).toLowerCase())
+            : [0, 1, 2].map((i) => `${wd(words, i * 2)} ${wd(words, i * 2 + 1)}`.toLowerCase())
+          : k.tall
+            ? WORDS
+            : ['soki hayashi', 'design video', 'vj tokyo'];
         const each = (H - top - m * 2) / list.length;
         c.fillStyle = INK;
         list.forEach((t, i) => {

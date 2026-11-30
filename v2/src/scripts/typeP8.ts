@@ -2,14 +2,16 @@
 // 紙の四辺から、ふくらんだ字が内へ張り出し、余白の輪郭のところで止まる(角では字が細かく詰まる)。細い字が余白の内周を回る。
 // 指で囲むと、その形が新しい余白になる。四辺の字は、その輪郭まで伸び縮みし、細い字は新しい内周を回る。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。Unbounded の輪郭と Archivo、SIL OFL)。太い字は塗らず、輪郭だけにする。
-import { INK, PAPER, clamp, resample, smooth, type Kit, type Poster, type Pt } from './typeKit';
+import { INK, PAPER, clamp, resample, smooth, wd, type Kit, type Poster, type Pt } from './typeKit';
 
 const EDGES = { top: 'SOKIHAYASHI', right: 'DESIGNVIDEO', bottom: 'VJTOKYO', left: '2026SOKI' };
 const RING = 'soki hayashi · design · video · vj · tokyo · 2026 · soki-hayashi.com · ';
 
 type V = { x: number; y: number }[];
 
-export function makeP8(): Poster {
+export function makeP8(words?: string[]): Poster {
+  const ED = words ? { top: (wd(words, 0) + wd(words, 1)).toUpperCase(), right: (wd(words, 2) + wd(words, 3)).toUpperCase(), bottom: (wd(words, 4) + wd(words, 5)).toUpperCase(), left: (wd(words, 6) + wd(words, 0)).toUpperCase() } : EDGES;
+  const RG = words ? words.join(' · ').toLowerCase() + ' · ' : RING;
   let voidP: V = [];
   const act = new Map<number, Pt[]>();
 
@@ -81,24 +83,24 @@ export function makeP8(): Poster {
       const ox = m + g.u, e = ext(ox, m, 0, 1, g.w);
       if (i === 0) eTL = e;
       if (i === top.length - 1) eTR = e;
-      draw(EDGES.top[i % EDGES.top.length], ox, m, 1, 0, 0, 1, g.w, e);
+      draw(ED.top[i % ED.top.length], ox, m, 1, 0, 0, 1, g.w, e);
     });
     bot.forEach((g, i) => {
       const ox = m + g.u, e = ext(ox, H - m, 0, -1, g.w);
       if (i === 0) eBL = e;
       if (i === bot.length - 1) eBR = e;
-      draw(EDGES.bottom[i % EDGES.bottom.length], ox, H - m - e, 1, 0, 0, 1, g.w, e);
+      draw(ED.bottom[i % ED.bottom.length], ox, H - m - e, 1, 0, 0, 1, g.w, e);
     });
     // 右の辺(上から下へ読む)と、左の辺(下から上へ読む)
     const r0 = m + eTR + gap, r1 = H - m - eBR - gap;
     side(Math.max(0, r1 - r0)).forEach((g, i) => {
       const oy = r0 + g.u;
-      draw(EDGES.right[i % EDGES.right.length], W - m, oy, 0, 1, -1, 0, g.w, ext(W - m, oy, -1, 0, g.w));
+      draw(ED.right[i % ED.right.length], W - m, oy, 0, 1, -1, 0, g.w, ext(W - m, oy, -1, 0, g.w));
     });
     const l0 = H - m - eBL - gap, l1 = m + eTL + gap;
     side(Math.max(0, l0 - l1)).forEach((g, i) => {
       const oy = l0 - g.u;
-      draw(EDGES.left[i % EDGES.left.length], m, oy, 0, -1, 1, 0, g.w, ext(m, oy, 1, 0, g.w));
+      draw(ED.left[i % ED.left.length], m, oy, 0, -1, 1, 0, g.w, ext(m, oy, 1, 0, g.w));
     });
   }
 
@@ -120,7 +122,7 @@ export function makeP8(): Poster {
     let s = 0, idx = 0, i = 0;
     const len = P.length * 2;
     while (i < P.length - 2) {
-      const ch = RING[idx++ % RING.length];
+      const ch = RG[idx++ % RG.length];
       const w = c.measureText(ch).width;
       const a = P[i], b = P[Math.min(P.length - 1, i + 2)];
       const ang = Math.atan2(b.y - a.y, b.x - a.x);

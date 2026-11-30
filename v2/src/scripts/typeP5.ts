@@ -6,7 +6,7 @@
 // 速くなぞると細く切れる(縦になぞれば縦画が1本だけ欠ける)。ゆっくりなぞると太く裂ける(行に沿えば一語が長く裂ける)。
 // 押したままにすると、星形の輪郭がその場で膨らむ。波の細かさと振れ幅は行ごとに違う(P5 で行ごとに波が違うのと同じ)。
 
-import { keepLen, mountPoster, type Kit, type Layer, type Poster } from './typeKit';
+import { keepLen, mountPoster, wd, type Kit, type Layer, type Poster } from './typeKit';
 
 const PAPER = '#f4f1ea';
 const INK = '#000';
@@ -324,7 +324,9 @@ function tracePath(c: CanvasRenderingContext2D, p: Float32Array, closed: boolean
   if (closed) c.closePath();
 }
 
-export function makeP5(): Poster {
+export function makeP5(words?: string[]): Poster {
+  const TALL = words ? [0, 1, 2, 3, 4, 5, 6].map((i) => (i < 2 ? wd(words, i).toUpperCase() : wd(words, i).toLowerCase())) : ROWS_TALL;
+  const WIDE = words ? [0, 1, 2, 3].map((i) => `${wd(words, i * 2)} ${wd(words, i * 2 + 1)}`.toLowerCase()) : ROWS_WIDE;
   let T: Layer | null = null; // 字(組んだまま。跡は、毎回この上に重ねる)
   let W = 0, H = 0;
   let rows: Row[] = [];
@@ -372,7 +374,7 @@ export function makeP5(): Poster {
   }
 
   function layoutRows(c: CanvasRenderingContext2D) {
-    const list = H > W * 1.15 ? ROWS_TALL : ROWS_WIDE;
+    const list = H > W * 1.15 ? TALL : WIDE;
     margin = Math.round(Math.min(W, H) * 0.036);
     c.font = `300 100px ${FAMILY}, monospace`;
     const mAdv = c.measureText('0').width / 100;

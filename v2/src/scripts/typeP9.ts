@@ -3,12 +3,12 @@
 // なぞった範囲が一つの区画になり、同じ版面がちがう倍率で入る(縦長の区画では 90 度回す。切り取る位置は毎回ちがう)。
 // 端では字の一部しか見えず、隣の区画では同じ語が読める。押しただけの区画は、その中だけ倍率が上がる。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。Archivo と IBM Plex Mono、SIL OFL)。
-import { INK, KEEP, PAPER, mulberry32, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, KEEP, PAPER, mulberry32, wd, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 type Block = { c0: number; r0: number; c1: number; r1: number; z: number; rot: number; u: number; v: number };
 const UW = 100, UH = 140; // 版面の大きさ(版面の単位)
 
-function info(c: CanvasRenderingContext2D) {
+function info(c: CanvasRenderingContext2D, big: string) {
   c.fillStyle = INK;
   c.textBaseline = 'alphabetic';
   c.font = '300 13px KArchivo';
@@ -20,7 +20,9 @@ function info(c: CanvasRenderingContext2D) {
   c.fillText('2026.11.30 —', 0, 49);
   c.fillText('2026.12.31', 0, 58);
   c.font = '200 21px KArchivo';
-  c.fillText('TOKYO', 0, 84);
+  const bw = c.measureText(big).width;
+  if (bw > UW) c.font = `200 ${(21 * UW) / bw}px KArchivo`; // 長い語は、版面の幅に収める
+  c.fillText(big, 0, 84);
   c.font = '300 6.4px TP5Mono';
   c.fillText('soki-hayashi.com', 0, 98);
   c.fillRect(0, 104, UW, 0.4);
@@ -28,7 +30,8 @@ function info(c: CanvasRenderingContext2D) {
   ['works / exhibition / live', 'design: identity, ui, print', 'video: direction, camera, edit', 'vj: live visuals, tokyo'].forEach((t, i) => c.fillText(t, 0, 114 + i * 6.6));
 }
 
-export function makeP9(): Poster {
+export function makeP9(words?: string[]): Poster {
+  const BIG = words ? wd(words, 0).toUpperCase() : 'TOKYO';
   let G: Layer | null = null; // 格子の小さな版面
   let cols = 4, rows = 8, cw = 0, ch = 0, ox = 0, oy = 0;
   const blocks: Block[] = []; // 指で作った区画(古いものから消える)
@@ -57,7 +60,7 @@ export function makeP9(): Poster {
       c.rotate((rot * Math.PI) / 2);
       c.scale(s, s);
       c.translate(-b.u * UW, -b.v * UH);
-      info(c);
+      info(c, BIG);
     }
     c.restore();
     c.strokeStyle = 'rgba(0,0,0,0.55)';

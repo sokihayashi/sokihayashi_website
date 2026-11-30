@@ -74,6 +74,9 @@ export function mulberry32(a: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+// 場面ごとの語(ヒーローで、場面ごとに字を替える時に渡す)。足りない分は、頭に戻って使う
+export const wd = (words: string[], i: number) => words[((i % words.length) + words.length) % words.length];
+export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 export const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 export const smooth = (a: number, b: number, v: number) => {
   const t = clamp((v - a) / (b - a), 0, 1);
@@ -85,7 +88,13 @@ export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 export function fitSize(c: CanvasRenderingContext2D, font: (px: number) => string, text: string, w: number): number {
   c.font = font(100);
   const mw = c.measureText(text).width;
-  return mw > 0 ? (100 * w) / mw : 100;
+  if (!(mw > 0)) return 100;
+  // 大きさで字の幅が変わる書体(大きさに合わせて形が変わるもの)があるので、出た大きさで測り直す
+  let px = (100 * w) / mw;
+  c.font = font(px);
+  const mw2 = c.measureText(text).width;
+  if (mw2 > 0) px *= w / mw2;
+  return px;
 }
 
 // 線を、ほぼ一定の間隔の点に置き直す(指の点は粗いので)
@@ -217,10 +226,11 @@ export interface PosterLayer {
   tick(now: number): boolean; // 描き直したら true
   reset(): void; // 描いたものを消して、最初の版面に戻す(触れている指は、そこから描き続ける)
   touched(): boolean; // 最後に戻してから、指が触れたか
+  swap(make: () => Poster): void; // 別の規則の紙に替える(書体は、先に読み込んであること)
   dispose(): void;
 }
 
-export function createLayer(canvas: HTMLCanvasElement, base: string, make: () => Poster, opts: { showType: boolean; onKick?: () => void }): PosterLayer {
+export function createLayer(canvas: HTMLCanvasElement, base: string, make: () => Poster, opts: { showType: boolean; onKick?: () => void; fonts?: FontSpec[] }): PosterLayer {
   const ctx = canvas.getContext('2d')!;
   let poster = make();
   const rr = mulberry32((Math.random() * 1e9) | 0);
@@ -253,7 +263,7 @@ export function createLayer(canvas: HTMLCanvasElement, base: string, make: () =>
   };
   const live = new Map<number, Pt>(); // 触れている指と、その最後の位置
   let touched = false;
-  loadFonts(base, poster.fonts).then(() => {
+  loadFonts(base, [...poster.fonts, ...(opts.fonts ?? [])]).then(() => {
     if (!alive) return;
     k.ready = true;
     poster.layout(k);
@@ -310,6 +320,10 @@ export function createLayer(canvas: HTMLCanvasElement, base: string, make: () =>
       kick();
     },
     touched: () => touched,
+    swap(mk) {
+      make = mk;
+      this.reset();
+    },
     dispose() {
       alive = false;
     },
