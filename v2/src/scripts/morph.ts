@@ -99,6 +99,9 @@ uniform vec4 uCarW;          // 機材(作り直し): 入れ替えの帯(起点 
 float gCarLow = 0.0;         // 機材(作り直し): この粒を、画面の左下の小さな絵(升1つ = 1画素)に描くか
 uniform vec4 uCarE;          // 機材(作り直し): 升の大きさ(CSS px)/ 稜線を描くか / - / -
 uniform vec4 uCarS;          // 機材(作り直し): 面の点の半分の大きさ(いま, 次。立体の単位 × 縮尺で px)/ 地の明るさ / 光の強さ
+uniform highp sampler2D uObjEA; // 機材(線の磨き 2026-11-30): 稜線の序列(x = いまの立体, y = 次の立体。0.5 以上 = 折れ目・部品の境 / 0.12〜0.5 = スキャンのしわ / それ未満 = 孤立した破片)
+uniform vec4 uLn;            // 機材(線の磨き): 効かせるか / 線の太さの基準(px)/ 指のまわりで細部が現れる半径(px)/ 入れ替えの波が届く距離(px)
+uniform vec4 uLn2;           // 機材(線の磨き): 面の点の半径(いま, 次。立体の単位)/ 奥行きの縮尺 / しわの線の太さの倍率
 uniform float uJoinOld;      // 確認用(?join=old): 毛 → 植物のつなぎを、2026-11-30 の作り直しの前(粒が まっすぐ飛ぶ)に戻す
 uniform float uGrassOld;     // 確認用(?grass=old): 芽の場面を、2026-11-30 の作り直しの前の見え方に戻す
 uniform float uChlR;         // 48: 鳴る紙(クラドニ)の向き。2026-11-28 から 0(画面にそろえる。本人「斜め28°にこだわる必要はもう全くない」)。以前は 28° で、なぞると回った
@@ -3206,7 +3209,107 @@ DP dObjPat(float t, float kt, float th4){
   float k = 6.0 / (6.0 - q.z) * pr;
   return dDot(s, vec2((isB ? uCarS.y : uCarS.x) * (mor && uCarE.y > 0.5 ? 1.4 : 1.0) * sc * k * vis), 0.0, vec3(lum, 1.0, zb));
 }
+// ---- 機材の線の磨き(2026-11-30 本人「3Dのやつスキャンだからっていうのも相まって線が荒れてるのよ。それを表現に見せる工夫が欲しい」
+// 「ラインから変えろということではなく、ラインをブラッシュアップする案を探してた」)。以前の線の版は dObjOld(?car=old)。
+// 線に序列をつける(製図の線の強弱):
+//   外の輪郭 = 仕上げのシェーダー(POST_FS の carOut)が、黒い体と地の境を太い白でなぞる(いちばん太い。閉じた線)
+//   折れ目・部品の境 = 中くらいの線(稜線のうち、面の向きが折れている所・なめらかに続く長い線。読み込み時に JS が見分ける: refineSubj)
+//   スキャンのしわ = 細い線(曲がりくねった短い線)。孤立した破片は ふだん出さない
+// 稜線の折れ線は、読み込み時に なめらかにしてある(がたつきを取る)。稜線 1本につき粒 1つ(以前は粒の割り当てが乱数で、稜線の 1割ほどが欠けて線が途切れた)。
+// 残りの粒は面の点 = 面に沿った黒い板。奥の線を隠し、仕上げで外の輪郭の元になる。
+// 奥の線は灰色に沈めず、細くするだけ(白黒のまま)。入れ替えは粒を飛ばさない: 波が通ると、いまの線が たぐられて消え、次の線が引かれる。体も波で入れ替わる。
+// 4次元の半回転は、高さの帯ごとに ずらす(立体まるごとだと、途中が縦の線 1本になった)。指・マウスの近くでは、しわ・破片の線まで全部 太く現れる。
+vec3 dObjS3(vec3 p, float pr, float sc){
+  float k = 6.0 / (6.0 - p.z) * pr;
+  float cr = cos(uCarV.x), sr = sin(uCarV.x);
+  vec2 q = vec2(p.x * cr - p.y * sr, p.x * sr + p.y * cr);
+  return vec3(uView * 0.5 + uCarV.yz + vec2(q.x, -q.y) * sc * k, p.z * sc * uLn2.z);
+}
+float lnTh(float hn, float th4){
+  float e4 = th4 / 3.14159265;
+  float si = floor(clamp(hn, 0.0, 1.0) * 8.999) / 9.0;
+  float s4 = clamp((e4 - (8.0 / 9.0 - si) * 0.62) / 0.38, 0.0, 1.0);
+  return 3.14159265 * s4 * s4 * (3.0 - 2.0 * s4);
+}
+float lnWave(vec2 s){ return 0.6 * clamp(length(s - uObjM3.zw) / uLn.w, 0.0, 1.0); } // 入れ替えの波が、その点に届く時(0〜0.6)
+DP dObjLn(float t, float kt, float th4){
+  int NT = ${NU} * NVi, NG = NT - 4096;
+  int j = int(float(gI) * float(NT) / float(NG)); int ju = j / NVi, jv = j - ju * NVi;
+  int jp = int(float(max(gI - 1, 0)) * float(NT) / float(NG));
+  bool isE = gI == 0 || (uint(j) * 40000U) / uint(NT) != (uint(jp) * 40000U) / uint(NT); // 稜線(4万本)1本につき、先頭の粒 1つ
+  float spA = max(-2.0 * uObjM2.y, 0.2), spB = max(-2.0 * uObjM2.z, 0.2);
+  float mor = uObjM.x;
+  float cr = cos(uCarV.x), sr = sin(uCarV.x);
+  if (!isE) { // 面の点
+    vec3 p = texelFetch(uObjP, ivec2(ju, jv), 0).xyz; vec4 Nq = texelFetch(uObjN, ivec2(ju, jv), 0);
+    vec3 n = Nq.xyz; float rk = abs(Nq.w); bool two = Nq.w < 0.0; // two: 裏からも描く点
+    float base = uObjM2.y, sp = spA, sc = uObjM3.x, R = uLn2.x;
+    if (mor > 0.0) {
+      float hA = clamp((p.y - base) / sp, 0.0, 1.0), prA; vec3 sA = dObjS3(dObjT(p, hA, lnTh(hA, th4), prA), prA, sc);
+      vec4 Bq = texelFetch(uObjB, ivec2(ju, jv), 0);
+      float hB = clamp((Bq.y - uObjM2.z) / spB, 0.0, 1.0), prB; vec3 sB = dObjS3(dObjT(Bq.xyz, hB, lnTh(hB, th4), prB), prB, uObjM3.y);
+      // 入れ替えの間、面の点を 2組に分ける: 奇数の組は すぐ いまの体を離れ、波が通った所から 次の体になる。偶数の組は 波が来るまで いまの体に残る。
+      // (粒ごとに「次の位置を波が通ったら移る」だけだと、波より先で いまの体が まばらに抜け、泡のような輪郭が出た。)半分ずつになる分、板を大きくする
+      bool odd = (j & 1) == 1;
+      R *= 1.42;
+      if (mor > lnWave(sB.xy) + 0.1 && (odd || mor > lnWave(sA.xy) + 0.1)) {
+        float rq = floor(Bq.w / 1048576.0), rem = Bq.w - rq * 1048576.0, a1 = floor(rem / 1024.0), a2 = rem - a1 * 1024.0;
+        a1 = a1 / 1023.0 * 3.14159265; a2 = a2 / 1023.0 * 6.2831853 - 3.14159265;
+        n = vec3(sin(a1) * cos(a2), cos(a1), sin(a1) * sin(a2)); two = rq >= 8.0; rk = 0.7 + 0.3 * (rq - (two ? 8.0 : 0.0)) / 7.0;
+        p = Bq.xyz; base = uObjM2.z; sp = spB; sc = uObjM3.y; R = uLn2.y * 1.42;
+      } else if (odd || mor > lnWave(sA.xy) + 0.1) return dDot(sA, vec2(0.0), 1.0, D_INK);
+    }
+    float hn = clamp((p.y - base) / sp, 0.0, 1.0), th = lnTh(hn, th4), pr;
+    vec3 q = dObjT(p, hn, th, pr);
+    vec3 s = dObjS3(q, pr, sc);
+    vec3 nn = dObjR(n, hn);
+    // (裏を向いた面を省く案は やめた: スキャンの面に穴があり、そこから奥の面の裏が見える所で、体に穴があいた。two = 向きが内を向いた点の印は、いまは使っていない)
+    float c4 = cos(th);
+    nn = normalize(vec3(nn.x * (c4 < 0.0 ? -1.0 : 1.0), nn.y * abs(c4), nn.z * abs(c4)) + vec3(1e-4, 0.0, 0.0)); // 半回転で つぶれた面の向き
+    vec2 g = vec2(nn.x * cr - nn.y * sr, -(nn.x * sr + nn.y * cr)); float gn = length(g);
+    vec2 td = gn > 1e-3 ? vec2(-g.y, g.x) / gn : vec2(1.0, 0.0);
+    float Rp = R * max(rk, 0.3) * sc * 6.0 / (6.0 - q.z) * pr;
+    return dSeg(s - vec3(td * Rp, 0.0), s + vec3(td * Rp, 0.0), max(Rp * abs(nn.z), 0.55), D_INK, 1.0); // 面に沿った板(横から見える所では、輪郭に沿う細い板になり、外へ はみ出さない)
+  }
+  vec4 E0 = texelFetch(uObjE0, ivec2(ju, jv), 0), E1 = texelFetch(uObjE1, ivec2(ju, jv), 0), E2 = texelFetch(uObjE2, ivec2(ju, jv), 0);
+  vec3 e0 = E0.xyz, e1 = vec3(E0.w, E1.x, E1.y);
+  vec2 EA = texelFetch(uObjEA, ivec2(ju, jv), 0).xy;
+  float hs = hsh(uint(gI) * 41U + 3U);
+  float at = EA.x, base = uObjM2.y, sp = spA, sc = uObjM3.x, R = uLn2.x, len = 1.0;
+  if (mor > 0.0) {
+    vec3 b0 = vec3(E1.z, E1.w, E2.x), b1 = vec3(E2.y, E2.z, E2.w), ma = (e0 + e1) * 0.5, mb = (b0 + b1) * 0.5;
+    float hA = clamp((ma.y - base) / sp, 0.0, 1.0), prA; vec3 sA = dObjS3(dObjT(ma, hA, lnTh(hA, th4), prA), prA, sc);
+    float hB = clamp((mb.y - uObjM2.z) / spB, 0.0, 1.0), prB; vec3 sB = dObjS3(dObjT(mb, hB, lnTh(hB, th4), prB), prB, uObjM3.y);
+    float tA = lnWave(sA.xy) + 0.05 * hs;
+    float mA = clamp((mor - tA) / 0.15, 0.0, 1.0);                                              // いまの線は、波が来るまで そのまま。波が通ると たぐられて消える
+    float mB = clamp((mor - max(tA + 0.15, lnWave(sB.xy) + 0.15 + 0.05 * hs)) / 0.12, 0.0, 1.0); // 次の線は、波が通った後に引かれる(いまの線を離れてから)
+    if (mB > 0.0) { e0 = b0; e1 = b1; at = EA.y; base = uObjM2.z; sp = spB; sc = uObjM3.y; R = uLn2.y; len = mB; }
+    else len = 1.0 - mA;
+  }
+  vec3 md = (e0 + e1) * 0.5;
+  float hn = clamp((md.y - base) / sp, 0.0, 1.0), th = lnTh(hn, th4), pr0, pr1;
+  vec3 p0 = dObjT(e0, hn, th, pr0), p1 = dObjT(e1, hn, th, pr1);
+  // 描き上がり: 骨組み(折れ目)が先に、下から引かれる。描き込み(しわ)は後から
+  float key = at >= 0.5 ? 0.24 * hn + 0.05 * hs : 0.22 + 0.5 * hn + 0.14 * hs;
+  float dk = mor > 0.0 ? 1.0 : clamp((uObjM2.w - key) / 0.07, 0.0, 1.0);
+  len *= dk;
+  float zb = 1.1 * R * sc * uLn2.z + 1.5; // 線は、体の板より少し手前へ
+  vec3 s0 = dObjS3(p0, pr0, sc) + vec3(0.0, 0.0, zb), s1 = dObjS3(p1, pr1, sc) + vec3(0.0, 0.0, zb);
+  vec2 fd = (s0.xy + s1.xy) * 0.5 - uFing.xy;
+  float fg = uFing.z * exp(-dot(fd, fd) / (2.0 * uLn.z * uLn.z)); // 指・マウスの近く: 細部(しわ・破片)まで現れる
+  float wz = mix(0.62, 1.0, smoothstep(-0.7, 0.5, (p0.z + p1.z) * 0.5)); // 奥の線は細く(灰色にはしない)
+  float w;
+  if (at >= 0.5) w = uLn.y * mix(0.42, 1.12, (at - 0.5) * 2.0) * wz; // 込み合う所の折れ目は細い(JS が序列を 0.5 のほうへ下げてある)
+  else if (at >= 0.12) w = uLn.y * mix(mix(0.2, 0.36, (at - 0.12) / 0.38) * uLn2.w, 0.8, fg) * mix(1.0, wz, 0.5);
+  else w = uLn.y * 0.7 * smoothstep(0.25, 0.6, fg);
+  if (len < 0.002 || w < 0.04) return dSeg(s0, s0, 0.0, D_PAPER, 1.0);
+  vec2 dv = s1.xy - s0.xy; float dl = max(length(dv), 1e-3);
+  vec3 ex = vec3(dv / dl * min(w * 0.6, 1.2), 0.0); // 継ぎ目が欠けないよう、両端を少し延ばす
+  s1 = mix(s0, s1, len);
+  return dSeg(s0 - ex, s1 + ex * step(0.999, len), w, D_PAPER * (1.0 + 0.5 * (1.0 - dk) * step(0.001, dk)), 1.0);
+}
 DP dObj(float t, float kt, float th4){
+  if (uLn.x > 0.5) return dObjLn(t, kt, th4);
   if (uCarOld > 0.5 || uFrmN.z > 0.0) return dObjOld(t, kt, th4); // LP へ送る間は、粒が枠線へ組み直るので、以前の描き方(画面の大きさ・絵の色)で
   return dObjPat(t, kt, th4);
 }
@@ -3986,6 +4089,24 @@ float carV(vec2 fc, float paper){ // paper: 刷りの反転の拍(白い紙)。�
   if (uCarW.w > 0.5) { float d = abs(dot(pc - uCarW.xy, vec2(0.4695, -0.8829))); if (abs(d - uCarW.z) < cd) v = 1.0; } // 入れ替えの帯の縁: 升1つぶんの白い段々の線
   return v;
 }
+// ---- 機材(線の磨き 2026-11-30): 外の輪郭。黒い体(墨の色。地の黒より わずかに明るい)と地の境を、太い白でなぞる。
+// まわりの円(半径 uCarO.y)の中で「地でない」画素の割合を数え、割合が半分の所(= 境)を中心に、幅 uCarO.z の帯を白にする。
+// 割合で見るので、体の板の ふちの でこぼこ・体の中の小さな穴・細い線の にじみ では線が乱れない(境が 円の大きさで ならされる)。
+// (はじめは 8方向に体があるかを見て塗った。板の ふちの段々が そのまま輪郭の がたつきになった)
+uniform vec4 uCarO; // 出す度合い / 円の半径(実画素)/ 帯の半分の幅(割合の単位。0.5 で円いっぱい)/ -
+float lnLum(vec2 p){ return dot(texture(uImg, p / uRes).rgb, vec3(0.3333)); }
+float carOut(vec2 fc){
+  const float TH = 0.022;
+  float f = step(TH, lnLum(fc)) * 1.5;
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.7853982;
+    f += step(TH, lnLum(fc + vec2(cos(a + 0.2), sin(a + 0.2)) * uCarO.y)) * 1.6;
+    f += step(TH, lnLum(fc + vec2(cos(a + 0.6), sin(a + 0.6)) * uCarO.y * 0.72));
+    f += step(TH, lnLum(fc + vec2(cos(a + 0.05), sin(a + 0.05)) * uCarO.y * 0.4)) * 0.6;
+  }
+  f /= 1.5 + 8.0 * 3.2;
+  return 1.0 - smoothstep(uCarO.z, uCarO.z + 0.1, abs(f - 0.5));
+}
 float grainAmt(float l, float shadow){ return smoothstep(0.0, 0.18, l + shadow) * (1.0 - smoothstep(0.7, 1.0, l)) * (0.55 + 0.45 * (1.0 - abs(l * 2.0 - 0.9))); }
 void main(){
   float an = uAnalog; float dg = 1.0 - an;
@@ -4010,6 +4131,7 @@ void main(){
   c.r = mix(c.r, texture(uImg, vUv + vec2(px.x * sh, 0.0)).r, dg);
   c.b = mix(c.b, texture(uImg, vUv - vec2(px.x * sh, 0.0)).b, dg);
   c *= 1.0 - dg * 0.07 * (0.5 + 0.5 * sin(gl_FragCoord.y * 3.14159 * 0.5));
+  if (uCarO.x > 0.001) c = max(c, vec3(0.925, 0.918, 0.895) * carOut(gl_FragCoord.xy) * uCarO.x); // 機材(線の磨き): 外の輪郭(このあとの刷りの反転・粒は、ほかの線と同じに掛かる)
   // アナログ: 粒子、周辺の落ち、黒の浮き、わずかな暖かさ
   float n = h(floor(gl_FragCoord.xy / 1.5) + fract(uTime * 7.0) * 91.0) - 0.5;
   c += n * 0.05 * an * (1.0 - clamp(uGrade.x + uGrade.y + uGrade.z, 0.0, 1.0)); // 立体の版では、下のパートごとの粒に置き換える
@@ -4037,6 +4159,7 @@ void main(){
       blr += dot(e, vec3(0.3333)) * sp; wr += sp;
     }
     bl /= 12.0; blr /= max(wr, vec3(1e-3));
+    bl *= 1.0 - 0.75 * uCarO.x; blr *= 1.0 - 0.75 * uCarO.x; // 機材(線の磨き): 線が太く多いので、にじみを控える(重なって白い塊になった)
     // にじみは、明るい所の「外側」にだけ出す(明るい所そのものの色、つまり写真の色は変えない)
     bl *= 1.0 - smoothstep(th - 0.1, th + 0.2, lum);
     // 2D(刷り): 黒が紙の上の墨のように少し浮き、ハイライトは紙の白で止まる。彩度をわずかに落とす。
@@ -4585,8 +4708,18 @@ export function mountMorph(root: HTMLElement) {
   for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
   for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
   gl.uniform1i(U('uObjB'), 18);
+  // 機材(線の磨き 2026-11-30): 稜線の序列(x = いまの立体, y = 次の立体)
+  const objEAArr = new Float32Array(OW * OH * 4), objEATex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE21); gl.bindTexture(gl.TEXTURE_2D, objEATex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, OW, OH, 0, gl.RGBA, gl.FLOAT, objEAArr);
+  for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
+  for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+  gl.uniform1i(U('uObjEA'), 21);
+  const uLnL = U('uLn'), uLn2L = U('uLn2'), puCarO = gl.getUniformLocation(post, 'uCarO');
+  // 線の版の切り替え: 既定 = 線の磨き(dObjLn)。?car=old = 磨く前の線の版(dObjOld)。?car=dither = 升目の版。磨いた版は 展開の流れ(morph-3d の既定)だけ
+  const carQs = new URLSearchParams(location.search), CAR_LN = three && !(parseInt(carQs.get('only') ?? '', 10) >= 0) && carQs.get('flow') !== 'parts' && carQs.get('car') !== 'old' && carQs.get('car') !== 'dither';
   gl.activeTexture(gl.TEXTURE0);
-  type Subj = { p: Float32Array; n: Float32Array; order: Uint32Array; area: number; hx: number; hz: number; lo: number; hi: number; idx: number; e?: Float32Array };
+  type Subj = { p: Float32Array; n: Float32Array; order: Uint32Array; area: number; hx: number; hz: number; lo: number; hi: number; idx: number; e?: Float32Array; e2?: Float32Array; ea?: Float32Array; rk?: Float32Array }; // e2・ea・rk: 線の磨き(なめらかにした稜線 / 稜線の序列 / 面の点の半径の割合)
   const subs: Subj[] = [];
   let objReady = false, objA = -1, objI = 0, objHalfW = 1, objHalfH = 1.25, objCell = 0.01, wrap = [-1.25, 1.25, 0.6, 0.42];
   // 表面: 帯に沿って、下から上へ(帯の先頭から順に、立体の下から貼りついていく)。
@@ -4595,24 +4728,28 @@ export function mountMorph(root: HTMLElement) {
     for (let iu = 0; iu < NU; iu++) for (let iv = 0; iv < NV; iv++) {
       const j = sb.order[Math.min(NPt - 1, Math.floor(((iu * NV + iv) * NPt) / NT))], k = (iv * NU + iu) * 4;
       ap[k] = sb.p[j * 3]; ap[k + 1] = sb.p[j * 3 + 1] - mid; ap[k + 2] = sb.p[j * 3 + 2];
-      an[k] = sb.n[j * 3]; an[k + 1] = sb.n[j * 3 + 1]; an[k + 2] = sb.n[j * 3 + 2];
+      an[k] = sb.n[j * 3]; an[k + 1] = sb.n[j * 3 + 1]; an[k + 2] = sb.n[j * 3 + 2]; an[k + 3] = sb.rk ? sb.rk[j] : 1; // 負 = 裏からも描く点
     }
   };
   // 稜線の線分(37・38): いまの立体の A・B と、次の立体の A・B を、3枚の RGBA に詰める。帯の面 1枚につき 1本。
   const fillEdges = (sb: Subj, nx: Subj) => {
-    const E = sb.e, F = nx.e ?? sb.e, NT = NU * NV; if (!E || !F) return;
+    const ln = CAR_LN && !!sb.e2 && !!sb.ea; // 線の磨き: なめらかにした稜線と、その序列
+    const E = ln ? sb.e2 : sb.e, F = (ln ? nx.e2 : nx.e) ?? E, NT = NU * NV; if (!E || !F) return;
+    const eaA = ln ? sb.ea! : null, eaB = ln ? nx.ea ?? sb.ea! : null;
     const NE = E.length / 6, m0 = (sb.lo + sb.hi) / 2, m1 = (nx.lo + nx.hi) / 2, [e0, e1, e2] = [objArr[3], objArr[4], objArr[5]];
     for (let iu = 0; iu < NU; iu++) for (let iv = 0; iv < NV; iv++) {
       const j = Math.min(NE - 1, Math.floor(((iu * NV + iv) * NE) / NT)) * 6, k = (iv * NU + iu) * 4;
       e0[k] = E[j]; e0[k + 1] = E[j + 1] - m0; e0[k + 2] = E[j + 2]; e0[k + 3] = E[j + 3];
       e1[k] = E[j + 4] - m0; e1[k + 1] = E[j + 5]; e1[k + 2] = F[j]; e1[k + 3] = F[j + 1] - m1;
       e2[k] = F[j + 2]; e2[k + 1] = F[j + 3]; e2[k + 2] = F[j + 4] - m1; e2[k + 3] = F[j + 5];
+      if (eaA && eaB) { objEAArr[k] = eaA[j / 6]; objEAArr[k + 1] = eaB[j / 6]; }
     }
   };
   const applySubject = (sb: Subj, nx: Subj = sb) => {
     const NPt = sb.p.length / 3, mid = (sb.lo + sb.hi) / 2;
     fillSurface(sb, objArr[0], objArr[1]);
     fillEdges(sb, nx);
+    if (CAR_LN) { gl.activeTexture(gl.TEXTURE21); gl.bindTexture(gl.TEXTURE_2D, objEATex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, OW, OH, gl.RGBA, gl.FLOAT, objEAArr); }
     if (three) { // 機材(作り直し): 次の立体の面の点
       const NB = nx.p.length / 3, NT = NU * NV, mB = (nx.lo + nx.hi) / 2;
       for (let iu = 0; iu < NU; iu++) for (let iv = 0; iv < NV; iv++) {
@@ -4620,6 +4757,7 @@ export function mountMorph(root: HTMLElement) {
         objBArr[k] = nx.p[j * 3]; objBArr[k + 1] = nx.p[j * 3 + 1] - mB; objBArr[k + 2] = nx.p[j * 3 + 2];
         const a1 = Math.acos(Math.max(-1, Math.min(1, nx.n[j * 3 + 1]))), a2 = Math.atan2(nx.n[j * 3 + 2], nx.n[j * 3]);
         objBArr[k + 3] = Math.floor((a1 / Math.PI) * 2047) * 4096 + Math.floor(((a2 + Math.PI) / (Math.PI * 2)) * 4095);
+        if (CAR_LN) objBArr[k + 3] = ((nx.rk && nx.rk[j] < 0 ? 8 : 0) + Math.round(((Math.abs(nx.rk ? nx.rk[j] : 1) - 0.7) / 0.3) * 7)) * 1048576 + Math.round((a1 / Math.PI) * 1023) * 1024 + Math.round(((a2 + Math.PI) / (Math.PI * 2)) * 1023); // 線の磨き: 裏からも描くか(1ビット)+ 半径の割合(3ビット)+ 向き(10 + 10ビット)
       }
       gl.activeTexture(gl.TEXTURE18); gl.bindTexture(gl.TEXTURE_2D, objBTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, OW, OH, gl.RGBA, gl.FLOAT, objBArr);
     }
@@ -4650,7 +4788,7 @@ export function mountMorph(root: HTMLElement) {
   // 2026-11-29 本人「3Dの遷移やっぱり違和感ある、なんで1/4づつなんだ」: ヒルベルト曲線の順に飛ばすと、曲線の大きな曲がり目で画面が 4つの かたまりに分かれて見えた。
   // 稜線の並びは「高さ → 軸のまわりの向き → 軸からの遠さ」の分位にした(どの機材も同じ並べ方)。粒の番号が同じ稜線どうしは、
   // 上は上、正面は正面、外側は外側にある(高さ 40段 × 向き 25区 × 遠さの順)。飛ぶ順番は番号ではなく、波で決める(シェーダー)。
-  const sortEdges = (sb: Subj, ef: Float32Array) => {
+  const sortEdges = (sb: Subj, ef: Float32Array, perm?: Uint32Array) => { // perm: 並べ直した後の i 番目が、元の何番目か(線の磨きが、序列を同じ順に並べるため)
     const NE = ef.length / 6, NB = 40, NA = 25;
     const mx = new Float32Array(NE), my = new Float32Array(NE), mz = new Float32Array(NE);
     for (let i = 0; i < NE; i++) { const o = i * 6; mx[i] = (ef[o] + ef[o + 3]) * 0.5; my[i] = (ef[o + 1] + ef[o + 4]) * 0.5; mz[i] = (ef[o + 2] + ef[o + 5]) * 0.5; }
@@ -4664,13 +4802,102 @@ export function mountMorph(root: HTMLElement) {
       for (let k = 0; k < NA; k++) {
         const c0 = Math.floor((k * band.length) / NA), c1 = Math.floor(((k + 1) * band.length) / NA);
         const cell = band.slice(c0, c1).sort((a, b) => Math.hypot(mx[a], mz[a]) - Math.hypot(mx[b], mz[b]));
-        for (const e of cell) out.set(ef.subarray(e * 6, e * 6 + 6), (w++) * 6);
+        for (const e of cell) { if (perm) perm[w] = e; out.set(ef.subarray(e * 6, e * 6 + 6), (w++) * 6); }
       }
     }
     return out;
   };
+  // ---- 機材の線の磨き(2026-11-30 本人「スキャンだから線が荒れてる。それを表現に見せる工夫が欲しい」): 稜線に序列をつけ、がたつきを取る。
+  // データには 折れ角も 輪郭かどうかも 入っていない(端点が2つあるだけ)。いまある値から見分ける:
+  //   つながり = 端点が同じ稜線は ひと続き(スキャンの立体で 5千本ほどの鎖になる)。短く孤立した鎖は 破片
+  //   荒れ = 鎖の節での折れ(しわは 曲がりくねり、枝分かれが多い。作られた折れ目・部品の境は まっすぐか なめらかな弧)
+  //   折れ = まわりの面の点の向きのばらつき(面が折れている所の稜線は、向きが割れる)
+  // 点数 = 折れ × 2 − 荒れ × 1.2 + 鎖の長さ(1 まで)× 0.25。0.2 より上 = 折れ目・部品の境(ea 0.76〜1。込み合う所は 0.5 のほうへ下げる)、下 = しわ(0.12〜0.5)、鎖が 0.05 より短い = 破片(0.05)。
+  // そのあと、2本の稜線をつなぐ節を 両隣の真ん中へ寄せる(3回)= 線の がたつきを取る。面の点には、いちばん近い折れ目までの距離(rk)を持たせる(体の板が 折れ目の外へ はみ出さないように)。
+  const refineSubj = (sb: Subj, ei: Int16Array) => {
+    const NE = ei.length / 6, K = OBJ_K, NPt = sb.p.length / 3;
+    const node = new Map<number, number>(), ia = new Int32Array(NE), ib = new Int32Array(NE), vx: number[] = [];
+    const nid = (o: number) => { const key = (ei[o] + 32768) * 4294967296 + (ei[o + 1] + 32768) * 65536 + (ei[o + 2] + 32768); let v = node.get(key); if (v === undefined) { v = vx.length / 3; node.set(key, v); vx.push(ei[o] * K, ei[o + 1] * K, ei[o + 2] * K); } return v; };
+    for (let i = 0; i < NE; i++) { ia[i] = nid(i * 6); ib[i] = nid(i * 6 + 3); }
+    const NN = vx.length / 3, V = new Float32Array(vx), deg = new Uint16Array(NN), par = new Int32Array(NN), L = new Float32Array(NE);
+    for (let i = 0; i < NN; i++) par[i] = i;
+    const find = (x: number) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+    const ox = new Float32Array(NN), oy = new Float32Array(NN), oz = new Float32Array(NN);
+    for (let i = 0; i < NE; i++) {
+      const a = ia[i], b = ib[i], dx = V[b * 3] - V[a * 3], dy = V[b * 3 + 1] - V[a * 3 + 1], dz = V[b * 3 + 2] - V[a * 3 + 2], l = Math.hypot(dx, dy, dz), q = l > 1e-9 ? 1 / l : 0;
+      L[i] = l; deg[a]++; deg[b]++;
+      ox[a] += dx * q; oy[a] += dy * q; oz[a] += dz * q; ox[b] -= dx * q; oy[b] -= dy * q; oz[b] -= dz * q;
+      const ra = find(a), rb = find(b); if (ra !== rb) par[ra] = rb;
+    }
+    const clen = new Float32Array(NN); for (let i = 0; i < NE; i++) clen[find(ia[i])] += L[i];
+    const turn = new Float32Array(NN); for (let v = 0; v < NN; v++) turn[v] = deg[v] === 2 ? Math.hypot(ox[v], oy[v], oz[v]) / 2 : deg[v] >= 3 ? 0.7 : 0;
+    // 升目(数え上げ)に点を入れて、近くの点を引く
+    const s0 = Math.sqrt(sb.area / NPt), rr = 2.0 * s0, G = Math.max(4, Math.min(96, Math.floor(2.6 / rr))), cs = 2.6 / G;
+    const ci = (x: number) => Math.min(G - 1, Math.max(0, Math.floor((x + 1.3) / cs)));
+    const mkGrid = (n: number, x: (i: number) => number, y: (i: number) => number, z: (i: number) => number) => {
+      const st = new Int32Array(G * G * G + 1), cc = new Int32Array(n);
+      for (let i = 0; i < n; i++) { cc[i] = ci(x(i)) + G * (ci(y(i)) + G * ci(z(i))); st[cc[i] + 1]++; }
+      for (let c = 0; c < G * G * G; c++) st[c + 1] += st[c];
+      const it = new Int32Array(n), fl = st.slice();
+      for (let i = 0; i < n; i++) it[fl[cc[i]]++] = i;
+      return { st, it };
+    };
+    const near = (g: { st: Int32Array; it: Int32Array }, x: number, y: number, z: number, f: (i: number) => void) => {
+      const cx = ci(x), cy = ci(y), cz = ci(z);
+      for (let dz = -1; dz <= 1; dz++) { const zz = cz + dz; if (zz < 0 || zz >= G) continue; for (let dy = -1; dy <= 1; dy++) { const yy = cy + dy; if (yy < 0 || yy >= G) continue; for (let dx = -1; dx <= 1; dx++) { const xx = cx + dx; if (xx < 0 || xx >= G) continue; const c = xx + G * (yy + G * zz); for (let k = g.st[c]; k < g.st[c + 1]; k++) f(g.it[k]); } } }
+    };
+    const P = sb.p, Nn = sb.n;
+    const gP = mkGrid(NPt, (i) => P[i * 3], (i) => P[i * 3 + 1], (i) => P[i * 3 + 2]);
+    const rough = new Float32Array(NE), spread = new Float32Array(NE);
+    for (let i = 0; i < NE; i++) {
+      const a = ia[i] * 3, b = ib[i] * 3, mx = (V[a] + V[b]) * 0.5, my = (V[a + 1] + V[b + 1]) * 0.5, mz = (V[a + 2] + V[b + 2]) * 0.5;
+      let sx = 0, sy = 0, sz = 0, n = 0;
+      near(gP, mx, my, mz, (k) => { const dx = P[k * 3] - mx, dy = P[k * 3 + 1] - my, dz = P[k * 3 + 2] - mz; if (dx * dx + dy * dy + dz * dz < rr * rr) { sx += Nn[k * 3]; sy += Nn[k * 3 + 1]; sz += Nn[k * 3 + 2]; n++; } });
+      spread[i] = n >= 3 ? 1 - Math.hypot(sx, sy, sz) / n : 0.15;
+      rough[i] = (turn[ia[i]] + turn[ib[i]]) * 0.5;
+    }
+    const ns = new Float32Array(NN);
+    const diffuse = (x: Float32Array, times: number) => { for (let t = 0; t < times; t++) { ns.fill(0); for (let i = 0; i < NE; i++) { ns[ia[i]] += x[i]; ns[ib[i]] += x[i]; } for (let i = 0; i < NE; i++) x[i] = 0.5 * x[i] + 0.25 * (ns[ia[i]] / deg[ia[i]] + ns[ib[i]] / deg[ib[i]]); } };
+    diffuse(rough, 8); diffuse(spread, 4);
+    const ea = new Float32Array(NE);
+    for (let i = 0; i < NE; i++) {
+      const cl = clen[find(ia[i])], sc = spread[i] * 2.0 - rough[i] * 1.2 + Math.min(cl, 1) * 0.25;
+      ea[i] = cl < 0.05 ? 0.05 : sc > 0.2 ? 0.76 + Math.min(0.24, (sc - 0.2) * 0.3) : 0.12 + 0.37 * Math.min(1, Math.max(0, (sc + 0.5) / 0.7));
+    }
+    // なめらかに
+    const ax = new Float32Array(NN * 3);
+    for (let t = 0; t < 3; t++) {
+      ax.fill(0);
+      for (let i = 0; i < NE; i++) { const a = ia[i] * 3, b = ib[i] * 3; ax[a] += V[b]; ax[a + 1] += V[b + 1]; ax[a + 2] += V[b + 2]; ax[b] += V[a]; ax[b + 1] += V[a + 1]; ax[b + 2] += V[a + 2]; }
+      for (let v = 0; v < NN; v++) if (deg[v] === 2) for (let k = 0; k < 3; k++) V[v * 3 + k] = V[v * 3 + k] * 0.5 + ax[v * 3 + k] * 0.25;
+    }
+    const ef = new Float32Array(NE * 6);
+    for (let i = 0; i < NE; i++) { ef.set(V.subarray(ia[i] * 3, ia[i] * 3 + 3), i * 6); ef.set(V.subarray(ib[i] * 3, ib[i] * 3 + 3), i * 6 + 3); }
+    const perm = new Uint32Array(NE);
+    sb.e2 = sortEdges(sb, ef, perm);
+    // 面の点: いちばん近い折れ目(序列 0.5 以上の稜線の真ん中)までの距離 ÷ 板の半径の目安。0.7〜1
+    const hard: number[] = []; for (let i = 0; i < NE; i++) if (ea[i] >= 0.5) hard.push(i);
+    const hx = (k: number) => (ef[hard[k] * 6] + ef[hard[k] * 6 + 3]) * 0.5, hy = (k: number) => (ef[hard[k] * 6 + 1] + ef[hard[k] * 6 + 4]) * 0.5, hz = (k: number) => (ef[hard[k] * 6 + 2] + ef[hard[k] * 6 + 5]) * 0.5;
+    const gH = mkGrid(hard.length, hx, hy, hz), Rref = 1.2 * s0;
+    // 折れ目が込み合う所(レンズの輪が何重にも並ぶ所など)は、線を細くする(同じ太さで並ぶと、白い塊になった)。1本の線が通るだけなら 円の中に 2·rr ÷ 稜線の長さ 本
+    { let ls = 0; for (let i = 0; i < NE; i++) ls += L[i]; const one = (2 * rr) / Math.max(ls / NE, 1e-4);
+      const dn = new Float32Array(hard.length);
+      for (let k = 0; k < hard.length; k++) { const x = hx(k), y = hy(k), z = hz(k); let c = 0; near(gH, x, y, z, (q) => { const dx = hx(q) - x, dy = hy(q) - y, dz = hz(q) - z; if (dx * dx + dy * dy + dz * dz < rr * rr) c++; }); dn[k] = c / one; }
+      for (let k = 0; k < hard.length; k++) if (dn[k] > 2.2) ea[hard[k]] = 0.5 + (ea[hard[k]] - 0.5) * Math.max(0.12, 2.2 / dn[k]); }
+    sb.ea = new Float32Array(NE); for (let i = 0; i < NE; i++) sb.ea[i] = ea[perm[i]];
+    sb.rk = new Float32Array(NPt);
+    let gcx = 0, gcy = 0, gcz = 0; for (let i = 0; i < NPt; i++) { gcx += P[i * 3]; gcy += P[i * 3 + 1]; gcz += P[i * 3 + 2]; } gcx /= NPt; gcy /= NPt; gcz /= NPt;
+    for (let i = 0; i < NPt; i++) {
+      const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; let m = Rref * Rref;
+      near(gH, x, y, z, (k) => { const dx = hx(k) - x, dy = hy(k) - y, dz = hz(k) - z, d = dx * dx + dy * dy + dz * dz; if (d < m) m = d; });
+      sb.rk[i] = Math.min(1, Math.max(0.7, Math.sqrt(m) / Rref)); // (下限 0.45 では、折れ目が込み合う所の体が すき間だらけになり、外の輪郭の白い斑点が出た)
+      // 向きが内を向いている点(スキャンで裏返った面・くぼみの内側)は、裏からも描く印(負)。外を向いた面だけ、裏を向いたら描かない
+      const ux = x - gcx, uy = y - gcy, uz = z - gcz;
+      if (Nn[i * 3] * ux + Nn[i * 3 + 1] * uy + Nn[i * 3 + 2] * uz < 0.05 * Math.hypot(ux, uy, uz)) sb.rk[i] = -sb.rk[i];
+    }
+  };
   const getEdges = (sb: Subj, name: string) => fetch(`${objBase}${name}.edges.bin`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null).then((eb) => {
-    if (eb && eb.byteLength === OBJ_NPT * 12) { const ei = new Int16Array(eb), ef = new Float32Array(ei.length); for (let i = 0; i < ei.length; i++) ef[i] = ei[i] * OBJ_K; sb.e = sortEdges(sb, ef); }
+    if (eb && eb.byteLength === OBJ_NPT * 12) { const ei = new Int16Array(eb), ef = new Float32Array(ei.length); for (let i = 0; i < ei.length; i++) ef[i] = ei[i] * OBJ_K; sb.e = sortEdges(sb, ef); if (CAR_LN) refineSubj(sb, ei); }
     return sb;
   });
   // 展開の流れ(morph-3d)では、立体を1周に1つしか使わない。最初は何も読まず、最初の絵が出てから1つ目だけを読み、
@@ -5702,8 +5929,15 @@ export function mountMorph(root: HTMLElement) {
     return sb;
   };
   const carSet = (a: Subj) => { carA = a; carB = carNext(a); applySubject(carA, carB); carM = 0; carMorph = false; carLast = now; carSwapAt = now - 9; objYaw = 0.55; objYawV = 0; objPit = 0; };
+  let lnPost = 0; // 機材(線の磨き): 仕上げで外の輪郭を出すか
   let carOn = false, carLX = 0, carLY = 0, carWX = 0, carWY = 0, carWR = -1, carDev = 1, carCd = 6;
   let carOX = -1, carOY = -1; // 移る波の起点(画面の座標)。タップした所。ひとりでに移るときは、機材の真ん中
+  // 機材(線の磨き 2026-11-30)の置き方と線。k: 以前の大きさ(画面に収める)に対する倍率(縦長 / 横長)。roll: 画面の中での傾き(rad。縦長は 縦から 28度、横長は 横から 28度 = 画面の対角に沿わせて、辺で切る)。ox・oy: ずらす量(画面の幅・高さに対して)。
+  // zk: 奥行きの縮尺。w: 折れ目の線の半分の太さ(px。縦長 / 横長)。fine: しわの線の太さの倍率。splat: 体の板の半径(点の間隔に対して)。
+  // outRP・outRL: 外の輪郭を決める円の半径(px。縦長 / 横長)。outW: 輪郭の半分の幅(円の中の割合の単位)。glare: きらめきの倍率。fr: 指のまわりで細部が現れる半径(画面の短い辺に対して)。dur: 入れ替えの秒
+  const CLP = { kP: 2.4, kL: 1.9, rollP: -1.08, rollL: -0.49, oxP: 0, oyP: 0, oxL: 0, oyL: 0, zk: 0.5, wP: 0.95, wL: 1.25, fine: 1, splat: 1.05, outRP: 5, outRL: 7, outW: 0.17, glare: 0.35, fr: 0.2, dur: 2.4, draw: -1 }; // draw: 確認用(0 以上で、描き上がりの度合いを止めて見る)
+  const lnSize = (sb: Subj) => sizeOf(sb) * (vw < vh ? CLP.kP : CLP.kL);
+  const lnOn = () => CAR_LN && !!carA && !!carA.e2;
   const carGo = (ox = -1, oy = -1) => {
     if (carMorph) { carQ = 1; return; }
     if (!carA || !carB || carB === carA) return;
@@ -6726,7 +6960,7 @@ export function mountMorph(root: HTMLElement) {
       if (devOn) {
         if (dtl < 33) { carMorph = false; carM = 0; carQ = 0; }
         if (carMorph) {
-          carM = Math.min(1, carM + dt / (CAR_OLD ? 2.4 : 1.5)); // 2026-11-29: 粒が かたまりごとに飛んで組み直るのが見えるように、1.5 → 2.4秒
+          carM = Math.min(1, carM + dt / (lnOn() ? CLP.dur : CAR_OLD ? 2.4 : 1.5)); // 2026-11-29: 粒が かたまりごとに飛んで組み直るのが見えるように、1.5 → 2.4秒
           if (carM >= 1 && carB) {
             carA = carB; carB = carNext(carA); applySubject(carA, carB);
             carM = 0; carMorph = false; carSwapAt = now; carLast = now;
@@ -6751,12 +6985,21 @@ export function mountMorph(root: HTMLElement) {
         const sA = carMorph ? 1 - Math.min(1, carM / 0.25) : Math.min(1, (now - carSwapAt) / 0.5);
         const carLp = !!lpSec && lpP > 0; // LP へ送る間は、以前の描き方(シェーダーも同じ条件で切り替える)。大きさ・角度も以前のものに
         gl!.uniform4f(u.objM, carM, objEx, objYaw, objPit + (CAR_OLD || carLp ? 0 : CARP.pit));
-        const drawP = dtl < 36.0 ? 0 : Math.min(1, Math.max(0, (now - objDrawT) / 2.2)); // 描き上がり(0..1)
+        const drawP = CLP.draw >= 0 ? CLP.draw : dtl < 36.0 ? 0 : Math.min(1, Math.max(0, (now - objDrawT) / 2.2)); // 描き上がり(0..1)
         gl!.uniform4f(u.objM2, sA, carA ? baseOf(carA) : wrap[0], carB ? baseOf(carB) : wrap[0], dtl >= 39.6 ? 1 : drawP);
-        const szf = CAR_OLD || carLp ? sizeOf : carSize;
-        gl!.uniform4f(u.objM3, carA ? szf(carA) : 300, carB ? szf(carB) : 300, carOX >= 0 ? carOX : vw * 0.5, carOY >= 0 ? carOY : vh * 0.5);
+        const lnNow = lnOn();
+        const szf = lnNow ? lnSize : CAR_OLD || carLp ? sizeOf : carSize;
+        const wvX = carOX >= 0 ? carOX : lnNow ? -0.3 * vw : vw * 0.5, wvY = carOY >= 0 ? carOY : lnNow ? -0.1 * vh : vh * 0.5; // 入れ替えの波の起点。線の磨き: ひとりでに移る時は 画面の左上の外(波の縁が 斜めの線になって渡る)
+        gl!.uniform4f(u.objM3, carA ? szf(carA) : 300, carB ? szf(carB) : 300, wvX, wvY);
         // 機材(作り直し): 置き方・光源・入れ替えの帯
         gl!.uniform1f(u.carOld, CAR_OLD ? 1 : 0);
+        gl!.uniform4f(uLnL, lnNow ? 1 : 0, vw < vh ? CLP.wP : CLP.wL, CLP.fr * Math.min(vw, vh) + 40, Math.max(Math.hypot(wvX, wvY), Math.hypot(vw - wvX, wvY), Math.hypot(wvX, vh - wvY), Math.hypot(vw - wvX, vh - wvY)));
+        if (lnNow) {
+          const s0 = (sb: Subj | null) => (sb ? Math.sqrt(sb.area / (sb.p.length / 3)) * CLP.splat : 0.02);
+          gl!.uniform4f(uLn2L, s0(carA), s0(carB), CLP.zk, CLP.fine);
+          gl!.uniform4f(u.carV, vw < vh ? CLP.rollP : CLP.rollL, (vw < vh ? CLP.oxP : CLP.oxL) * vw, (vw < vh ? CLP.oyP : CLP.oyL) * vh, 0);
+        }
+        lnPost = lnNow && objReady && dtl >= 36.0 && dtl < 43.0 ? 1 : 0;
         carOn = !CAR_OLD && objReady && !!carA && dtl >= 36.0 && dtl < 43.0 && !carLp;
         carCd = Math.max(2, Math.floor((vw < vh ? CARP.cellP : CARP.cellL) * (cv.width / Math.max(1, vw)) + 0.5)); // 升は実画素の整数倍(ずれると升の列にモアレが出る)
         if (!CAR_OLD) {
@@ -6911,7 +7154,8 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform1f(pu.cine, cine);
     gl!.uniform3f(pu.beat, beatK, beatPh, beatQ);
     gl!.uniform1f(pu.dark, darkV);
-    gl!.uniform1f(pu.glare, carOn ? 0 : glareV); // 機材(作り直し)の間は、きらめきを足さない(白黒の2値のまま)
+    { const dpv = cv.width / Math.max(1, vw); gl!.uniform4f(puCarO, devOn ? lnPost * (1 - lpN) : 0, (vw < vh ? CLP.outRP : CLP.outRL) * dpv, CLP.outW, 0); }
+    gl!.uniform1f(pu.glare, carOn ? 0 : lnPost ? glareV * (beatQ === 9 ? 0 : CLP.glare) : glareV); // 線の磨き: きらめきは控えめに。白い地の拍(反転の版)では止める(反転の後から白が足されて、黒い線が灰色に薄まっていた) // 機材(作り直し)の間は、きらめきを足さない(白黒の2値のまま)
     { const dpv = cv.width / Math.max(1, vw); gl!.uniform4f(pu.car, carOn ? 1 : 0, carCd, carDev, 0); gl!.uniform4f(pu.carL, carLX * dpv, (vh - carLY) * dpv, CARP.bgR * Math.max(vw, vh) * dpv, CARP.bgK); gl!.uniform4f(pu.carW, carWX * dpv, (vh - carWY) * dpv, carWR * dpv, carOn && carWR >= 0 ? 1 : 0); }
     { const dpv = cv.width / Math.max(1, vw); gl!.uniform3f(pu.sunG, sunX * dpv, (vh - sunY) * dpv, glareK); }
     gl!.uniform1f(pu.inv, inv > 0 && lpN <= 0 ? 1 : 0);
@@ -7053,6 +7297,7 @@ export function mountMorph(root: HTMLElement) {
     focus(n: number) {
       focus = n;
     },
+    clp: CLP, // 確認用: 機材(線の磨き)の置き方と線の数値
     carp: CARP, // 確認用: 機材(作り直し)の置き方と光の数値
     get state() {
       return { phase, K, focus, trail, solid, sFrom, sTo, analog, seq: seq.slice(0, 12), openOn, openX, openWk, now };
