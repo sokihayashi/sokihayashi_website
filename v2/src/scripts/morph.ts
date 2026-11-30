@@ -109,6 +109,8 @@ uniform vec4 uLn;            // 機材(線の磨き): 効かせるか / 線の�
 uniform float uRingOld;      // 1 = 4次元の輪を、2026-11-30 の作り直しの前の見え方(d4DTiger)で(?ring=old)
 uniform vec4 uCut4;          // 4次元の輪(切り口): 切る面の位置(4つめの軸の向きへ)/ 切る向き(x–w の面の角)/ 切る向き(y–w の面の角)/ 切る向き(z–w の面の角)
 uniform vec4 uCut4V;         // 4次元の輪(切り口): 大きさ(px / 単位)/ 見下ろす角 / 画面の中での傾き / 横を向く角
+uniform float uGalOld;       // 1 = 銀河を、2026-11-30 の作り直しの前の見え方(粒の もや)で(?gal=old)
+uniform vec4 uGalV;          // 銀河(線の版): 画面の中での傾き rad / 大きさ px / 横のずれ px / 縦のずれ px
 uniform vec4 uCut4O;         // 4次元の輪(切り口): 画面の中の ずれ(px。x, y)/ - / -
 uniform vec4 uLn2;           // 機材(線の磨き): 面の点の半径(いま, 次。立体の単位)/ 奥行きの縮尺 / しわの線の太さの倍率
 uniform float uJoinOld;      // 確認用(?join=old): 毛 → 植物のつなぎを、2026-11-30 の作り直しの前(粒が まっすぐ飛ぶ)に戻す
@@ -3027,6 +3029,106 @@ DP dBalance(float t){
   float br = ((0.02 + 0.03 * dvA1) + am * (0.085 + 0.06 * dvA1) + core * 0.1) * clamp(pow(D / (D + sin(th) * ra), 1.3), 0.3, 1.0); // 遠い側は粒が重なって白い帯になるので、遠いほど暗く
   return dSeg(vec3(a, 0.0), vec3(b, 0.0), (0.3 + 0.2 * dvA1 + 0.15 * am) * o1 * o2, vec3(br * (1.0 + 2.5 * trc + fl)), 0.0);
 }
+// ---- 銀河(線の版 2026-11-30。本人「4次元以降がただ歪むだけ」「粒子の表現が多い」。採点: 半透明の灰色の重なり・左右対称・指は回るだけ)
+// 粒の もや をやめ、線だけで描く。円盤 = 入れ子の楕円の輪 48本(1本は 426 の粒が つながった1本の線)。輪は 外へ行くほど 向きが少しずつ回っていて、
+// 輪が寄り合う所が 渦の腕になる(銀河の腕の成り立ちの図: 楕円軌道の向きが ずれて 密度の波ができる)。腕は 粒の濃さではなく、線の込み方で読める。
+// 輪には 切れ目があり、つながって 円盤を横切る黒い筋になる。内側の輪ほど速く流れ、筋が巻き込まれていく(差動回転)。巻きは 場面のあいだ きつくなり続ける(ゆるい棒 → きつい渦)。
+// 線の束は 96本の はっきりした線(以前は 2万本の淡い線の重なり = 灰色の もや。重さの大半も これだった)。星は そのまま。
+// 構図: 全体を 画面の中で傾け(uGalV.x)、上下の対称と 真ん中の縦の軸を崩す。
+// 指・マウス = 重い物: 輪の中心が 外の輪ほど 指のほうへ引かれ(円盤が片寄り、腕が ほどけて 指の側に巻き直る)、巻きが きつくなり、輪が細長くなる。視点は回さない。
+// タップ: 芯から 輪を1本ずつ太らせる波が 外へ走る。横に払う つまみ(束のねじれ)は そのまま。
+vec2 dGalQ(vec3 P, out float ok){
+  vec3 q = P - vec3(0.0, 0.0, 1.9);
+  float cy = cos(dvBalYaw), sy = sin(dvBalYaw), cp = cos(dvBalPit), sp = sin(dvBalPit);
+  q = vec3(cy * q.x + sy * q.z, q.y, -sy * q.x + cy * q.z);
+  q = vec3(q.x, cp * q.y - sp * q.z, sp * q.y + cp * q.z);
+  q.z += 1.9;
+  ok = step(0.12, q.z);
+  vec2 s = vec2(q.x, -q.y) * uGalV.y / max(q.z, 0.12);
+  float cr = cos(uGalV.x), sr = sin(uGalV.x);
+  return uView * 0.5 + uGalV.zw + vec2(cr * s.x - sr * s.y, sr * s.x + cr * s.y);
+}
+DP dGalaxy(float t){
+  float tb = max(t - 52.0, 0.0);
+  int role = gI % 4, idx = gI / 4;
+  const float D = 1.9, R = 1.65;
+  float o1, o2;
+  dvBalYaw = 0.2 * sin(tb * 0.13);
+  dvBalPit = 0.09 * sin(tb * 0.09 + 1.0);
+  vec2 tapS; float tag = dTapAge(tapS);
+  float pulse = tag < 7.0 ? exp(-tag * 0.65) : 0.0;
+  float Sc = uGalV.y;
+  DP hid = dDot(vec3(-4000.0, -4000.0, 0.0), vec2(0.0), 1.0, vec3(0.0)); hid.a = 0.0;
+  if (role == 0) { // 線の束: 96本(円と、k 倍に写した円の点を結ぶ)
+    if (idx >= 96) return hid;
+    float kk = 1.0 + 4.0 * (0.5 - 0.5 * cos(tb * 0.42));
+    float sc = mix(cos(tb * 0.31) * 1.1, uBun.y, uBun.w);
+    float h = mix(0.35 + 0.45 * sin(tb * 0.23 + 0.8), uBun.z, uBun.w);
+    float m0 = floor(kk), fm = smoothstep(0.0, 1.0, fract(kk));
+    float th = 6.2831853 * (float(idx) + 0.5) / 96.0, dl = tb * 0.35 + uBun.x, rho = 0.55;
+    vec2 bq = mix(vec2(cos(m0 * th + dl), sin(m0 * th + dl)), vec2(cos((m0 + 1.0) * th + dl), sin((m0 + 1.0) * th + dl)), fm) * sc * rho;
+    vec2 a = dGalQ(vec3(cos(th) * rho, -h * 1.25, D + sin(th) * rho), o1), b = dGalQ(vec3(bq.x, h * 1.25, D + bq.y), o2);
+    float trc = max(dTrace(a, 44.0), max(dTrace(b, 44.0), dTrace((a + b) * 0.5, 44.0)));
+    float pz = pulse * pow(0.5 + 0.5 * cos(th - tag * 4.6), 18.0);
+    return dSeg(vec3(a, 0.0), vec3(b, 0.0), 0.36 * (1.0 + 0.6 * trc + 0.9 * pz) * o1 * o2, vec3(0.9, 0.89, 0.87) * 0.62 * (1.0 + 0.6 * trc + 0.6 * pz), 0.0);
+  }
+  if (role == 1 && idx < 900) { // 軸と、3つの点
+    if (idx < 780) {
+      if (idx >= 60) return hid; // 軸は 60 の粒で1本の線に
+      float s = float(idx) / 60.0;
+      vec2 a = dGalQ(vec3(0.0, mix(1.32, -1.32, s), D), o1), b = dGalQ(vec3(0.0, mix(1.32, -1.32, s + 1.0 / 60.0), D), o2);
+      return dSeg(vec3(a, 0.0), vec3(b, 0.0), 0.5, vec3(0.6) * (1.0 + 1.0 * pulse * exp(-abs(s - 0.5 - (fract(tag * 0.8) - 0.5)) * 9.0)), 0.0);
+    }
+    int nd = (idx - 780) / 40;
+    if ((idx - 780) % 40 > 0) return hid;
+    vec2 p = dGalQ(vec3(0.0, nd == 0 ? 1.0 : nd == 1 ? 0.0 : -1.0, D), o1);
+    DP d = dDot(vec3(p, 0.0), vec2((nd == 1 ? 1.6 : 2.6) * (1.0 + 0.8 * pulse)), 1.0, vec3(0.92));
+    d.a = 0.0; return d;
+  }
+  if (role == 1 && idx < 6600) { // 星
+    float h1 = hsh(uint(idx) * 7U + 3U), h2 = hsh(uint(idx) * 11U + 5U), h3 = hsh(uint(idx) * 13U + 9U), h4 = hsh(uint(idx) * 17U + 1U);
+    float z = h3 < 0.08 ? mix(0.8, 1.3, h3 / 0.08) : mix(2.4, 13.0, pow((h3 - 0.08) / 0.92, 0.8));
+    float ext = length(uView) / Sc * z * 0.75;
+    vec3 P = vec3((h1 - 0.5) * 2.0 * ext, (h2 - 0.5) * 2.0 * ext, z);
+    vec2 p = dGalQ(P, o1);
+    float tw = 0.3 + 0.7 * pow(0.5 + 0.5 * sin(uTime * (0.7 + 2.6 * h4) + h1 * 40.0), 3.0);
+    float br = mix(0.35, 1.0, h4 * h4) * tw * smoothstep(13.0, 6.0, z) * o1;
+    DP d = dDot(vec3(p, 0.0), vec2((0.6 + 0.9 * pow(h4, 6.0)) * (z < 1.3 ? 1.6 : 1.0)), 1.0, vec3(0.86, 0.87, 0.92) * br * 0.95);
+    d.a = 0.0; return d;
+  }
+  if (role == 1) return hid;
+  // 円盤: 入れ子の楕円の輪(上 = role 2、下 = role 3)
+  bool top = role == 2;
+  const int NR = 48; const float CNT = 426.0;
+  int j = idx % NR; float sl = float(idx / NR);
+  if (sl >= CNT) return hid;
+  float u = (float(j) + 0.5) / float(NR);
+  float a = R * (0.05 + 1.1 * u);
+  vec2 F = (uFing.xy - uView * 0.5 - uGalV.zw) / (0.5 * min(uView.x, uView.y));
+  { float cr = cos(uGalV.x), sr = sin(uGalV.x); F = vec2(cr * F.x + sr * F.y, -sr * F.x + cr * F.y); }
+  float fl = min(length(F), 1.5), on = uFing.z;
+  F *= fl / max(length(F), 1e-4);
+  float tw = 1.0 + 0.22 * max(tb - 1.5, 0.0) + on * 1.1 * fl; // 巻きの きつさ(場面のあいだ 増え続ける。指が遠いほど きつく)
+  float q = 0.74 - 0.14 * on * min(fl, 1.0);
+  float wv = pulse * exp(-(a - tag * 1.25) * (a - tag * 1.25) / 0.02); // タップ: 芯から外へ走る波
+  float ph = tw * log(a / 0.25) + tb * 0.16 + (top ? 0.0 : 1.3);
+  float E0 = 6.2831853 * sl / CNT, E1 = E0 + 6.2831853 / CNT * 1.06;
+  float aa = a * (1.0 + 0.05 * wv);
+  vec2 cj = on * 0.62 * pow(u, 1.5) * R * vec2(F.x, top ? F.y : -F.y); // 指のほうへ、外の輪ほど引かれる
+  float cph = cos(ph), sph = sin(ph);
+  vec2 e0 = vec2(aa * cos(E0), aa * q * sin(E0)), e1 = vec2(aa * cos(E1), aa * q * sin(E1));
+  vec2 p0 = vec2(e0.x * cph - e0.y * sph, e0.x * sph + e0.y * cph) + cj, p1 = vec2(e1.x * cph - e1.y * sph, e1.x * sph + e1.y * cph) + cj;
+  float yy = top ? 1.0 : -1.0;
+  vec2 sa = dGalQ(vec3(p0.x, yy, D + p0.y), o1), sb = dGalQ(vec3(p1.x, yy, D + p1.y), o2);
+  float gp = fract(sl / CNT * 2.0 + tb * 0.1 / (0.3 + a) + 0.5 * u);
+  float gap = step(0.035, gp); // 輪の切れ目: 輪ごとの切れ目が つながって、円盤を横切る2本の黒い筋になる。内側の輪ほど速く流れるので、筋は 巻き込まれていく(差動回転が見える)
+  float zz = D + p0.y;
+  float trc = dTrace(sa, 50.0);
+  float wd = ((j % 8) == 0 ? 0.8 : 0.46) * clamp(1.6 / max(zz, 0.3), 0.75, 2.0) * (1.0 + 2.2 * wv + 0.6 * trc) * clamp(Sc / 420.0, 1.0, 1.6); // 大きく置く画面(パソコン)では、線も太く(画素比 1 で 線が 1画素に満たず 灰色に沈んだ)
+  float dm = clamp(pow(D / max(zz, 0.3), 1.2), 0.3, 1.0); // 奥は線が詰まって白い帯になる。白く飛びすぎないよう、遠いほど少し暗く
+  return dSeg(vec3(sa, 0.0), vec3(sb, 0.0), wd * gap * o1 * o2, vec3(0.93, 0.92, 0.9) * dm * (1.0 + 0.5 * trc), 0.0);
+}
+DP dGal(float t){ if (uGalOld > 0.5) return dBalance(t); return dGalaxy(t); }
 // ---- 4次元の先: クライン群の極限集合(Indra's Pearls の「おばあちゃんのレシピ」で作る2つの生成元 a, b と、その逆 A, B)
 // 粒の1つ1つが、自分だけの でたらめな語(a b A b B …)を持ち、それを順に当てていくと、極限集合の上に落ちる。
 // 生成元(= 形)がなめらかに変わると、同じ語の粒は、なめらかに動く(形が溶けるように変わる)。
@@ -3721,9 +3823,9 @@ O sDev(){
     push = 0.0; wk = 0.5; wr = 80.0;
   }
   else if (tt < 52.0) { A = dTubes(tt); B = A; push = 0.0; wk = 0.5; wr = 80.0; }
-  else if (tt < 55.0) { A = dTubes(tt); B = dBalance(tt); b = step(53.5, tt); push = 0.0; wk = 0.6 * b; wr = 90.0; } // 2026-11-28 本人「縄から宇宙につながる所が無理やり」: 管 → 銀河は、拍で切る(刷りの反転が戻る 61.5秒と同時)
-  else if (tt < 64.0) { A = dBalance(tt); B = A; push = 0.0; wk = 0.7; wr = 100.0; }
-  else if (tt < 64.0) { A = dBalance(tt); B = A; push = 0.0; wk = 0.7; wr = 100.0; }
+  else if (tt < 55.0) { A = dTubes(tt); B = dGal(tt); b = step(53.5, tt); push = 0.0; wk = 0.6 * b; wr = 90.0; } // 2026-11-28 本人「縄から宇宙につながる所が無理やり」: 管 → 銀河は、拍で切る(刷りの反転が戻る 61.5秒と同時)
+  else if (tt < 64.0) { A = dGal(tt); B = A; push = 0.0; wk = 0.7 * uGalOld; wr = 100.0; }
+  else if (tt < 64.0) { A = dGal(tt); B = A; push = 0.0; wk = 0.7 * uGalOld; wr = 100.0; }
   else if (tt < 67.0) { // 2026-11-28(監査: 束の線が円へ飛ぶ途中が、乱れた線の交差に見えた): 銀河 → 網は、刷りの反転(72秒)で切る。網は、大きな円から先に、その場に現れる(飛ばない)
     A = dGask(tt); B = A; float rk = sqrt(gkRank);
     if (tt < 63.85 + rk * 1.5 + dvA2 * 0.15) { A.hs = vec2(0.0); B.hs = vec2(0.0); } // 2026-11-29: 大きな円は切った瞬間から出す(72秒が真っ白、との監査)。以前 64 + rk·2.2
@@ -5071,6 +5173,7 @@ export function mountMorph(root: HTMLElement) {
   for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
   gl.uniform1i(U('uObjEA'), 21);
   const uLnL = U('uLn'), uLn2L = U('uLn2'), puCarO = gl.getUniformLocation(post, 'uCarO'), puCarT = gl.getUniformLocation(post, 'uCarT');
+  const uGalOldL = U('uGalOld'), uGalVL = U('uGalV');
   const uRingOldL = U('uRingOld'), uCut4L = U('uCut4'), uCut4VL = U('uCut4V'), uCut4OL = U('uCut4O');
   // 線の版の切り替え: 既定 = 線の磨き(dObjLn)。?car=old = 磨く前の線の版(dObjOld)。?car=dither = 升目の版。磨いた版は 展開の流れ(morph-3d の既定)だけ
   const carQs = new URLSearchParams(location.search), CAR_LN = three && !(parseInt(carQs.get('only') ?? '', 10) >= 0) && carQs.get('flow') !== 'parts' && carQs.get('car') !== 'old' && carQs.get('car') !== 'dither';
@@ -6288,6 +6391,9 @@ export function mountMorph(root: HTMLElement) {
   const kmArr = new Float32Array(32);
   let kOff: Cx = [0, 0], kFlowS = 0, kFlowV = 0.16;
   // 2026-11-30 クライン(模様の版。既定): 画素ごとに群のタイルを求めて白黒に塗る(KP_FS)。?klein=old で 粒で潜る版、?klein=sphere で球
+  const GAL_OLD = new URLSearchParams(location.search).get('gal') === 'old'; // 確認用: 銀河を 以前の粒の もや で
+  // 確認用(window.__morph.glp): 銀河(線の版)の置き方。roll = 画面の中での傾き(rad)、k = 大きさ、ox・oy = ずれ(画面に対する割合)。P = 縦長、L = 横長
+  const GLP = { rollP: -0.42, kP: 1.12, oxP: 0.03, oyP: -0.04, rollL: -1.22, kL: 0.5, oxL: 0.02, oyL: 0.0 };
   const KLEIN_Q = new URLSearchParams(location.search).get('klein');
   const kpProg = three && KLEIN_Q !== 'sphere' && KLEIN_Q !== 'old' ? build(FADE_VS, KP_FS) : null;
   const KLEIN_PAT = !!kpProg;
@@ -7394,6 +7500,7 @@ export function mountMorph(root: HTMLElement) {
       gl!.uniform1f(u.objOn, devOn && objReady ? 1 : 0);
       gl!.uniform1f(u.ring4, RING4 ? 1 : 0);
       gl!.uniform1f(u.kOld, KLEIN_OLD ? 1 : KLEIN_PAT ? 2 : 0);
+      { const port = vw < vh; gl!.uniform1f(uGalOldL, GAL_OLD ? 1 : 0); gl!.uniform4f(uGalVL, port ? GLP.rollP : GLP.rollL, port ? Math.min(vw, vh * 0.462) * 0.95 * GLP.kP : vw * GLP.kL, (port ? GLP.oxP : GLP.oxL) * vw, (port ? GLP.oyP : GLP.oyL) * vh); }
       // クライン(模様の版): 群の生成元 t = ta + i·tb と、渦の中心・寄り・帯の深さ。触らない間は 時刻だけで決まる(止めても同じ絵)。
       // 指・マウスがある間は、その位置が t(横 = ねじれ、縦 = 境への近さ。上ほど太く単純、下ほど込み入る)。タップ = 渦の中心が そこへ移り、帯の白黒が入れ替わる
       kpOn = KLEIN_PAT && devOn && dtl >= 84 && dtl < 99.5 ? 1 : 0;
@@ -7856,6 +7963,7 @@ export function mountMorph(root: HTMLElement) {
     focus(n: number) {
       focus = n;
     },
+    glp: GLP, // 確認用: 銀河(線の版)の置き方
     kpp: KPP, // 確認用: クライン(模様の版)の数値
     rgp: RGP, // 確認用: 4次元の輪(切り口)の数値
     typ: TYP, // 確認用: 字(?type=mix)の数値
