@@ -18,6 +18,7 @@
 // 確認用: window.__morph = { phase(v), auto(on), draw(pts), state }
 
 import { makeSfx } from './sfx';
+import { glslFirst } from './morphGlsl';
 import type { Poster, PosterLayer } from './typeKit';
 import type { TypeForm } from './typeForm';
 
@@ -3818,6 +3819,9 @@ O sDev(){
     o.gate = mix(sc0, dvValid ? 1.0 : 0.0, b01);
     return dPush(o, 1.0);
   }
+#ifdef VS_FIRST
+  return base(); // 最初の場面用の頂点シェーダー(軽量化 2026-11-30): 1.2秒から先の場面は入れない。その前に、全部入りのシェーダーへ切り替わる(JS の vsSwitch)
+#else
   DP A, B; float b = 0.0; float push = 0.35; float wk = 1.0; float wr = 60.0; dvHy = 0.0;
   dvWeb = dvA1 < 0.35; // 粒の35%が網の直線(約2.7万本)
   if (uGlyphN.w > 0.5 && t < 5.0) { // 描いた線 → 筆文字「林」(1.2〜2.1秒)→ 輪郭を結ぶ網(〜3.6秒)→ しずくへ
@@ -3911,10 +3915,14 @@ O sDev(){
   vec2 wd = wk > 0.0 ? dWake(dScr(o.centre), wr) * wk : vec2(0.0);
   o.corner.xy += wd; o.centre.xy += wd;
   return dPush(o, push);
+#endif
 }
 
 O stateOf(int id){
   if (id == 0) return sBand();
+#ifdef VS_FIRST
+  return sDev(); // 最初の場面用: 帯(0)と 展開(48)のはじめだけ。ほかの番号が要る時は、その前に 全部入りへ切り替わる
+#else
   if (id == 1) return sSolid();
   if (id == 2) return sParticle();
   if (id == 3) return sRelief();
@@ -3963,6 +3971,7 @@ O stateOf(int id){
   if (id == 47) return sSpawn();
   if (id == 48) return sDev();
   return sFrame();
+#endif
 }
 
 void main(){
@@ -5206,12 +5215,23 @@ export function mountMorph(root: HTMLElement) {
   // 字を絵に組み込む版(試し ?type=mix)。この時だけ、頂点シェーダーに字の式を入れる(既定のシェーダーは 1文字も変わらない)。
   // 頂点シェーダーが読む絵は 16枚(字の距離の絵で 15 → 16)。足りない端末では 字を出さない(絵は既定のまま)
   const TYPE_FORM = root.dataset.set === '3d' && new URLSearchParams(location.search).get('type') === 'mix' && (gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) as number) >= 16;
-  const prog = build(TYPE_FORM ? VS.replace('precision highp int;\n', 'precision highp int;\n#define TY_FORM 1\n') : VS, FS);
+  const VS_FULL = TYPE_FORM ? VS.replace('precision highp int;\n', 'precision highp int;\n#define TY_FORM 1\n') : VS;
+  // 軽量化(2026-11-30): 頂点シェーダーを 2本に分ける仕組み(展開の流れ = /lab/morph-3d/ だけ)。**既定では使わない(前のとおり 1本)。?vs=split の時だけ**。
+  // 既定にしていない理由: (1) 最初の場面用で描いている間、検証環境で 35画素ほどが 1/255 だけ違った(式は同じだが、コンパイラーの丸めが 1本の時と そろわない)。
+  // (2) 実機で 最初の絵が どれだけ早くなるか、入れ替えの時に どれだけ止まるかを、まだ測っていない。実機で ?perf=1 と ?perf=1&vs=split の 3行目(longest)を比べてから決める。
+  // 全部入りの頂点シェーダーは とても大きく、最初の絵を出す前の準備に時間がかかる。最初の数秒に要るのは 帯(0)と 展開のはじめ(線。1.2秒まで)だけなので、
+  // その分だけの小さい版(glslFirst が、全部入りから 要る関数だけを抜き出す。式は同じ)で まず絵を出し、全部入りは 絵が出た後に 裏で準備して、できたら入れ替える(vsStep)。
+  // 全部入りが要る時(展開の 1.15秒から先、作品をひらく時)に まだなら、そこで できあがりを待つ(絵は同じ。待つ場所が 最初の絵の前から後へ移るだけ)。
+  const vsQs = new URLSearchParams(location.search);
+  const VS_SPLIT = root.dataset.set === '3d' && !(parseInt(vsQs.get('only') ?? '', 10) >= 0) && vsQs.get('flow') !== 'parts' && (vsQs.get('vs') === 'split' || vsQs.get('vs') === 'hold');
+  const progFirst = VS_SPLIT ? build(glslFirst(VS_FULL, TYPE_FORM ? ['VS_FIRST', 'TY_FORM'] : ['VS_FIRST']), FS) : null;
+  const prog0 = progFirst ?? build(VS_FULL, FS);
   const fade = build(FADE_VS, FADE_FS);
   const floor = build(FADE_VS, FLOOR_FS);
   const post = build(FADE_VS, POST_FS)!;
   if (PERF) perfT1 = performance.now();
-  if (!prog || !fade || !floor) return () => {};
+  if (!prog0 || !fade || !floor) return () => {};
+  let prog: WebGLProgram = prog0;
   gl.useProgram(floor);
   gl.uniform1i(gl.getUniformLocation(floor, 'uShadow'), 3);
   gl.useProgram(post);
@@ -5234,7 +5254,67 @@ export function mountMorph(root: HTMLElement) {
   const uKeep = gl.getUniformLocation(fade, 'uKeep');
   gl.useProgram(prog);
   let dead = false;
-  const U = (n: string) => gl.getUniformLocation(prog, n);
+  // 頂点シェーダーを 2本に分けた時: uniform の場所は プログラムごとに違うので、U() は「名前と、いまのプログラムでの場所と、最後に入れた値」を持つ札を返し、
+  // gl.uniform…() は 札を受け取ったら いまのプログラムの場所へ入れる。入れ替えの時に、札を新しいプログラムの場所へ付け替えて、最後の値を入れ直す。
+  // 分けない時(ほかの版、?vs=one)は、前のとおり 本物の場所を返し、gl.uniform…() にも 手を入れない
+  type UH = { uh: true; n: string; l: WebGLUniformLocation | null; k: number; x: number; y: number; z: number; w: number; a: Float32List | null; g: string; r: unknown[] };
+  const uhAll: UH[] = [], uhBy = new Map<string, UH>();
+  const U = (n: string): WebGLUniformLocation | null => {
+    if (!progFirst) return gl.getUniformLocation(prog, n);
+    let h = uhBy.get(n);
+    if (!h) { h = { uh: true, n, l: gl.getUniformLocation(prog, n), k: 0, x: 0, y: 0, z: 0, w: 0, a: null, g: '', r: [] }; uhBy.set(n, h); uhAll.push(h); }
+    return h as unknown as WebGLUniformLocation;
+  };
+  const uhOf = (l: WebGLUniformLocation | null) => (l && (l as unknown as UH).uh ? (l as unknown as UH) : null);
+  const o1f = gl.uniform1f.bind(gl), o2f = gl.uniform2f.bind(gl), o3f = gl.uniform3f.bind(gl), o4f = gl.uniform4f.bind(gl), o1i = gl.uniform1i.bind(gl), o1fv = gl.uniform1fv.bind(gl), o4fv = gl.uniform4fv.bind(gl);
+  const glAny = gl as unknown as Record<string, (...a: unknown[]) => void>;
+  const uhRest: Record<string, (...a: unknown[]) => void> = {};
+  if (progFirst) {
+    gl.uniform1f = (l, x) => { const h = uhOf(l); if (h) { h.k = 1; h.x = x; o1f(h.l, x); } else o1f(l, x); };
+    gl.uniform2f = (l, x, y) => { const h = uhOf(l); if (h) { h.k = 2; h.x = x; h.y = y; o2f(h.l, x, y); } else o2f(l, x, y); };
+    gl.uniform3f = (l, x, y, z) => { const h = uhOf(l); if (h) { h.k = 3; h.x = x; h.y = y; h.z = z; o3f(h.l, x, y, z); } else o3f(l, x, y, z); };
+    gl.uniform4f = (l, x, y, z, w) => { const h = uhOf(l); if (h) { h.k = 4; h.x = x; h.y = y; h.z = z; h.w = w; o4f(h.l, x, y, z, w); } else o4f(l, x, y, z, w); };
+    gl.uniform1i = (l, x) => { const h = uhOf(l); if (h) { h.k = 5; h.x = x; o1i(h.l, x); } else o1i(l, x); };
+    gl.uniform1fv = (l: WebGLUniformLocation | null, v: Float32List) => { const h = uhOf(l); if (h) { h.k = 6; h.a = v; o1fv(h.l, v); } else o1fv(l, v); };
+    gl.uniform4fv = (l: WebGLUniformLocation | null, v: Float32List) => { const h = uhOf(l); if (h) { h.k = 7; h.a = v; o4fv(h.l, v); } else o4fv(l, v); };
+    // いまは使っていない入れ方も、札を受け取れるようにしておく(後から足された時に 壊れないように)
+    for (const name of ['uniform2i', 'uniform3i', 'uniform4i', 'uniform1ui', 'uniform2fv', 'uniform3fv', 'uniform1iv', 'uniformMatrix2fv', 'uniformMatrix3fv', 'uniformMatrix4fv']) {
+      const of = glAny[name].bind(gl);
+      uhRest[name] = of;
+      glAny[name] = (l: unknown, ...r: unknown[]) => { const h = uhOf(l as WebGLUniformLocation | null); if (h) { h.k = 9; h.g = name; h.r = r; of(h.l, ...r); } else of(l, ...r); };
+    }
+  }
+  const uhPlay = (h: UH) => {
+    const l = h.l;
+    if (h.k === 1) o1f(l, h.x); else if (h.k === 2) o2f(l, h.x, h.y); else if (h.k === 3) o3f(l, h.x, h.y, h.z); else if (h.k === 4) o4f(l, h.x, h.y, h.z, h.w);
+    else if (h.k === 5) o1i(l, h.x); else if (h.k === 6) o1fv(l, h.a!); else if (h.k === 7) o4fv(l, h.a!); else if (h.k === 9) uhRest[h.g](l, ...h.r);
+  };
+  let vsFirstOn = !!progFirst, vsNext: WebGLProgram | null = null, vsDrawn = 0, vsWait = 0;
+  const vsNextSh: WebGLShader[] = [];
+  const vsPar = progFirst ? gl.getExtension('KHR_parallel_shader_compile') : null;
+  const VS_HOLD = vsQs.get('vs') === 'hold';
+  // tick から毎コマ呼ぶ。need = いますぐ 全部入りが要る(最初の場面用では描けない絵)
+  const vsStep = (need: boolean) => {
+    if (!vsNext) {
+      if (!need && vsDrawn < 2) return; // 最初の絵を 2コマ描いてから、全部入りを作りはじめる
+      const p = gl.createProgram()!;
+      for (const [type, src] of [[gl.VERTEX_SHADER, VS_FULL], [gl.FRAGMENT_SHADER, FS]] as const) { const sh = gl.createShader(type)!; gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh); vsNextSh.push(sh); }
+      gl.linkProgram(p); // 結果は まだ聞かない(聞くと、できあがるまで止まる)
+      vsNext = p;
+      if (!need) return;
+    }
+    // できたかどうかを 止まらずに聞ける端末では、できるまで 最初の場面用で描きつづける。聞けない端末では 30コマ待ってから
+    if (!need && (VS_HOLD || (vsPar ? !gl.getProgramParameter(vsNext, vsPar.COMPLETION_STATUS_KHR) : ++vsWait < 30))) return; // ?vs=hold(確認用): 要る時まで 入れ替えない
+    vsFirstOn = false;
+    if (!gl.getProgramParameter(vsNext, gl.LINK_STATUS)) { // (まだなら、ここで できあがりを待つ)
+      for (const sh of vsNextSh) if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) console.error('morph shader', gl.getShaderInfoLog(sh));
+      console.error('morph link', gl.getProgramInfoLog(vsNext));
+      return;
+    }
+    prog = vsNext;
+    gl.useProgram(prog);
+    for (const h of uhAll) { h.l = gl.getUniformLocation(prog, h.n); uhPlay(h); }
+  };
   const u = {
     view: U('uView'), dp: U('uDp'), w: U('uW'), time: U('uTime'), phase: U('uPhase'), k: U('uK'), twK: U('uTwK'), zK: U('uZK'),
     pass: U('uPass'), asp: U('uAsp'), pitch: U('uPitch'), cols: U('uCols'), cells: U('uCells'), step: U('uStep'),
@@ -5647,7 +5727,7 @@ export function mountMorph(root: HTMLElement) {
   for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.activeTexture(gl.TEXTURE0);
-  gl.useProgram(prog); gl.uniform1i(gl.getUniformLocation(prog, 'uTubeTy'), 20);
+  gl.useProgram(prog); gl.uniform1i(U('uTubeTy'), 20);
   // 3本の管に、1本ずつ別の句(本人の英文。仮)。管に沿って繰り返す。字は細い明朝の大文字
   const tubeRender = () => {
     const TW = 4096, RH = 96, c = document.createElement('canvas');
@@ -7355,7 +7435,7 @@ export function mountMorph(root: HTMLElement) {
         const avg = sum / iv.length, dl = devOn ? devLoop(devT)[0] : -1;
         let sc = devOn ? '' : 'band';
         if (devOn) for (const [e, name] of SC) if (dl < e) { sc = name; break; }
-        el.textContent = `${avg.toFixed(1)}ms avg  ${mx.toFixed(0)} max  ${(1000 / avg).toFixed(0)}fps  >22ms ${Math.round((over / iv.length) * 100)}%  js ${(jsum / iv.length).toFixed(1)}\n${sc} ${dl >= 0 ? dl.toFixed(1) + 's' : ''}  ${cv.width}x${cv.height} @${(cv.width / Math.max(1, vw)).toFixed(2)} (dpr ${(window.devicePixelRatio || 1).toFixed(2)})\n${first} / longest ${stall.toFixed(0)}ms @${(stallAt / 1000).toFixed(1)}s`;
+        el.textContent = `${avg.toFixed(1)}ms avg  ${mx.toFixed(0)} max  ${(1000 / avg).toFixed(0)}fps  >22ms ${Math.round((over / iv.length) * 100)}%  js ${(jsum / iv.length).toFixed(1)}\n${sc} ${dl >= 0 ? dl.toFixed(1) + 's' : ''}  ${cv.width}x${cv.height} @${(cv.width / Math.max(1, vw)).toFixed(2)} (dpr ${(window.devicePixelRatio || 1).toFixed(2)})${Q_AUTO || qLv ? ` q${qLv}${qLock ? ' lock' : Q_AUTO ? ' auto' : ''}` : ''}${progFirst ? (vsFirstOn ? ' vs:first' : ' vs:full') : ''}\n${first} / longest ${stall.toFixed(0)}ms @${(stallAt / 1000).toFixed(1)}s`;
       },
     };
   })() : null;
@@ -7486,6 +7566,10 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform1f(u.focusAsp, asp[focus]);
     gl!.uniform1f(u.from, opOn ? openFrom : ovOn ? ovFrom : sFrom);
     gl!.uniform1f(u.to, opOn ? 27 : ovOn ? 28 : sTo);
+    if (vsFirstOn) { // 軽量化: 最初の場面用の頂点シェーダーで描ける絵か(帯 0 と、展開 48 の 1.15秒まで)。描けなければ、ここで 全部入りへ入れ替える
+      const vf = opOn ? openFrom : ovOn ? ovFrom : sFrom, vt = opOn ? 27 : ovOn ? 28 : sTo;
+      vsStep((vf !== 0 && vf !== 48) || (vt !== 0 && vt !== 48) || ((vf === 48 || vt === 48) && devLoop(devT)[0] >= 1.15) || vsQs.get('vs') === 'full');
+    }
     gl!.uniform1f(u.sty, ovOn ? 1 : styAt(Math.max(0, Math.floor(phase))));
     gl!.uniform1f(u.sw, swAt);
     // 切り替わりの途中でなければ、「切り替わったあとの跡」は無い(すべて前の表現)。
@@ -8046,6 +8130,7 @@ export function mountMorph(root: HTMLElement) {
       gl!.enable(gl!.DEPTH_TEST);
       gl!.enable(gl!.BLEND);
       gl!.drawArraysInstanced(gl!.TRIANGLE_STRIP, 0, 4, TILES);
+      if (vsFirstOn) vsDrawn++;
       if (IMG_LATER && !imgLaterOn && ++imgDrawn >= 2 && (imgFirstLeft <= 0 || imgDrawn > 240)) imgLaterGo(); // 軽量化: 後回しにした画像を、ここから取りに行く(はじめの 10枚が届かなくても、240コマ後には始める)
     }
     // 3) 残像用に取っておき、画面へ写す
