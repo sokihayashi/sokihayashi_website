@@ -6118,17 +6118,44 @@ export function mountMorph(root: HTMLElement) {
   let dp = 6; // 跡と跡の間
   let Lmax = 4000; // 帯の長さ(これを超えると、古い所から巻き取られる)
   let pitch = 8;
+  // ---- 画質を端末に合わせて落とす仕組み(軽量化 2026-11-30。**既定では働かない**: 絵の細かさが変わるので、本人が決めるまで ?q=auto の時だけ)。
+  // 段: 0 = そのまま / 1 = 画素比の上限 1.5 / 2 = 1.25 / 3 = 1.0(描く面の画素数が 約 56% / 39% / 25% になる。粒の数や にじみは変えない)。?q=1〜3 で段を固定して見比べられる。?q=full は 既定と同じ
+  // ?q=auto: 1.5秒ごとに、22ms を超えたコマの割合を見る。3割を超える区間が 2回 続いたら 1段 下げる。下げても割合が ほとんど減らなければ(低電力モードの 30コマ上限 など)、元の段に戻して それ以上 触らない。上げ戻しは しない。
+  // 250ms を超えて止まった所(シェーダーの準備・読み込み・裏のタブ)と、開いてから 3秒は 数えない
+  const Q_CAP = [Infinity, 1.5, 1.25, 1.0];
+  const qQ = new URLSearchParams(location.search).get('q') ?? '', Q_AUTO = qQ === 'auto';
+  let qLv = qQ === '1' ? 1 : qQ === '2' ? 2 : qQ === '3' ? 3 : 0;
+  let qLast = 0, qT0 = 0, qN = 0, qOver = 0, qBad = 0, qJust = false, qFracAt = 0, qLock = false;
+  const qStep = (t: number) => {
+    const d = t - qLast;
+    qLast = t;
+    if (d > 250 || document.hidden) { qT0 = t; qN = qOver = 0; return; }
+    qN++;
+    if (d > 22) qOver++;
+    if (t - qT0 < 1500) return;
+    const frac = qOver / Math.max(1, qN);
+    qT0 = t; qN = qOver = 0;
+    if (t - t0 < 3000) return;
+    if (qJust) {
+      qJust = false;
+      if (frac > qFracAt * 0.8) { qLv--; qLock = true; size(false); lpLayout(); return; }
+    }
+    if (frac > 0.3) {
+      if (++qBad >= 2 && qLv < 3) { qBad = 0; qFracAt = frac; qLv++; qJust = true; size(false); lpLayout(); }
+    } else qBad = 0;
+  };
   function size(force: boolean) {
     const w = root.clientWidth;
     const h = root.clientHeight;
     const reset = force || w !== vw || Math.abs(h - vh) > 120;
     vw = w;
     vh = h;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(6.6e6 / (w * h)));
+    const dpr0 = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(6.6e6 / (w * h)));
+    const dpr = Math.min(dpr0, Q_CAP[qLv]); // 画質の段(?q=auto か ?q=1〜3 の時だけ下がる。既定は 段 0 で dpr0 のまま)
     cv.width = Math.round(w * dpr);
     cv.height = Math.round(h * dpr);
     // 画素が粗い画面だけ、ふちを なめらかにする(細かい画面では要らないし、重い)。
-    targets(cv.width, cv.height, dpr < 1.5 ? Math.min(4, gl!.getParameter(gl!.MAX_SAMPLES) as number) : 0);
+    targets(cv.width, cv.height, dpr0 < 1.5 ? Math.min(4, gl!.getParameter(gl!.MAX_SAMPLES) as number) : 0); // ふちの なめらか化は、画質の段で下げる前の画素比で決める(下げた時に 重い なめらか化が入らないように)
     gl!.useProgram(prog);
     gl!.uniform2f(u.view, vw, vh);
     if (!reset) return;
@@ -7336,6 +7363,7 @@ export function mountMorph(root: HTMLElement) {
   let shDirty = false; // 影の地図に、前のコマの影が残っているか
   function tick(t: number) {
     raf = requestAnimationFrame(tickR);
+    if (Q_AUTO && !qLock) qStep(t);
     const dt = Math.min(0.05, Math.max(0.001, (t - last) / 1000));
     gDt = dt;
     if (hov && now - hovT > 0.4) hovEnd();
@@ -8032,7 +8060,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.useProgram(post);
     gl!.activeTexture(gl!.TEXTURE2);
     gl!.bindTexture(gl!.TEXTURE_2D, keepTex);
-    if (three) { const tg = [curPart === 0 ? 1 : 0, curPart === 1 ? 1 : 0, curPart === 2 ? 1 : 0]; for (let i = 0; i < 3; i++) grade[i] += (tg[i] - grade[i]) * Math.min(1, gDt * 1.4); }
+    if (three) { const tg = [curPart === 0 ? 1 : 0, curPart === 1 ? 1 : 0, curPart === 2 ? 1 : 0]; for (let i = 0; i < 3; i++) { grade[i] += (tg[i] - grade[i]) * Math.min(1, gDt * 1.4); if (tg[i] === 0 && grade[i] < 1e-5) grade[i] = 0; } } // 軽量化: 消えていく調子は、10万分の1 を切ったら 0 にする(0 になれば、仕上げが にじみの読み出しを飛ばせる。2周目からの紙の場面に効く。差は 画素の値で 1/255 未満)
     gl!.uniform3f(pu.grade, grade[0], grade[1], grade[2]);
     gl!.uniform1f(pu.dpr, cv.width / Math.max(1, vw));
     gl!.uniform1f(pu.analog, analog);
