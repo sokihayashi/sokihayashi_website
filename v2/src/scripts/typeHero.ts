@@ -19,20 +19,20 @@ const MAKERS: Record<number, () => Promise<Maker>> = {
 // 線・林 / しずく / 砂・クラドニ / 焼けた紙 / 針 / 植物 / 機材 / 4次元 / 管 / 銀河 / 網 / クライン
 // 2026-11-30 本人「結局背景にあるだけっていうのが多い」「和文とも混ぜてほしいし、文字がないものも作って欲しい」:
 //   平らに重ねる紙(P1〜P9)をやめ、字は「絵と編み合わせる大きく細い字」(typeWeave)か、「管に刷る字」(morph.ts)か、「なし」だけにした。
-//   null = 字なし。管は、字を管そのものに刷るので、紙は出さない。和文は、本人の文からの抜き出し(言い換えていない)。英文は、本人の英文の1語
+//   null = 字なし。管は、字を管そのものに刷るので、紙は出さない。和文は、本人の随筆の一文をそのまま(2026-11-30 本人「使う文章もあなたに渡してあるはずです」: 3〜5字に切った断片をやめた)。英文は、本人の英文
 const SCENES: ({ g: string; jp: boolean } | null)[] = [
   null, // 線・林: 絵が、もう筆文字「林」を描いている
-  { g: '触れてみる', jp: true },
-  { g: '少し減る', jp: true },
-  { g: '理由のない', jp: true },
+  null, // 和文は外した(2026-11-30 本人「新しく出してくれた和文は全て没」: 絡みがない・リファレンスを参考にできていない・指定した語や文でない)
+  null, // 和文は外した(2026-11-30 本人「新しく出してくれた和文は全て没」: 絡みがない・リファレンスを参考にできていない・指定した語や文でない)
+  null, // 和文は外した(2026-11-30 本人「新しく出してくれた和文は全て没」: 絡みがない・リファレンスを参考にできていない・指定した語や文でない)
   null, // 針
-  { g: 'ひとつでは', jp: true },
+  null, // 和文は外した(2026-11-30 本人「新しく出してくれた和文は全て没」: 絡みがない・リファレンスを参考にできていない・指定した語や文でない)
   null, // 機材(スキャンの荒れをどう見せるかが決まってから)
-  { g: 'ORDER', jp: false },
+  { g: 'EVERY/STRUCTURE/THE POSSIBILITY/OF ANOTHER/ORDER', jp: false },
   null, // 管(管に刷る)
   null, // 銀河
-  { g: '奥行き', jp: true },
-  { g: '面を重ねる', jp: true },
+  null, // 和文は外した(2026-11-30 本人「新しく出してくれた和文は全て没」: 絡みがない・リファレンスを参考にできていない・指定した語や文でない)
+  null, // 和文は外した(2026-11-30 本人「新しく出してくれた和文は全て没」: 絡みがない・リファレンスを参考にできていない・指定した語や文でない)
 ];
 
 export type TypeHero = { layer: PosterLayer; scene: ((scene: number) => () => Poster) | null; weave: boolean };
@@ -43,9 +43,9 @@ export async function mountTypeHero(n: number, base: string): Promise<TypeHero |
     const blank = (): Poster => ({ fonts: [], layout() {}, render(k) { k.ctx.fillStyle = '#f4f1ea'; k.ctx.fillRect(0, 0, k.W, k.H); return false; } });
     const scene = (s: number) => () => {
       const e = SCENES[((s % SCENES.length) + SCENES.length) % SCENES.length];
-      return e ? makeWeave([...e.g], e.jp) : blank();
+      return e ? makeWeave(e.g, e.jp) : blank();
     };
-    return { layer: createLayer(document.createElement('canvas'), base, scene(0), { showType: true, fonts: makeWeave([], true).fonts }), scene, weave: true };
+    return { layer: createLayer(document.createElement('canvas'), base, scene(0), { showType: true, fonts: makeWeave('', true).fonts }), scene, weave: true };
   }
   const get = MAKERS[n];
   if (!get) return null;
