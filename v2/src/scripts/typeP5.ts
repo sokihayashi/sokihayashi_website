@@ -6,6 +6,8 @@
 // 速くなぞると細く切れる(縦になぞれば縦画が1本だけ欠ける)。ゆっくりなぞると太く裂ける(行に沿えば一語が長く裂ける)。
 // 押したままにすると、星形の輪郭がその場で膨らむ。波の細かさと振れ幅は行ごとに違う(P5 で行ごとに波が違うのと同じ)。
 
+import { mountPoster, type Kit, type Layer, type Poster } from './typeKit';
+
 const PAPER = '#f4f1ea';
 const INK = '#000';
 const FAMILY = 'TP5Mono';
@@ -312,18 +314,10 @@ function tracePath(c: CanvasRenderingContext2D, p: Float32Array, closed: boolean
   if (closed) c.closePath();
 }
 
-export function mountTypeP5(root: HTMLElement): () => void {
-  const canvas = root.querySelector<HTMLCanvasElement>('[data-canvas]')!;
-  const ctx = canvas.getContext('2d')!;
-  const typeCv = document.createElement('canvas');
-  const lineCv = document.createElement('canvas');
-  const tctx = typeCv.getContext('2d')!;
-  const lctx = lineCv.getContext('2d')!;
-  const base = root.dataset.base ?? '';
-  const showType = new URLSearchParams(location.search).get('type') === '1';
-
-  let W = 0, H = 0, dpr = 1, cw = 0, ch = 0;
-  let fontReady = false;
+export function makeP5(): Poster {
+  let T: Layer | null = null; // 字(指が通った所は抜ける)
+  let Ln: Layer | null = null; // 描き終えた輪郭と波の線
+  let W = 0, H = 0;
   let rows: Row[] = [];
   let fs = 0, adv = 0, margin = 0;
   const strokes: Shape[] = [];
@@ -366,15 +360,14 @@ export function mountTypeP5(root: HTMLElement): () => void {
     };
   }
 
-  function layout() {
+  function layoutRows(c: CanvasRenderingContext2D) {
     const list = H > W * 1.15 ? ROWS_TALL : ROWS_WIDE;
     margin = Math.round(Math.min(W, H) * 0.036);
-    tctx.setTransform(1, 0, 0, 1, 0, 0);
-    tctx.font = `300 100px ${FAMILY}, monospace`;
-    const mAdv = tctx.measureText('0').width / 100;
-    const mCap = tctx.measureText('H').actualBoundingBoxAscent / 100 || 0.7;
-    const mAsc = tctx.measureText('bdfhklSOKI').actualBoundingBoxAscent / 100 || 0.78;
-    const mDesc = tctx.measureText('gjpqy').actualBoundingBoxDescent / 100 || 0.25;
+    c.font = `300 100px ${FAMILY}, monospace`;
+    const mAdv = c.measureText('0').width / 100;
+    const mCap = c.measureText('H').actualBoundingBoxAscent / 100 || 0.7;
+    const mAsc = c.measureText('bdfhklSOKI').actualBoundingBoxAscent / 100 || 0.78;
+    const mDesc = c.measureText('gjpqy').actualBoundingBoxDescent / 100 || 0.25;
     const L = Math.max(...list.map((r) => r.length));
     fs = (W - 2 * margin) / (L * mAdv);
     const lastDesc = /[gjpqy]/.test(list[list.length - 1]);
@@ -389,35 +382,22 @@ export function mountTypeP5(root: HTMLElement): () => void {
     P = makeParams(cap);
   }
 
-  function drawType() {
-    tctx.setTransform(1, 0, 0, 1, 0, 0);
-    tctx.clearRect(0, 0, cw, ch);
-    if (!showType || !fontReady) return;
-    tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    tctx.font = `300 ${fs}px ${FAMILY}, monospace`;
-    tctx.textBaseline = 'alphabetic';
-    tctx.fillStyle = INK;
+  function drawType(k: Kit) {
+    if (!T || !k.showType) return;
+    const c = T.c;
+    c.font = `300 ${fs}px ${FAMILY}, monospace`;
+    c.textBaseline = 'alphabetic';
+    c.fillStyle = INK;
     for (const r of rows) {
-      const k = r.text.length;
-      const step = k > 1 ? (W - 2 * margin - adv) / (k - 1) : 0;
-      for (let j = 0; j < k; j++) {
-        const c = r.text[j];
-        if (c !== ' ') tctx.fillText(c, margin + j * step, r.y);
+      const n = r.text.length;
+      const step = n > 1 ? (W - 2 * margin - adv) / (n - 1) : 0;
+      for (let j = 0; j < n; j++) {
+        const ch = r.text[j];
+        if (ch !== ' ') c.fillText(ch, margin + j * step, r.y);
       }
     }
   }
 
-  function apply(s: Shape) {
-    tctx.save();
-    tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    tctx.globalCompositeOperation = 'destination-out';
-    tctx.beginPath();
-    tracePath(tctx, s.fill, true);
-    tctx.fill('nonzero');
-    tctx.restore();
-    lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    strokeShape(lctx, s);
-  }
   function strokeShape(c: CanvasRenderingContext2D, s: Shape) {
     c.strokeStyle = INK;
     c.lineWidth = P.lw;
@@ -427,151 +407,91 @@ export function mountTypeP5(root: HTMLElement): () => void {
     for (const l of s.lines) tracePath(c, l.p, l.closed);
     c.stroke();
   }
-
-  function rebuild() {
-    drawType();
-    lctx.setTransform(1, 0, 0, 1, 0, 0);
-    lctx.clearRect(0, 0, cw, ch);
-    for (const s of strokes) apply(s);
+  function apply(s: Shape) {
+    if (!T || !Ln) return;
+    T.c.save();
+    T.c.globalCompositeOperation = 'destination-out';
+    T.c.beginPath();
+    tracePath(T.c, s.fill, true);
+    T.c.fill('nonzero');
+    T.c.restore();
+    strokeShape(Ln.c, s);
   }
-
-  function resize() {
-    W = Math.max(1, root.clientWidth);
-    H = Math.max(1, root.clientHeight);
-    dpr = Math.min(window.devicePixelRatio || 1, 3);
-    cw = Math.round(W * dpr);
-    ch = Math.round(H * dpr);
-    for (const c of [canvas, typeCv, lineCv]) {
-      c.width = cw;
-      c.height = ch;
-    }
-    layout();
-    rebuild();
-    kick();
-  }
-
-  type Ptr = { x0: number; y0: number; t0: number; seed: number; burst: Burst; band: Band | null };
-  const ptrs = new Map<number, Ptr>();
-  const burstR = (ms: number) => P.cap * (0.14 + 1.36 * (1 - Math.exp(-ms / 1200)));
-  const pos = (e: PointerEvent) => {
-    const r = canvas.getBoundingClientRect();
-    return [e.clientX - r.left, e.clientY - r.top];
-  };
   const commit = (s: Shape) => {
     strokes.push(s);
     apply(s);
   };
 
-  const onDown = (e: PointerEvent) => {
-    if (ptrs.size >= 3) return;
-    e.preventDefault();
-    try {
-      canvas.setPointerCapture(e.pointerId);
-    } catch {}
-    const [x, y] = pos(e);
-    seedN = (seedN + 104729) >>> 0;
-    ptrs.set(e.pointerId, { x0: x, y0: y, t0: e.timeStamp, seed: seedN, burst: new Burst(seedN, x, y), band: null });
-    kick();
+  type Ptr = { x0: number; y0: number; t0: number; seed: number; burst: Burst; band: Band | null };
+  const ptrs = new Map<number, Ptr>();
+  const burstR = (ms: number) => P.cap * (0.14 + 1.36 * (1 - Math.exp(-ms / 1200)));
+
+  return {
+    fonts: [{ family: FAMILY, file: 'ibm-plex-mono-latin-300-normal.woff2', weight: '300' }],
+    layout(k) {
+      W = k.W;
+      H = k.H;
+      T = k.layer();
+      Ln = k.layer();
+      layoutRows(T.c);
+      drawType(k);
+      for (const s of strokes) apply(s);
+    },
+    render(k, now) {
+      if (!T || !Ln) return false;
+      const c = k.ctx;
+      const act: Shape[] = [];
+      let growing = false;
+      for (const p of ptrs.values()) {
+        if (p.band) act.push(p.band.shape());
+        else if (now - p.t0 > 110) {
+          act.push(p.burst.shape(P, burstR(now - p.t0)));
+          growing = true;
+        } else growing = true;
+      }
+      c.fillStyle = PAPER;
+      c.fillRect(0, 0, W, H);
+      c.drawImage(T.cv, 0, 0, W, H);
+      if (act.length) {
+        c.fillStyle = PAPER;
+        c.beginPath();
+        for (const s of act) tracePath(c, s.fill, true);
+        c.fill('nonzero');
+      }
+      c.drawImage(Ln.cv, 0, 0, W, H);
+      for (const s of act) strokeShape(c, s);
+      return growing;
+    },
+    down(_k, id, p) {
+      seedN = (seedN + 104729) >>> 0;
+      ptrs.set(id, { x0: p.x, y0: p.y, t0: p.t, seed: seedN, burst: new Burst(seedN, p.x, p.y), band: null });
+    },
+    move(_k, id, pts) {
+      const p = ptrs.get(id);
+      if (!p) return;
+      for (const q of pts) {
+        if (!p.band) {
+          if (Math.hypot(q.x - p.x0, q.y - p.y0) > 7) {
+            if (q.t - p.t0 > HOLD_MS) commit(p.burst.shape(P, burstR(q.t - p.t0)));
+            p.band = new Band(P, p.seed, p.x0, p.y0, p.t0);
+            p.band.add(q.x, q.y, q.t);
+          }
+        } else p.band.add(q.x, q.y, q.t);
+      }
+    },
+    up(_k, id, q) {
+      const p = ptrs.get(id);
+      if (!p) return;
+      ptrs.delete(id);
+      if (p.band) {
+        p.band.add(q.x, q.y, q.t);
+        p.band.finish();
+        commit(p.band.shape());
+      } else commit(p.burst.shape(P, burstR(q.t - p.t0)));
+    },
   };
-  const onMove = (e: PointerEvent) => {
-    const p = ptrs.get(e.pointerId);
-    if (!p) return;
-    const list = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
-    const evs = list.length ? list : [e];
-    for (const ev of evs) {
-      const [x, y] = pos(ev);
-      const t = ev.timeStamp;
-      if (!p.band) {
-        if (Math.hypot(x - p.x0, y - p.y0) > 7) {
-          if (t - p.t0 > HOLD_MS) commit(p.burst.shape(P, burstR(t - p.t0)));
-          p.band = new Band(P, p.seed, p.x0, p.y0, p.t0);
-          p.band.add(x, y, t);
-        }
-      } else p.band.add(x, y, t);
-    }
-    kick();
-  };
-  const onUp = (e: PointerEvent) => {
-    const p = ptrs.get(e.pointerId);
-    if (!p) return;
-    ptrs.delete(e.pointerId);
-    if (p.band) {
-      const [x, y] = pos(e);
-      p.band.add(x, y, e.timeStamp);
-      p.band.finish();
-      commit(p.band.shape());
-    } else commit(p.burst.shape(P, burstR(e.timeStamp - p.t0)));
-    kick();
-  };
+}
 
-  let raf = 0;
-  function kick() {
-    if (!raf) raf = requestAnimationFrame(frame);
-  }
-  function frame(now: number) {
-    raf = 0;
-    const act: Shape[] = [];
-    let growing = false;
-    for (const p of ptrs.values()) {
-      if (p.band) act.push(p.band.shape());
-      else if (now - p.t0 > 110) {
-        act.push(p.burst.shape(P, burstR(now - p.t0)));
-        growing = true;
-      } else growing = true;
-    }
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = PAPER;
-    ctx.fillRect(0, 0, cw, ch);
-    ctx.drawImage(typeCv, 0, 0);
-    if (act.length) {
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = PAPER;
-      ctx.beginPath();
-      for (const s of act) tracePath(ctx, s.fill, true);
-      ctx.fill('nonzero');
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-    }
-    ctx.drawImage(lineCv, 0, 0);
-    if (act.length) {
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      for (const s of act) strokeShape(ctx, s);
-    }
-    if (growing) kick();
-  }
-
-  canvas.addEventListener('pointerdown', onDown);
-  canvas.addEventListener('pointermove', onMove);
-  canvas.addEventListener('pointerup', onUp);
-  canvas.addEventListener('pointercancel', onUp);
-  const ro = new ResizeObserver(() => resize());
-  ro.observe(root);
-
-  const face = new FontFace(FAMILY, `url(${base}/lab/type/ibm-plex-mono-latin-300-normal.woff2) format('woff2')`, { weight: '300' });
-  let alive = true;
-  face
-    .load()
-    .then((f) => {
-      if (!alive) return;
-      document.fonts.add(f);
-      fontReady = true;
-      resize();
-    })
-    .catch(() => {
-      if (!alive) return;
-      fontReady = true; // 書体が届かない時は、端末の等幅で組む
-      resize();
-    });
-  resize();
-
-  (window as unknown as { __tp5: unknown }).__tp5 = { count: () => strokes.length, ready: () => fontReady, rows: () => rows.map((r) => ({ ...r })), cap: () => P.cap };
-
-  return () => {
-    alive = false;
-    cancelAnimationFrame(raf);
-    ro.disconnect();
-    canvas.removeEventListener('pointerdown', onDown);
-    canvas.removeEventListener('pointermove', onMove);
-    canvas.removeEventListener('pointerup', onUp);
-    canvas.removeEventListener('pointercancel', onUp);
-  };
+export function mountTypeP5(root: HTMLElement): () => void {
+  return mountPoster(root, makeP5());
 }

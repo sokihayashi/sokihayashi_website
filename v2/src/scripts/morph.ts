@@ -18,6 +18,7 @@
 // 確認用: window.__morph = { phase(v), auto(on), draw(pts), state }
 
 import { makeSfx } from './sfx';
+import type { PosterLayer } from './typeKit';
 
 const M = 640; // なぞった跡を覚えておく数(輪になっていて、古いものから上書きする)
 const SEG = 32; // 作品1つぶんの長さ(跡の数)
@@ -3992,6 +3993,24 @@ void main(){
   o = vec4(D_PAPER * al, al);
 }`;
 
+// 字の層(試し ?type=p1〜p9): リファレンス P1〜P9 の規則で組んだ紙(別の canvas に描いた絵)を、ヒーローの絵に重ねる。
+// 紙の墨の濃さの分だけ、下の絵を反転する(黒い地では白い字、白い紙では黒い字。字と絵が重なる所では、絵が字を抜く)。
+const TYPEP_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uTypeTex;
+uniform vec4 uRect; // 紙の置き場所(画面の画素。左・上・幅・高さ。上が原点)
+uniform vec2 uRes;
+uniform float uK;
+out vec4 o;
+void main(){
+  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  vec2 uv = (p - uRect.xy) / uRect.zw;
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+  float y = dot(texture(uTypeTex, uv).rgb, vec3(0.2126, 0.7152, 0.0722));
+  float a = clamp(1.0 - y / 0.945, 0.0, 1.0) * uK;
+  o = vec4(vec3(a), 1.0);
+}`;
+
 export function mountMorph(root: HTMLElement) {
   const cv = root.querySelector<HTMLCanvasElement>('[data-canvas]')!;
   const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' });
@@ -4251,6 +4270,24 @@ export function mountMorph(root: HTMLElement) {
   const TYPE_A = TYPE_MODE > 0;
   const TYPE_SRC = 'SSIBILITY OF ANOTHER OBJECT EVERY STRUCTURE THE POSSIBILITY OF ANOTHER ORDER WHAT WE PERCEIVE AS NECESSARY MAY BE NOTHING MORE THAN AN ARRANGEMENT ';
   let typeE = 0, typeOk = false, typeW = 0, typeH = 0;
+  // 字の層(試し ?type=p1〜p9): P1〜P9 の紙。読み込みは、付けた時だけ
+  const TYPE_P = three ? Number(/^p([1-9])$/.exec(new URLSearchParams(location.search).get('type') ?? '')?.[1] ?? 0) : 0;
+  let tpl: PosterLayer | null = null;
+  let tplOk = false, tplW = 0, tplH = 0, tplTop = 0, tplBot = 0, tplK = 0, tplLast = 0;
+  const tplProg = TYPE_P ? build(FADE_VS, TYPEP_FS) : null;
+  const tplTex = tplProg ? gl.createTexture() : null;
+  const tplU = tplProg ? { rect: gl.getUniformLocation(tplProg, 'uRect'), res: gl.getUniformLocation(tplProg, 'uRes'), k: gl.getUniformLocation(tplProg, 'uK') } : null;
+  if (tplProg && tplTex) {
+    gl.activeTexture(gl.TEXTURE17); gl.bindTexture(gl.TEXTURE_2D, tplTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
+    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.useProgram(tplProg); gl.uniform1i(gl.getUniformLocation(tplProg, 'uTypeTex'), 17); gl.useProgram(prog);
+    import('./typeHero').then((m) => m.mountTypeHero(TYPE_P, root.dataset.base ?? '')).then((L) => { if (dead) L?.dispose(); else tpl = L; }).catch(() => {});
+  }
+  // 紙の置き場所: 上はヘッダーの下から、下は送りの帯の上まで(指が届く範囲と、字の範囲をそろえる)
+  const tplPt = (e: PointerEvent, r: DOMRect) => ({ x: e.clientX - r.left, y: e.clientY - r.top - tplTop, t: e.timeStamp });
   const typeProg = TYPE_A ? build(FADE_VS, TYPE_MODE >= 3 ? TYPE3_FS : TYPE_FS) : null;
   const typeTex = typeProg ? gl.createTexture() : null;
   const tyU = typeProg ? { view: gl.getUniformLocation(typeProg, 'uView'), dpr: gl.getUniformLocation(typeProg, 'uDprT'), ty: gl.getUniformLocation(typeProg, 'uTy'), res: gl.getUniformLocation(typeProg, 'uRes') } : null;
@@ -5558,11 +5595,13 @@ export function mountMorph(root: HTMLElement) {
       root.setPointerCapture(e.pointerId);
     } catch {}
     e.preventDefault();
+    tpl?.down(e.pointerId, tplPt(e, r)); // 字の層(?type=p1〜p9): 同じ指が、字にも作用する
   }
   function onMove(e: PointerEvent) {
     const r = root.getBoundingClientRect();
     ptX = e.clientX - r.left;
     ptY = e.clientY - r.top;
+    if (tpl) { const cl = (e.getCoalescedEvents && e.getCoalescedEvents()) || []; tpl.move(e.pointerId, (cl.length ? cl : [e]).map((q) => tplPt(q, r))); }
     if (e.pointerType === 'mouse') over = 1;
     ptrMouse = e.pointerType === 'mouse';
     if (drawing) strayed = Math.max(strayed, Math.hypot(ptX - downX, ptY - downY));
@@ -5572,6 +5611,7 @@ export function mountMorph(root: HTMLElement) {
     }
   }
   function onUp(e?: PointerEvent) {
+    if (tpl && e) tpl.up(e.pointerId, tplPt(e, root.getBoundingClientRect()));
     if (!drawing) return;
     drawing = false;
     // 機材の場面: 押してすぐ離した(タップ)なら、次の機材へ(長押しは分解図、なぞるは回す。押した瞬間に替えると、長押しでも替わってしまう)
@@ -6253,6 +6293,37 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform1f(pu.time, now);
     gl!.uniform2f(pu.res, cv.width, cv.height);
     gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+    // 4.5) 字の層(試し ?type=p1〜p9): 紙の墨の分だけ、できあがった画面を反転する。残像には入れない(字が字の残像を打ち消してしまう)
+    if (tplProg && tplU && tpl) {
+      if (tplW !== vw || tplH !== vh) {
+        tplW = vw; tplH = vh;
+        const bar = document.querySelector<HTMLElement>('.site-bar');
+        const rr = root.getBoundingClientRect();
+        tplTop = bar && getComputedStyle(bar).display !== 'none' ? Math.max(0, Math.min(vh * 0.2, bar.getBoundingClientRect().bottom - rr.top)) : 0;
+        tplBot = lpSec && !NAV_FLICK ? navZone() : 0;
+        tpl.resize(vw, Math.max(1, vh - tplTop - tplBot), Math.min(window.devicePixelRatio || 1, 2));
+      }
+      if (devOn) { const dl = devLoop(devT)[0]; if (dl < tplLast - 5) tpl.reset(); tplLast = dl; } // ひと回りしたら、描いたものを消して最初の版面に戻す
+      if (tpl.tick(performance.now())) {
+        gl!.activeTexture(gl!.TEXTURE17); gl!.bindTexture(gl!.TEXTURE_2D, tplTex);
+        gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA, gl!.RGBA, gl!.UNSIGNED_BYTE, tpl.canvas);
+        gl!.activeTexture(gl!.TEXTURE2);
+        tplOk = true;
+      }
+      tplK += ((lpN > 0 ? 0 : 1) - tplK) * Math.min(1, gDt * (lpN > 0 ? 12 : 2.5)); // 情報の面へ送る間は、字を引く
+      if (tplOk && tplK > 0.004) {
+        const dpv = cv.width / Math.max(1, vw);
+        gl!.useProgram(tplProg);
+        gl!.uniform4f(tplU.rect, 0, tplTop * dpv, cv.width, Math.max(1, (vh - tplTop - tplBot) * dpv));
+        gl!.uniform2f(tplU.res, cv.width, cv.height);
+        gl!.uniform1f(tplU.k, tplK);
+        gl!.enable(gl!.BLEND);
+        gl!.blendFunc(gl!.ONE_MINUS_DST_COLOR, gl!.ONE_MINUS_SRC_COLOR);
+        gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+        gl!.blendFunc(gl!.ONE, gl!.ONE_MINUS_SRC_ALPHA);
+        gl!.disable(gl!.BLEND);
+      }
+    }
     gl!.useProgram(prog);
     // 描いた直後の画面を渡す(ページの移り変わりが、この画面を粒にするため)。
     if (shotFn) {
@@ -6329,6 +6400,7 @@ export function mountMorph(root: HTMLElement) {
 
   return () => {
     dead = true;
+    tpl?.dispose();
     cancelAnimationFrame(raf);
     if (lpSec) {
       root.removeEventListener('touchstart', onTS);

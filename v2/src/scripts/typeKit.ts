@@ -175,19 +175,37 @@ function loadFonts(base: string, specs: FontSpec[]): Promise<void> {
   ).then(() => undefined);
 }
 
-export function mountPoster(root: HTMLElement, poster: Poster): () => void {
-  const canvas = root.querySelector<HTMLCanvasElement>('[data-canvas]')!;
+// 紙1枚ぶんの層: 絵を描く canvas と、指の入り口と、描き直しの段取り。置き場所(頁か、ヒーローか)は持たない。
+export interface PosterLayer {
+  k: Kit;
+  canvas: HTMLCanvasElement;
+  resize(W: number, H: number, dpr: number): void;
+  down(id: number, p: Pt): boolean;
+  move(id: number, pts: Pt[]): void;
+  up(id: number, p: Pt): void;
+  tick(now: number): boolean; // 描き直したら true
+  reset(): void; // 描いたものを消して、最初の版面に戻す
+  dispose(): void;
+}
+
+export function createLayer(canvas: HTMLCanvasElement, base: string, make: () => Poster, opts: { showType: boolean; onKick?: () => void }): PosterLayer {
   const ctx = canvas.getContext('2d')!;
-  const base = root.dataset.base ?? '';
+  let poster = make();
   const rr = mulberry32((Math.random() * 1e9) | 0);
+  let alive = true;
+  let dirty = true;
+  const kick = () => {
+    dirty = true;
+    opts.onKick?.();
+  };
   const k: Kit = {
-    root,
+    root: canvas,
     ctx,
-    W: 0,
-    H: 0,
+    W: 1,
+    H: 1,
     dpr: 1,
     m: 12,
-    showType: new URLSearchParams(location.search).get('type') === '1',
+    showType: opts.showType,
     ready: false,
     tall: true,
     kick,
@@ -201,58 +219,96 @@ export function mountPoster(root: HTMLElement, poster: Poster): () => void {
     },
     rnd: rr,
   };
-  let alive = true;
-  let dirty = true;
+  const live = new Set<number>();
+  loadFonts(base, poster.fonts).then(() => {
+    if (!alive) return;
+    k.ready = true;
+    poster.layout(k);
+    kick();
+  });
+  return {
+    k,
+    canvas,
+    resize(W, H, dpr) {
+      k.W = Math.max(1, W);
+      k.H = Math.max(1, H);
+      k.dpr = Math.min(dpr, poster.maxDpr ?? 3);
+      k.m = Math.round(Math.min(k.W, k.H) * 0.036);
+      k.tall = k.H > k.W * 1.15;
+      canvas.width = Math.round(k.W * k.dpr);
+      canvas.height = Math.round(k.H * k.dpr);
+      if (k.ready) poster.layout(k);
+      kick();
+    },
+    down(id, p) {
+      if (!k.ready || live.size >= 2) return false;
+      live.add(id);
+      poster.down?.(k, id, p);
+      kick();
+      return true;
+    },
+    move(id, pts) {
+      if (!live.has(id)) return;
+      poster.move?.(k, id, pts);
+      kick();
+    },
+    up(id, p) {
+      if (!live.has(id)) return;
+      live.delete(id);
+      poster.up?.(k, id, p);
+      kick();
+    },
+    tick(now) {
+      if (!dirty || !k.ready) return false;
+      dirty = false;
+      ctx.setTransform(k.dpr, 0, 0, k.dpr, 0, 0);
+      if (poster.render(k, now)) kick();
+      return true;
+    },
+    reset() {
+      live.clear();
+      poster = make();
+      if (k.ready) poster.layout(k);
+      kick();
+    },
+    dispose() {
+      alive = false;
+    },
+  };
+}
+
+// 頁に置く(/lab/type-p1/ など): 根の要素いっぱいの紙に描き、指は canvas が受ける
+export function mountPoster(root: HTMLElement, poster: Poster): () => void {
+  const canvas = root.querySelector<HTMLCanvasElement>('[data-canvas]')!;
   let raf = 0;
-  function kick() {
-    dirty = true;
-    if (!raf && alive) raf = requestAnimationFrame(frame);
-  }
+  let alive = true;
+  const L = createLayer(canvas, root.dataset.base ?? '', () => poster, {
+    showType: new URLSearchParams(location.search).get('type') === '1',
+    onKick: () => {
+      if (!raf && alive) raf = requestAnimationFrame(frame);
+    },
+  });
   function frame(now: number) {
     raf = 0;
-    if (!dirty || !k.ready) return;
-    dirty = false;
-    ctx.setTransform(k.dpr, 0, 0, k.dpr, 0, 0);
-    if (poster.render(k, now)) kick();
+    L.tick(now);
   }
-  function resize() {
-    k.W = Math.max(1, root.clientWidth);
-    k.H = Math.max(1, root.clientHeight);
-    k.dpr = Math.min(window.devicePixelRatio || 1, poster.maxDpr ?? 3);
-    k.m = Math.round(Math.min(k.W, k.H) * 0.036);
-    k.tall = k.H > k.W * 1.15;
-    canvas.width = Math.round(k.W * k.dpr);
-    canvas.height = Math.round(k.H * k.dpr);
-    if (k.ready) poster.layout(k);
-    kick();
-  }
+  const resize = () => L.resize(root.clientWidth, root.clientHeight, window.devicePixelRatio || 1);
   const pos = (e: PointerEvent): Pt => {
     const r = canvas.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top, t: e.timeStamp };
   };
-  const live = new Set<number>();
   const onDown = (e: PointerEvent) => {
-    if (!k.ready || live.size >= 2) return;
+    if (!L.down(e.pointerId, pos(e))) return;
     e.preventDefault();
     try {
       canvas.setPointerCapture(e.pointerId);
     } catch {}
-    live.add(e.pointerId);
-    poster.down?.(k, e.pointerId, pos(e));
-    kick();
   };
   const onMove = (e: PointerEvent) => {
-    if (!live.has(e.pointerId)) return;
     const list = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
-    poster.move?.(k, e.pointerId, (list.length ? list : [e]).map(pos));
-    kick();
+    L.move(e.pointerId, (list.length ? list : [e]).map(pos));
   };
-  const onUp = (e: PointerEvent) => {
-    if (!live.has(e.pointerId)) return;
-    live.delete(e.pointerId);
-    poster.up?.(k, e.pointerId, pos(e));
-    kick();
-  };
+  const onUp = (e: PointerEvent) => L.up(e.pointerId, pos(e));
   canvas.addEventListener('pointerdown', onDown);
   canvas.addEventListener('pointermove', onMove);
   canvas.addEventListener('pointerup', onUp);
@@ -260,15 +316,10 @@ export function mountPoster(root: HTMLElement, poster: Poster): () => void {
   const ro = new ResizeObserver(() => resize());
   ro.observe(root);
   resize();
-  loadFonts(base, poster.fonts).then(() => {
-    if (!alive) return;
-    k.ready = true;
-    poster.layout(k);
-    kick();
-  });
-  (window as unknown as { __tk: unknown }).__tk = { k, poster };
+  (window as unknown as { __tk: unknown }).__tk = { k: L.k, poster };
   return () => {
     alive = false;
+    L.dispose();
     cancelAnimationFrame(raf);
     ro.disconnect();
     canvas.removeEventListener('pointerdown', onDown);
