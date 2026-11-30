@@ -1845,16 +1845,29 @@ DP dChl(float t, float kt){
   vec2 ua = chlProj(uv0, uChl.x, uChl.y, uChl2.x, ring);
   vec2 ub = chlProj(uv0, uChl.z, uChl.w, uChl2.y, ring);
   float x = uChl2.z;
-  vec2 uv = mix(ua, ub, x);
+  // 2026-11-30 本人「動きの質自体が弱い」: 以前は、全部の砂が同じ調子で、前の線から次の線へ まっすぐ滑っていた(形の入れ替えに見えた)。
+  // 砂の動きに直した: 新しい鳴り方で大きく揺れる所(腹)にいる粒ほど、先に、強く弾かれる。節の近くの粒は、ほとんど動かない。
+  // 粒は3〜5回、向きを変えながら跳ねて進み、跳ねは小さくなり、節の線に着くと止まる(行き過ぎない)。線は、端から少しずつ濃くなる
+  float amp = clamp(abs(chlF(ua, uChl.z, uChl.w, uChl2.y)) * 0.5, 0.0, 1.0);
+  float hg = hsh(uint(gI) * 29U + 3U);
+  float t0 = (1.0 - amp) * 0.22 + hg * 0.10;
+  float pp = clamp((x - t0) / (0.5 + 0.18 * hg), 0.0, 1.0);
+  float ee = 1.0 - pow(1.0 - pp, 3.0);
+  float nh = 3.0 + floor(hg * 3.0), hp = pp * nh, hi = floor(hp), hf = hp - hi;
+  float arc = 4.0 * hf * (1.0 - hf) * (1.0 - pp) * step(0.001, pp) * step(pp, 0.999);
+  vec2 hd2 = vec2(hsh(uint(gI) * 37U + uint(hi) * 101U + 1U), hsh(uint(gI) * 41U + uint(hi) * 131U + 7U)) - 0.5;
+  vec2 uv = mix(ua, ub, ee) + hd2 * arc * amp * 0.035;
+  float lift = arc * amp * 46.0; // 跳ねた粒は、紙から浮く
+  float wait = amp * (1.0 - step(0.001, pp)) * step(0.0005, x); // 弾かれる前の粒は、その場で細かく震える
   // 鳴り方が変わる間と、指で押している間は、砂が跳ねる
   float tq = floor(uTime * 30.0);
   vec2 jr = vec2(hsh(uint(gI) * 3U + uint(tq) * 7U), hsh(uint(gI) * 5U + uint(tq) * 11U)) - 0.5;
-  uv += jr * 0.55 * (0.03 * sin(D_PI * x) + (0.004 + uPenV * 0.02) * uPen.z * (1.0 - kt) + 0.026 * uChlFx.z * (1.0 - kt)); // 0.55: 板が大きくなった分(画素での揺れを、以前と同じくらいに)
+  uv += jr * 0.55 * (0.0018 + 0.022 * wait + (0.004 + uPenV * 0.02) * uPen.z * (1.0 - kt) + 0.026 * uChlFx.z * (1.0 - kt)); // 0.55: 板が大きくなった分(画素での揺れを、以前と同じくらいに)
   // 叩くと、砂が粒ごとに違う向きへ跳ね上がり、新しい鳴り方の線へ落ちて集まり直す
   vec2 hd = vec2(hsh(uint(gI) * 17U + uint(uChlFx.y) * 31U), hsh(uint(gI) * 23U + uint(uChlFx.y) * 37U)) - 0.5;
   uv += hd * uChlFx.x * 0.17 * 0.55 * (1.0 - kt);
   vec2 p = dPlate(uv);
-  return dDot(dCam(vec3(p.x - c.x, 5.0 + 40.0 * uChlFx.x * hsh(uint(gI) * 7U + uint(uChlFx.y)), p.y - c.y), kt), vec2(1.05 * (1.0 + 0.5 * uChlFx.x)), 0.0, mix(D_INK, D_PAPER * (0.8 + 0.2 * dvA1), dExpo(p - c, t))); // 紙が焼けると、砂の図形は白く抜ける(ネガ)
+  return dDot(dCam(vec3(p.x - c.x, 5.0 + lift * (1.0 - kt) + 40.0 * uChlFx.x * hsh(uint(gI) * 7U + uint(uChlFx.y)), p.y - c.y), kt), vec2(1.05 * (1.0 + 0.5 * uChlFx.x) * (1.0 + 0.3 * arc * amp)), 0.0, mix(D_INK, D_PAPER * (0.8 + 0.2 * dvA1), dExpo(p - c, t))); // 紙が焼けると、砂の図形は白く抜ける(ネガ)
 }
 // ---- 鉄の針と磁石(aidoga_lab「RINGING METAL」: 眠った粉が、力の線に沿って立つ)
 // 磁石は しずくの真ん中(のちに塔が立つ所)の上。時間とともに 1 → 2 → 4 → 8 本。指も磁石(いちばん強い)。
@@ -6168,13 +6181,13 @@ export function mountMorph(root: HTMLElement) {
       // 紙の鳴り方
       if (devOn && dtl >= 9.5 && dtl < 17.0) {
         if (drawing) chlAt = now; // 触っている間は、鳴り方を変えない(指の輪が主役)
-        else if (now - chlAt > 2.6 && chlX >= 1) {
+        else if (now - chlAt > 3.4 && chlX >= 1) {
           chlI = (chlI + 1) % CHL.length;
           chlTo(CHL[chlI]);
           chlAt = now;
         }
       }
-      chlX = Math.min(1, chlX + dt / 0.9);
+      chlX = Math.min(1, chlX + dt / 1.7); // 2026-11-30: 0.9秒 → 1.7秒(粒ごとに時差をつけて跳ねさせるので、長くした)
       // 鳴る紙の向きは、画面にそろえる(本人 2026-11-28「斜め28°にこだわる必要はもう全くない」。以前は長辺から28°)。
       // 2026-11-28 本人「図形が中心を軸にぐるぐる回るだけは微妙」: なぞって紙を回すのをやめ、なぞる = 鳴り方の調律にした。
       // なぞった量だけ、模様が隣の(一段 細かい/粗い)模様へ連続して移り、砂が流れて集まり直す。離すと、いちばん近い模様へ落ち着く
@@ -6193,9 +6206,8 @@ export function mountMorph(root: HTMLElement) {
       }
       gl!.uniform1f(u.chlR, chlR);
       gl!.uniform1f(u.flat, FLAT ? 1 : 0);
-      const ex = chlX * chlX * (3 - 2 * chlX);
       gl!.uniform4f(u.chl, chlA[0], chlA[1], chlB[0], chlB[1]);
-      gl!.uniform3f(u.chl2, chlA[2], chlB[2], ex);
+      gl!.uniform3f(u.chl2, chlA[2], chlB[2], chlX); // 移り具合は、そのまま渡す(粒ごとの時差は、シェーダーでつける)
       // 叩いた跳ね(0.5秒の放物線)と、押し続けた強さ(鳴らし続ける: 砂が躍る)。押し続けると 1.2秒ごとに、一段 細かい鳴り方へ上がる
       const hT = now - chlHopT, hop = hT >= 0 && hT < 0.5 ? chlHopA * 4 * (hT / 0.5) * (1 - hT / 0.5) : 0;
       const ringing = devOn && drawing && strayed < 8 && dtl >= 9.5 && dtl < 17.5 && now - downT > 0.3;
