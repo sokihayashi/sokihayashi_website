@@ -3351,8 +3351,13 @@ O sDev(){
   bool crumble = tt >= 76.0 && tt < 79.0; // 網 → 球: まず帯がその場で点に砕け、それから飛ぶ(飛ぶ途中で白い棒にしない)
   float bp = crumble ? smoothstep(0.25, 1.0, b) : b, bs = crumble ? min(1.0, b * 4.0) : b;
   vec3 cA = dCentre(A), cB = dCentre(B);
+  // 2026-11-30(つなぎ目の点検): クラドニ → 毛(19.5〜21秒)。砂の粒が、砂の位置から毛の根(別の場所の線の上)へ飛ぶ間、黒い面いちめんに暗い粒の霞がかかっていた。
+  // 粒は飛ばさない: 砂は その場で小さくなって消え、毛の種は 線の上の自分の根で ふくらむ(どちらも節の線の上なので、線は そのまま残る)。以前の飛び方は ?join=old
+  bool sink = uJoinOld < 0.5 && t >= 17.5 && t < 21.0;
+  float sk = sink ? abs(1.0 - 2.0 * b) : 1.0;
+  if (sink) bp = step(0.5, b);
   o.centre = mix(cA, cB, bp);
-  o.corner = o.centre + mix(dCorner(A) - cA, dCorner(B) - cB, bs);
+  o.corner = o.centre + mix(dCorner(A) - cA, dCorner(B) - cB, bs) * sk;
   if (t >= 34.5 && t < 37.5 && dvA3 >= 0.38) { vec2 dr = vec2(60.0 + 70.0 * dvA1, -(50.0 + 80.0 * dvA3)) * sin(3.14159 * b); o.corner.xy += dr; o.centre.xy += dr; } // 綿毛が風に乗って、機材の形へ
   // 重なる(不透明)⇔ 光として足す、が入れ替わる所では、明るさを いったん落としてから入れ替える
   if (A.a != B.a) o.col = b < 0.5 ? A.col * (1.0 - b * 1.6) : B.col * (0.2 + 1.6 * (b - 0.5));
