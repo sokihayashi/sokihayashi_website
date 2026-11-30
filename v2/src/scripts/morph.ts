@@ -91,6 +91,14 @@ uniform float uObjOn;        // 48: 機材の立体のデータが届いてい�
 uniform vec3 uPrint;         // 48: 綿毛が飛ぶ瞬間の太陽の位置と時刻(影が紙に焼きつく)
 uniform vec3 uSun;           // 48: 太陽の位置(画面の座標。触っている間は指、離すと空をめぐる)と、指で動かしている度合い
 uniform float uFlat;         // 確認用(?flat=1): 立体の間も真上から、寄って見る(グラフィックとしての見え方の比較)
+uniform float uCarOld;       // 確認用(?car=old): 機材の場面を、2026-11-30 の作り直しの前の見え方(稜線の粒)に戻す
+uniform highp sampler2D uObjB; // 機材(作り直し): 次の立体の面の点(xyz)と、向き(2つの角度を1つの数に詰めたもの)
+uniform vec4 uCarL;          // 機材(作り直し): 光源(画面の座標 x, y / 面からの高さ px / 光が届く半径 px)
+uniform vec4 uCarV;          // 機材(作り直し): 置き方(画面の中での傾き rad / 横のずれ px / 縦のずれ px / 奥行きの縮尺 px)
+uniform vec4 uCarW;          // 機材(作り直し): 入れ替えの帯(起点 x, y / 帯の半分の幅 px / 升1つの実画素の逆数)
+float gCarLow = 0.0;         // 機材(作り直し): この粒を、画面の左下の小さな絵(升1つ = 1画素)に描くか
+uniform vec4 uCarE;          // 機材(作り直し): 升の大きさ(CSS px)/ 稜線を描くか / - / -
+uniform vec4 uCarS;          // 機材(作り直し): 面の点の半分の大きさ(いま, 次。立体の単位 × 縮尺で px)/ 地の明るさ / 光の強さ
 uniform float uGrassOld;     // 確認用(?grass=old): 芽の場面を、2026-11-30 の作り直しの前の見え方に戻す
 uniform float uChlR;         // 48: 鳴る紙(クラドニ)の向き。2026-11-28 から 0(画面にそろえる。本人「斜め28°にこだわる必要はもう全くない」)。以前は 28° で、なぞると回った
 uniform vec4 uSlc;           // 48: 4次元の切り口(切る位置, 切る向き, 拍で版を入れ替える, 効き)。版は、画面に出ない軸(w)で決まる
@@ -3010,7 +3018,7 @@ vec3 dObjMv(vec3 a, vec3 b, float e, float hs){ // A の点 → B の点。途�
   q.xz *= 1.0 + 0.35 * s;
   return q;
 }
-DP dObj(float t, float kt, float th4){
+DP dObjOld(float t, float kt, float th4){
   int NG = ${NU} * NVi - 4096;
   int j = int(float(gI) * float(${NU} * NVi) / float(NG)); int ju = j / NVi, jv = j - ju * NVi;
   vec4 E0 = texelFetch(uObjE0, ivec2(ju, jv), 0), E1 = texelFetch(uObjE1, ivec2(ju, jv), 0), E2 = texelFetch(uObjE2, ivec2(ju, jv), 0);
@@ -3059,6 +3067,94 @@ DP dObj(float t, float kt, float th4){
   s1 = mix(s0, s1, dk);
   return dSeg(s0, s1, mix(mix(0.35, 0.6, fr), 0.85, 1.0 - sh) * step(0.001, dk), cl * (1.0 + 1.2 * (1.0 - dk) * step(0.001, dk)), 1.0);
 }
+// ---- 機材の作り直し(2026-11-30)。以前の見え方(稜線の粒)は dObjOld に残してある(?car=old)。
+// 本人「3Dのやつスキャンだからっていうのも相まって線が荒れてるのよ。それを表現に見せる工夫が欲しい」「粒子表現が多いからパターンとして」
+// 「示唆していないから動かさなくても強さがある必要がある」。総点検: 黒の中央に高さ2割の物が浮くだけで、絵が画面の端に触れない。
+// 作り: 粒は すべて「面の点」になり、機材の面を すき間なく敷く(不透明の四角。奥行きで重なる)。粒の色は絵の色ではなく、
+//   赤 = その面の明るさ(指 = 光源。面の向きと、光源からの近さ)/ 緑 = 機材である印 / 青 = 0
+// 仕上げのシェーダー(POST_FS の carV)が、これを 画面に固定した升の模様(配列ディザ)の白黒に置きかえる。升は動かず、陰影の段だけが動く。
+// 描く場所: 仕上げは升の中心でしか絵を読まないので、機材は 升1つを1画素にした小さな絵として、描く面の左下の隅に描く(gCarLow。main の最後で縮める)。
+//   面の点を画面の大きさで敷くと、重なりが多すぎて重かった(検証の環境で 1コマ 数秒)。小さな絵なら、描く画素は 升の数だけで済む。
+// 置き方: 3〜4倍に寄り、画面の中で傾けて、四辺で切る(uCarV)。
+// 入れ替え(タップ・ひとりでに): 粒を散らさない。斜めの帯が開いて、帯の中だけ次の機材になる(偶数の粒 = いまの機材、奇数の粒 = 次の機材)。
+// 4次元の半回転(39.5〜): 立体まるごとではなく、高さの帯ごとに、上から順に裏返る(まるごと裏返すと、途中の絵が 縦の線1本になった)。
+vec3 dObjS2(vec3 p, float pr, float sc){
+  float k = 6.0 / (6.0 - p.z) * pr;
+  float cr = cos(uCarV.x), sr = sin(uCarV.x);
+  vec2 q = vec2(p.x * cr - p.y * sr, p.x * sr + p.y * cr);
+  return vec3(uView * 0.5 + uCarV.yz + vec2(q.x, -q.y) * sc * k, p.z * uCarV.w);
+}
+vec2 dCarFin(vec3 s){ // 画面での位置(main の投影と同じ式)。入れ替えの帯の内か外かを、画面の上で決めるため
+  float zz = s.z * smoothstep(0.0, 1.4, uPart > 0.5 ? uPartT + float(uPart > 1.5) * 9.0 : 0.0);
+  vec2 ctr = uView * 0.5;
+  return ctr + uCam + (s.xy - ctr - uCam) * 1500.0 / (1500.0 - zz);
+}
+DP dObjPat(float t, float kt, float th4){
+  int NG = ${NU} * NVi - 4096;
+  int j = int(float(gI) * float(${NU} * NVi) / float(NG)); int ju = j / NVi, jv = j - ju * NVi;
+  // 粒の受け持ち(番号を4で割った余り): 0・1 = いまの機材 / 2・3 = 入れ替えの間だけ 次の機材(ふだんは いまの機材)。みな 面の点。
+  // 稜線を引く設定(uCarE.y。試したが、スキャンの荒れが 升の乱れになって機材が読めなくなったので、ふだんは引かない)では、1 と 3 が稜線を受け持つ
+  int cls = gI & 3;
+  bool mor = uObjM.x > 0.0;
+  bool isB = mor && cls >= 2;
+  bool isE = uCarE.y > 0.5 && (cls & 1) == 1;
+  float base = isB ? uObjM2.z : uObjM2.y, sc = isB ? uObjM3.y : uObjM3.x;
+  float span = max(-2.0 * base, 0.2);
+  vec3 p; vec3 n = vec3(0.0, 0.0, 1.0); vec3 hd = vec3(0.0);
+  if (isE) {
+    vec4 E0 = texelFetch(uObjE0, ivec2(ju, jv), 0), E1 = texelFetch(uObjE1, ivec2(ju, jv), 0), E2 = texelFetch(uObjE2, ivec2(ju, jv), 0);
+    vec3 e0 = isB ? vec3(E1.z, E1.w, E2.x) : E0.xyz, e1 = isB ? vec3(E2.y, E2.z, E2.w) : vec3(E0.w, E1.x, E1.y);
+    p = (e0 + e1) * 0.5; hd = (e1 - e0) * 0.5;
+  } else if (isB) {
+    vec4 Bq = texelFetch(uObjB, ivec2(ju, jv), 0);
+    p = Bq.xyz;
+    float a1 = floor(Bq.w / 4096.0), a2 = Bq.w - a1 * 4096.0;
+    a1 = a1 / 2047.0 * 3.14159265; a2 = a2 / 4095.0 * 6.2831853 - 3.14159265;
+    n = vec3(sin(a1) * cos(a2), cos(a1), sin(a1) * sin(a2));
+  } else { p = texelFetch(uObjP, ivec2(ju, jv), 0).xyz; n = texelFetch(uObjN, ivec2(ju, jv), 0).xyz; }
+  float hn = clamp((p.y - base) / span, 0.0, 1.0);
+  // 4次元の半回転: 高さを 9つの帯に分け、上の帯から順に裏返す
+  float e4 = th4 / 3.14159265;
+  float si = floor(hn * 8.999) / 9.0;
+  float s4 = clamp((e4 - (8.0 / 9.0 - si) * 0.62) / 0.38, 0.0, 1.0);
+  float th = 3.14159265 * s4 * s4 * (3.0 - 2.0 * s4);
+  float pr;
+  vec3 q = dObjT(p, hn, th, pr);
+  vec3 s = dObjS2(q, pr, sc);
+  vec2 fin = dCarFin(s);
+  float vis = 1.0;
+  if (mor) { float d = abs(dot(fin - uCarW.xy, vec2(0.4695, 0.8829))); if (isB ? d > uCarW.z : d < uCarW.z) vis = 0.0; }
+  if (fin.x < -60.0 || fin.y < -60.0 || fin.x > uView.x + 60.0 || fin.y > uView.y + 60.0) vis = 0.0; // 画面の外は描かない
+  gCarLow = 1.0;
+  float zb = clamp(0.5 + q.z * 0.35, 0.02, 0.98); // 青 = 奥行き(手前ほど大きい)。仕上げが、重なりの境に黒い線を入れる
+  if (isE) {
+    // 稜線(スキャンの荒れた線): 升1つの太さの線として、小さな絵に引く。升に量子化されるので、荒れは 線のがたつきではなく 升の段になる。
+    // 緑 = 0.6 が稜線の印。仕上げが、明るい面の上では黒い線、暗い面の上では白い線にする
+    float pr0, pr1;
+    vec3 q0 = dObjT(p - hd * 1.25, hn, th, pr0), q1 = dObjT(p + hd * 1.25, hn, th, pr1);
+    vec3 s0 = dObjS2(q0, pr0, sc) + vec3(0.0, 0.0, 0.03 * uCarV.w), s1 = dObjS2(q1, pr1, sc) + vec3(0.0, 0.0, 0.03 * uCarV.w);
+    return dSeg(s0, s1, 0.55 * uCarE.x * vis * uCarE.y, vec3(0.0, 0.6, zb), 1.0);
+  }
+  // 面の向き(画面の座標で。y は下向き)
+  vec3 nn = dObjR(n, hn); nn.x *= cos(th);
+  float cr = cos(uCarV.x), sr = sin(uCarV.x);
+  nn = normalize(vec3(nn.x * cr - nn.y * sr, -(nn.x * sr + nn.y * cr), nn.z) + vec3(0.0, 0.0, 1e-4));
+  if (nn.z < -0.25) vis = 0.0; // 向こうを向いた面は描かない(手前の面のすき間から、裏が見えないように)
+  if (nn.z < 0.0) nn = -nn;
+  // 光源は、機材の手前に浮いた1つの灯り(指)。面が灯りを向くほど、灯りに近いほど明るい
+  vec3 Lp = vec3(uCarL.xy - fin, uCarL.z - q.z * sc);
+  vec3 L = normalize(Lp);
+  float dif = max(dot(nn, L), 0.0);
+  float at = 1.0 / (1.0 + dot(Lp.xy, Lp.xy) / (uCarL.w * uCarL.w));
+  float sky = 0.5 - 0.5 * nn.y; // 上を向いた面は、灯りが遠くても少し明るい(面ごとに段が分かれる)
+  float lum = clamp(uCarS.z * (0.35 + 1.3 * sky * sky) + (1.0 - uCarS.z) * dif * at * uCarS.w, 0.0, 1.0);
+  float k = 6.0 / (6.0 - q.z) * pr;
+  return dDot(s, vec2((isB ? uCarS.y : uCarS.x) * (mor && uCarE.y > 0.5 ? 1.4 : 1.0) * sc * k * vis), 0.0, vec3(lum, 1.0, zb));
+}
+DP dObj(float t, float kt, float th4){
+  if (uCarOld > 0.5 || uFrmN.z > 0.0) return dObjOld(t, kt, th4); // LP へ送る間は、粒が枠線へ組み直るので、以前の描き方(画面の大きさ・絵の色)で
+  return dObjPat(t, kt, th4);
+}
 // 指で押すと、その場所の粒が よける(墨が分かれる、塔の粒が割れる、光の線が曲がる)。指が磁石・つまみになる場面では、よけさせない
 O dPush(O o, float k){
   vec2 d = o.centre.xy - uPen.xy; float L = length(d);
@@ -3101,7 +3197,7 @@ O dPaper(float t, float first, int NG){
   cy += vec3(0.1, 0.098, 0.095) * uSun.z * exp(-dot(dsf, dsf) / (2.0 * 150.0 * 150.0)); // 指(太陽)の下の、光だまり
   vec3 Pc = dCam(vec3(cc.x, y, cc.y), kc);
   vec3 Pv = dCam(vec3(cv.x, y, cv.y), kc);
-  float gone = t < 42.5 ? dsm(35.75, 36.0, t) : 0.0; // 機材の場面(36秒〜)では床を消す。暗い中で、正方形の紙の縁が四角い光に見えた(本人 2026-11-28)
+  float gone = t < (uCarOld < 0.5 && uObjOn > 0.5 ? 43.0 : 42.5) ? dsm(35.75, 36.0, t) : 0.0; // 機材の場面(36秒〜)では床を消す。暗い中で、正方形の紙の縁が四角い光に見えた(本人 2026-11-28)
   vis *= 1.0 - step(0.999, gone);
   O o = base();
   o.centre = Pc; o.corner = Pc + (Pv - Pc) * vis;
@@ -3190,6 +3286,7 @@ O sDev(){
   else if (tt < 79.0) { A = dGask(tt); B = dKSphere(tt); b = step(76.0, tt); push = 0.0; wk = 0.9 * b; wr = 140.0; } // 2026-11-28(監査: 網の帯と球の流れが重なって乱れた): 網 → 球は、刷りが黒へ戻る 84秒で切る
   else if (tt < 91.0) { A = dKSphere(tt); B = A; push = 0.0; wk = 0.8; wr = 130.0; }
   else { A = dKSphere(tt); B = dLine(); b = dsm(91.0 + q * 1.8, 93.5 + q * 1.8, tt); push = 0.35 * b; wk = 0.8 * (1.0 - b) + b; } // 描いた順に、線が描き直される(描き直された墨の線は、はじめと同じく指で押し分けられる)
+  if (b > 0.5) gCarLow = 0.0; // 機材から次の絵へ切った後は、ふつうに描く
   O o = base();
   bool crumble = tt >= 76.0 && tt < 79.0; // 網 → 球: まず帯がその場で点に砕け、それから飛ぶ(飛ぶ途中で白い棒にしない)
   float bp = crumble ? smoothstep(0.25, 1.0, b) : b, bs = crumble ? min(1.0, b * 4.0) : b;
@@ -3426,6 +3523,7 @@ void main(){
   vScr = sp;
   float depth = clamp(-(wp.z + (1.0 - gHd) * 3.0) / 1600.0, -0.99, 0.99);
   gl_Position = vec4(sp.x / uView.x * 2.0 - 1.0, 1.0 - sp.y / uView.y * 2.0, mix(0.6, depth, alpha), 1.0);
+  if (gCarLow > 0.5) gl_Position.xy = (gl_Position.xy + 1.0) * uCarW.w - 1.0; // 機材(作り直し): 升1つ = 1画素の小さな絵として、左下の隅へ
 
   // 写真の色: 帯の上で、その場所に見えていた写真。
   vec2 fp = mix(A.corner.xy, B.corner.xy, w);
@@ -3664,6 +3762,9 @@ uniform vec3 uBeat;  // 48: 拍(何拍目か、拍に入ってからの秒、割
 uniform float uDark;  // 48: いまの絵の地が黒か(立体・4次元)、白か(紙)
 uniform float uGlare; // 48: いちばん明るい所の、星形のきらめき(紙の白が出ている間は 0)
 uniform float uCine; // 48: 映画の見え方(本人の言葉: グレインの入ったモーショングラフィック的なシネマ表現、A24 の π のような)。最初の1カットの写真の色は残す
+uniform vec4 uCar;   // 機材(作り直し): 効かせるか / 升1つの実画素(整数)/ 現れ具合 0..1 / -
+uniform vec4 uCarL;  // 機材(作り直し): 灯り(x, y。実画素・下が原点 / 背景に届く半径(実画素)/ 背景の明るさ)
+uniform vec4 uCarW;  // 機材(作り直し): 入れ替えの帯(起点 x, y。実画素・下が原点 / 帯の半分の幅(実画素)/ 出すか)
 uniform float uLPn;  // LP: 送っている間は、版や反転をかけず、そのままの絵へ寄せる(枠線を、下の HTML の線と同じ色で見せる)
 in vec2 vUv;
 out vec4 o;
@@ -3763,6 +3864,62 @@ int gfxPick(vec2 cq, vec2 S, float Yc, out float rule, out float alt){
   if (tpl == 10) return 9;                                         // 走査線(カメラ)
   if (tpl == 11) return subj > 0.5 ? 4 : 0;                        // 主題だけ縦の細線(線の束と重なってモアレ)
   return 0;
+}
+// ---- 機材(作り直し 2026-11-30): 画面に固定した升の模様で、面の陰影を出す(参考: 本人が挙げた loackme_ の作品。粒の群れではなく模様)。
+// 升は画面に貼りついて動かない。下の絵(赤 = 面の明るさ、緑 − 青 = 機材である印)が、升の白黒を切り替える。半透明なしの2値。
+// 明るさは 6段に切ってから 4×4 の配列と比べる(段: まばらな点 / 2升おきの点 / 市松 / 白地に黒い点 / 白地にまばらな黒い点 / 白べた)。段の境が、面の上の等高線になる。
+// スキャンの面の荒れは、升より細かいので、模様の乱れとして出る(線の荒れではなく)。
+const float B4[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+float carV(vec2 fc, float paper){ // paper: 刷りの反転の拍(白い紙)。白黒を裏返すのではなく、壁が明るくなる(地は白に近い段、機材と影は そのまま)。裏返すと、機材の暗い面が地と同じ模様になって、機材が消えた
+  float cd = uCar.y; // 升1つの実画素(整数)。機材の絵は、升1つ = 1画素で、描く面の左下の隅にある
+  ivec2 g = ivec2(floor(fc / cd));
+  vec2 pc = (vec2(g) + 0.5) * cd;
+  vec4 s0 = texelFetch(uImg, g, 0);
+  float m0 = step(0.5, s0.g), ln0 = m0 * step(s0.g, 0.8); // 機材か / 稜線か
+  // まわりの升: 明るさは、同じ面(奥行きが近い)どうしで ならす。手前の面がすぐ隣にある升は、黒い線にする(重なりの境。輪郭線は引かず、黒い すき間で切る)
+  float sf0 = m0 * (1.0 - ln0);
+  float acc = s0.r * sf0 * 2.0, wt = sf0 * 2.0, nb = 0.0, edge = 0.0, th = 0.014, acA = 0.0, wtA = 0.0;
+  vec2 db = vec2(0.0), dm = vec2(0.0);
+  for (int i = 0; i < 4; i++) {
+    ivec2 d = i == 0 ? ivec2(1, 0) : i == 1 ? ivec2(-1, 0) : i == 2 ? ivec2(0, 1) : ivec2(0, -1);
+    vec4 s = texelFetch(uImg, max(g + d, ivec2(0)), 0);
+    float m = step(0.5, s.g), sf = m * step(0.8, s.g), dz = s.b - s0.b;
+    float same = sf * step(abs(dz), th);
+    acc += s.r * same; wt += same; nb += m; acA += s.r * sf; wtA += sf;
+    if (i == 0 || i == 2) { db.x = dz; dm.x = sf; }
+    else { // 向かい合う2つの升と比べる。一様な傾きの面(片方が手前、もう片方が同じだけ奥)は、境ではない
+      float a = db.x * dm.x, c = dz * sf;
+      if (max(a, c) > th && (a + c > th || dm.x * sf < 0.5)) edge = 1.0;
+    }
+  }
+  float lum = ln0 > 0.5 ? acA / max(wtA, 1e-3) : acc / max(wt, 1e-3);
+  if (nb > 2.5 && m0 < 0.5) { m0 = 1.0; edge = 0.0; lum = acA / max(wtA, 1e-3); } // 面の点のすき間(まわりが機材)は埋める
+  if (ln0 > 0.5) edge = 0.0;
+  // 現れ方: 粒が集まるのではなく、しきい値が斜めに下がってくる(黒 → まばらな点 → 市松 → 形)
+  float d01 = (dot(pc / uRes, vec2(0.47, -0.88)) + 0.88) / 1.35;
+  float devS = max(0.0, (1.0 - uCar.z) * 1.6 - (1.0 - d01) * 0.9);
+  float dens;
+  if (m0 < 0.5) {
+    // 地: 灯りに照らされた壁。灯りのまわりに、模様の段の輪ができる(市松 → 2升おきの点 → まばらな点 → 黒)。白べたにはしない(白べたは機材の面だけ)
+    vec2 dl = pc - uCarL.xy;
+    float bl = max(uCarL.w / (1.0 + dot(dl, dl) / (uCarL.z * uCarL.z)) - devS, paper > 0.5 ? 0.02 : 0.0);
+    // 機材の影: 壁の この升から灯りへ向かう途中に機材があれば、黒
+    vec2 tl = (uCarL.xy - pc) / cd;
+    for (int k = 1; k <= 4; k++) { ivec2 qq = g + ivec2(floor(tl * (0.042 * float(k)) + 0.5)); if (texelFetch(uImg, max(qq, ivec2(0)), 0).g > 0.5) bl = 0.0; }
+    if (nb > 0.5) bl = 0.0; // 機材のきわは、黒い すき間で切る
+    { float tf = smoothstep(40.0, 110.0, (uRes.y - pc.y) / uDpr); if (paper < 0.5) bl *= tf; else if (bl > 0.0) bl = mix(1.0, bl, tf); } // 白い紙の拍では、上端は白べた // 画面の上端(メニューの字の下)は、地の模様を出さない(字が読めなくなる)
+    dens = bl < 0.1 ? 0.0 : bl < 0.26 ? 2.0 : bl < 0.46 ? 4.0 : 8.0;
+    if (paper > 0.5 && bl > 0.0) dens = dens < 1.0 ? 12.0 : dens < 3.0 ? 14.0 : 16.0; // 白い紙の拍: 灯りの近くは白べた、離れると 白地に黒い点。影と きわ(bl = 0)は黒のまま
+  } else {
+    lum -= devS;
+    dens = lum <= 0.0 ? 0.0 : lum < 0.16 ? 2.0 : lum < 0.32 ? 4.0 : lum < 0.5 ? 8.0 : lum < 0.68 ? 12.0 : lum < 0.84 ? 14.0 : 16.0;
+    if (edge > 0.5) dens = 0.0;
+  }
+  ivec2 ip = g & 3;
+  float v = B4[ip.x + ip.y * 4] < dens ? 1.0 : 0.0;
+  if (ln0 > 0.5 && devS < 0.3) v = dens >= 8.0 ? 0.0 : 1.0; // 稜線: 明るい面の上では黒、暗い面の上では白
+  if (uCarW.w > 0.5) { float d = abs(dot(pc - uCarW.xy, vec2(0.4695, -0.8829))); if (abs(d - uCarW.z) < cd) v = 1.0; } // 入れ替えの帯の縁: 升1つぶんの白い段々の線
+  return v;
 }
 float grainAmt(float l, float shadow){ return smoothstep(0.0, 0.18, l + shadow) * (1.0 - smoothstep(0.7, 1.0, l)) * (0.55 + 0.45 * (1.0 - abs(l * 2.0 - 0.9))); }
 void main(){
@@ -3880,13 +4037,14 @@ void main(){
     vec3 m = vec3(clamp(Yc, 0.0, 1.0)) + ch * 0.3 * smoothstep(0.15, 0.6, Y); // 色は、光のふちにだけ少し残す
     int trP = 0;
     { float rule, alt; int tr = gfxPick(cq, uRes / max(uDpr, 1.0), clamp(Yc, 0.0, 1.0), rule, alt); trP = tr; if (tr > 0) m = gfxT(tr, m, clamp(Yc, 0.0, 1.0), cq, uDark, alt); m = mix(m, vec3(dot(m, vec3(0.3333)) > 0.5 ? 0.03 : 0.94), clamp(rule, 0.0, 1.0)); }
+    if (uCar.x > 0.5) { float cvv = carV(gl_FragCoord.xy, trP == 1 ? 1.0 : 0.0); m = mix(vec3(0.03), vec3(0.94, 0.935, 0.92), cvv); } // 機材(作り直し): 升の模様の2値。刷りの反転(白い紙)では白黒を入れ替える
     vec2 qv = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
-    m *= 1.0 - (trP == 1 ? 0.14 : 0.32) * smoothstep(0.22, 0.9, length(qv * vec2(1.2, 0.92) + vec2(0.0, 0.03))); // 周辺の落ちは控えめに(参照は平らな刷り。紙が灰色に濁って見えた) // 反転の版(白い紙)では、周辺の落ちを弱く(白い紙が、灰色に濁って見えた)
+    m *= 1.0 - (1.0 - uCar.x) * (trP == 1 ? 0.14 : 0.32) * smoothstep(0.22, 0.9, length(qv * vec2(1.2, 0.92) + vec2(0.0, 0.03))); // 周辺の落ちは控えめに(参照は平らな刷り。紙が灰色に濁って見えた) // 反転の版(白い紙)では、周辺の落ちを弱く(白い紙が、灰色に濁って見えた)
     // 粒: 16mm の反転フィルム。粗く、白にもはっきり出る。黒にも少し
     // (本人「グレインが粗い」: 粒の大きさを約半分に、強さを約6割に。細かい方は画面の画素の大きさ)
     float gq = grain(cq / 1.15, fq + 900) * 0.7 + grain(gl_FragCoord.xy / 1.3, fq + 1700) * 0.35;
     float lm = dot(m, vec3(0.3333));
-    m += gq * (0.011 + 0.074 * smoothstep(0.02, 0.35, lm) * (1.0 - 0.4 * smoothstep(0.85, 1.0, lm)));
+    m += gq * (0.011 + 0.074 * smoothstep(0.02, 0.35, lm) * (1.0 - 0.4 * smoothstep(0.85, 1.0, lm))) * (1.0 - 0.45 * uCar.x);
     // ごみ: コマごとに、ときどき小さな点
     vec2 cell = floor(cq / 48.0);
     float hh = hu(ivec2(cell), fq + 333);
@@ -4322,7 +4480,7 @@ export function mountMorph(root: HTMLElement) {
   gl.uniform1i(gl.getUniformLocation(floor, 'uShadow'), 3);
   gl.useProgram(post);
   gl.uniform1i(gl.getUniformLocation(post, 'uImg'), 2);
-  const pu = { beat: gl.getUniformLocation(post, 'uBeat'), dark: gl.getUniformLocation(post, 'uDark'), glare: gl.getUniformLocation(post, 'uGlare'), cine: gl.getUniformLocation(post, 'uCine'), sunG: gl.getUniformLocation(post, 'uSunG'), droste: gl.getUniformLocation(post, 'uDroste'), inv: gl.getUniformLocation(post, 'uInv'), boost: gl.getUniformLocation(post, 'uBoost'), dpr: gl.getUniformLocation(post, 'uDpr'), grade: gl.getUniformLocation(post, 'uGrade'), analog: gl.getUniformLocation(post, 'uAnalog'), time: gl.getUniformLocation(post, 'uTime'), res: gl.getUniformLocation(post, 'uRes'), lpn: gl.getUniformLocation(post, 'uLPn') };
+  const pu = { beat: gl.getUniformLocation(post, 'uBeat'), dark: gl.getUniformLocation(post, 'uDark'), glare: gl.getUniformLocation(post, 'uGlare'), cine: gl.getUniformLocation(post, 'uCine'), sunG: gl.getUniformLocation(post, 'uSunG'), droste: gl.getUniformLocation(post, 'uDroste'), inv: gl.getUniformLocation(post, 'uInv'), boost: gl.getUniformLocation(post, 'uBoost'), dpr: gl.getUniformLocation(post, 'uDpr'), grade: gl.getUniformLocation(post, 'uGrade'), analog: gl.getUniformLocation(post, 'uAnalog'), time: gl.getUniformLocation(post, 'uTime'), res: gl.getUniformLocation(post, 'uRes'), lpn: gl.getUniformLocation(post, 'uLPn'), car: gl.getUniformLocation(post, 'uCar'), carL: gl.getUniformLocation(post, 'uCarL'), carW: gl.getUniformLocation(post, 'uCarW') };
   const fl = { view: gl.getUniformLocation(floor, 'uView'), light: gl.getUniformLocation(floor, 'uLight'), solid: gl.getUniformLocation(floor, 'uSolid') };
   gl.useProgram(fade);
   gl.uniform1i(gl.getUniformLocation(fade, 'uPrev'), 2);
@@ -4333,7 +4491,7 @@ export function mountMorph(root: HTMLElement) {
   const u = {
     view: U('uView'), dp: U('uDp'), w: U('uW'), time: U('uTime'), phase: U('uPhase'), k: U('uK'), twK: U('uTwK'), zK: U('uZK'),
     pass: U('uPass'), asp: U('uAsp'), pitch: U('uPitch'), cols: U('uCols'), cells: U('uCells'), step: U('uStep'),
-    focus: U('uFocus'), focusAsp: U('uFocusAsp'), from: U('uFrom'), to: U('uTo'), openW: U('uOpenW'), sharp: U('uSharp'), twLim: U('uTwLim'), map: U('uMap'), fold: U('uFold'), pen: U('uPen'), light: U('uLight'), cam: U('uCam'), tilt: U('uTilt'), part: U('uPart'), partT: U('uPartT'), dev: U('uDev'), chl: U('uChl'), chl2: U('uChl2'), rot4: U('uRot4'), bun: U('uBun'), penV: U('uPenV'), tr: U('uTr'), trA: U('uTrA'), fing: U('uFing'), km: U('uKm'), kf: U('uKf'), kl: U('uKl'), objOn: U('uObjOn'), sun: U('uSun'), print: U('uPrint'), slc: U('uSlc'), chlR: U('uChlR'), grassOld: U('uGrassOld'), shk: U('uShk'), chlFx: U('uChlFx'), objM: U('uObjM'), objM2: U('uObjM2'), objM3: U('uObjM3'), ring4: U('uRing4'), lab4: U('uLab4'), hint: U('uHint'), kOld: U('uKOld'), flat: U('uFlat'), sty: U('uSty'), sw: U('uSw'), nw: U('uNew'), old: U('uOld'), ret: U('uRet'),
+    focus: U('uFocus'), focusAsp: U('uFocusAsp'), from: U('uFrom'), to: U('uTo'), openW: U('uOpenW'), sharp: U('uSharp'), twLim: U('uTwLim'), map: U('uMap'), fold: U('uFold'), pen: U('uPen'), light: U('uLight'), cam: U('uCam'), tilt: U('uTilt'), part: U('uPart'), partT: U('uPartT'), dev: U('uDev'), chl: U('uChl'), chl2: U('uChl2'), rot4: U('uRot4'), bun: U('uBun'), penV: U('uPenV'), tr: U('uTr'), trA: U('uTrA'), fing: U('uFing'), km: U('uKm'), kf: U('uKf'), kl: U('uKl'), objOn: U('uObjOn'), sun: U('uSun'), print: U('uPrint'), slc: U('uSlc'), chlR: U('uChlR'), grassOld: U('uGrassOld'), shk: U('uShk'), chlFx: U('uChlFx'), objM: U('uObjM'), objM2: U('uObjM2'), objM3: U('uObjM3'), carOld: U('uCarOld'), carL: U('uCarL'), carV: U('uCarV'), carW: U('uCarW'), carS: U('uCarS'), carE: U('uCarE'), ring4: U('uRing4'), lab4: U('uLab4'), hint: U('uHint'), kOld: U('uKOld'), flat: U('uFlat'), sty: U('uSty'), sw: U('uSw'), nw: U('uNew'), old: U('uOld'), ret: U('uRet'),
   };
   gl.uniform1i(U('uPath'), 0);
   gl.uniform1i(U('uAtlas'), 1);
@@ -4355,6 +4513,13 @@ export function mountMorph(root: HTMLElement) {
     gl.uniform1i(U(name), 10 + i);
     return t;
   });
+  // 機材(作り直し): 次の立体の面の点(入れ替えの間、いまの立体と同時に見せるため)。位置 xyz と、向き(2つの角度を1つの数に)
+  const objBArr = new Float32Array(OW * OH * 4), objBTex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE18); gl.bindTexture(gl.TEXTURE_2D, objBTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, OW, OH, 0, gl.RGBA, gl.FLOAT, objBArr);
+  for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
+  for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+  gl.uniform1i(U('uObjB'), 18);
   gl.activeTexture(gl.TEXTURE0);
   type Subj = { p: Float32Array; n: Float32Array; order: Uint32Array; area: number; hx: number; hz: number; lo: number; hi: number; idx: number; e?: Float32Array };
   const subs: Subj[] = [];
@@ -4383,6 +4548,16 @@ export function mountMorph(root: HTMLElement) {
     const NPt = sb.p.length / 3, mid = (sb.lo + sb.hi) / 2;
     fillSurface(sb, objArr[0], objArr[1]);
     fillEdges(sb, nx);
+    if (three) { // 機材(作り直し): 次の立体の面の点
+      const NB = nx.p.length / 3, NT = NU * NV, mB = (nx.lo + nx.hi) / 2;
+      for (let iu = 0; iu < NU; iu++) for (let iv = 0; iv < NV; iv++) {
+        const j = nx.order[Math.min(NB - 1, Math.floor(((iu * NV + iv) * NB) / NT))], k = (iv * NU + iu) * 4;
+        objBArr[k] = nx.p[j * 3]; objBArr[k + 1] = nx.p[j * 3 + 1] - mB; objBArr[k + 2] = nx.p[j * 3 + 2];
+        const a1 = Math.acos(Math.max(-1, Math.min(1, nx.n[j * 3 + 1]))), a2 = Math.atan2(nx.n[j * 3 + 2], nx.n[j * 3]);
+        objBArr[k + 3] = Math.floor((a1 / Math.PI) * 2047) * 4096 + Math.floor(((a2 + Math.PI) / (Math.PI * 2)) * 4095);
+      }
+      gl.activeTexture(gl.TEXTURE18); gl.bindTexture(gl.TEXTURE_2D, objBTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, OW, OH, gl.RGBA, gl.FLOAT, objBArr);
+    }
     // 巻く: 立体の外形(高さ×角度ごとの いちばん外側)に、下から上へ らせん。
     const TH = 96, HH = 64, shell = new Float32Array(TH * HH), lo = sb.lo, hi = sb.hi;
     for (let i = 0; i < NPt; i++) { const x = sb.p[i * 3], y = sb.p[i * 3 + 1], z = sb.p[i * 3 + 2], a = Math.min(TH - 1, Math.floor(((Math.atan2(z, x) / (Math.PI * 2) + 1) % 1) * TH)), h = Math.min(HH - 1, Math.floor(((y - lo) / (hi - lo + 1e-6)) * HH)), r = Math.hypot(x, z); if (r > shell[h * TH + a]) shell[h * TH + a] = r; }
@@ -5361,6 +5536,7 @@ export function mountMorph(root: HTMLElement) {
   let chlA = CHL[0], chlB = CHL[0], chlX = 1, chlI = 0, chlAt = 0, chlR = 0, chlW = 0;
   const TUNE = CHL.slice().sort((a, b) => a[0] + a[1] - (b[0] + b[1])); // 調律の並び: 粗い模様 → 細かい模様
   let tuneOn = false, tuneMu = 0;
+  const CAR_OLD = new URLSearchParams(location.search).get('car') === 'old'; // 確認用: 機材の場面を、作り直しの前の見え方(稜線の粒)で見る
   const GRASS_OLD = new URLSearchParams(location.search).get('grass') === 'old'; // 確認用: 芽(毛)の場面を、作り直しの前の見え方で見る
   const FLAT = new URLSearchParams(location.search).get('flat') === '1'; // 確認用
   const chlTo = (m: number[]) => {
@@ -5442,12 +5618,23 @@ export function mountMorph(root: HTMLElement) {
   let objYaw = 0.55, objYawV = 0, objPit = 0, objEx = 0, objDrawT = -99; // 自転はしない(本人「回るだけは弱い」)。斜め前から見る
   const baseOf = (sb: Subj) => sb.lo - (sb.lo + sb.hi) / 2;
   const sizeOf = (sb: Subj) => Math.min((vw * (vw < vh ? 0.42 : 0.3)) / (sb.hx * 0.92 + sb.hz * 0.39 + 0.1), (vh * 0.3) / ((sb.hi - sb.lo) / 2 + 0.05)); // 画面に読める大きさ(横・縦とも 6割ほどに収める。回したときの遠近と、分解図の開きの分を残す)
+  // 機材(作り直し 2026-11-30)の置き方と光。k: 画面を覆う大きさに対する倍率(縦長 / 横長)。roll: 画面の中での傾き。zk: 奥行きの縮尺(遠近の強さ)。
+  // H: 灯りの高さ(画面の短い辺に対して)。R: 灯りの届く半径(長い辺に対して)。amb: 地の明るさ。gain: 光の強さ。cell: 升の大きさ(CSS px)。splat: 面の点の大きさの倍率。pit: 見下ろす角。spd: 灯りが ひとりでに巡る速さ
+  const CARP = { kP: 0.5, kL: 1.0, rollP: -0.3, rollL: -0.14, oxP: 0, oyP: 0, oxL: 0, oyL: 0, zk: 0.25, H: 0.55, R: 1.1, amb: 0.3, gain: 1.5, cellP: 3, cellL: 5, splat: 0.8, line: 0, dev: -1, bgR: 0.3, bgK: 0.62, pit: 0.24, spd: 0.8 };
+  const carRoll = () => (vw < vh ? CARP.rollP : CARP.rollL);
+  const carSize = (sb: Subj) => { // 画面を覆う大きさ(収めるのではなく、はみ出させて四辺で切る)
+    const hw = sb.hx * Math.cos(0.55) + sb.hz * Math.sin(0.55), hh = (sb.hi - sb.lo) / 2, r = Math.abs(carRoll());
+    const HW = hw * Math.cos(r) + hh * Math.sin(r), HH = hw * Math.sin(r) + hh * Math.cos(r);
+    return Math.max(vw / (2 * HW), vh / (2 * HH)) * (vw < vh ? CARP.kP : CARP.kL);
+  };
+  const carCell = (sb: Subj) => Math.sqrt(sb.area / (sb.p.length / 3)) * 0.95; // 面の点1つが受け持つ広さの、半分の辺(立体の単位)
   const carNext = (sb: Subj) => {
     const k = DEV_OBJ_ORDER.indexOf(sb.idx);
     for (let i = 1; i < DEV_OBJ_ORDER.length; i++) { const x = subs.find((q) => q.idx === DEV_OBJ_ORDER[(k + i) % DEV_OBJ_ORDER.length]); if (x) return x; }
     return sb;
   };
   const carSet = (a: Subj) => { carA = a; carB = carNext(a); applySubject(carA, carB); carM = 0; carMorph = false; carLast = now; carSwapAt = now - 9; objYaw = 0.55; objYawV = 0; objPit = 0; };
+  let carOn = false, carLX = 0, carLY = 0, carWX = 0, carWY = 0, carWR = -1, carDev = 1, carCd = 6;
   let carOX = -1, carOY = -1; // 移る波の起点(画面の座標)。タップした所。ひとりでに移るときは、機材の真ん中
   const carGo = (ox = -1, oy = -1) => {
     if (carMorph) { carQ = 1; return; }
@@ -6470,7 +6657,7 @@ export function mountMorph(root: HTMLElement) {
       if (devOn) {
         if (dtl < 33) { carMorph = false; carM = 0; carQ = 0; }
         if (carMorph) {
-          carM = Math.min(1, carM + dt / 2.4); // 2026-11-29: 粒が かたまりごとに飛んで組み直るのが見えるように、1.5 → 2.4秒
+          carM = Math.min(1, carM + dt / (CAR_OLD ? 2.4 : 1.5)); // 2026-11-29: 粒が かたまりごとに飛んで組み直るのが見えるように、1.5 → 2.4秒
           if (carM >= 1 && carB) {
             carA = carB; carB = carNext(carA); applySubject(carA, carB);
             carM = 0; carMorph = false; carSwapAt = now; carLast = now;
@@ -6482,8 +6669,9 @@ export function mountMorph(root: HTMLElement) {
         const inCar = dtl >= 34.5 && dtl < 39.6;
         const turning = inCar && drawing && strayed >= 8, pressing = inCar && drawing && strayed < 8 && now - downT > 0.35;
         if (turning) {
-          objYawV += ((penVX * 0.006) / Math.max(dt, 1e-3) - objYawV) * (1 - Math.exp(-dt / 0.06));
-          objPit = Math.max(-0.55, Math.min(0.55, objPit + penVY * 0.004));
+          const tk = CAR_OLD ? 1 : 0.4; // 作り直した版では、回りを控えめに(指は まず光源。大きく回ると、陰影が走るのが読めない)
+          objYawV += ((penVX * 0.006 * tk) / Math.max(dt, 1e-3) - objYawV) * (1 - Math.exp(-dt / 0.06));
+          objPit = Math.max(-0.55, Math.min(0.55, objPit + penVY * 0.004 * tk));
         } else {
           objYawV *= Math.exp(-dt / 0.9); // 離すと、惰性で少し回って止まる(ひとりでには回らない)
           objPit *= Math.exp(-dt / 2.2);
@@ -6492,10 +6680,35 @@ export function mountMorph(root: HTMLElement) {
         objEx += ((pressing ? 1 : 0) - objEx) * (1 - Math.exp(-dt / (pressing ? 0.28 : 0.45)));
         if (!inCar && dtl >= 39.6) objEx *= Math.exp(-dt / 0.2);
         const sA = carMorph ? 1 - Math.min(1, carM / 0.25) : Math.min(1, (now - carSwapAt) / 0.5);
-        gl!.uniform4f(u.objM, carM, objEx, objYaw, objPit);
+        const carLp = !!lpSec && lpP > 0; // LP へ送る間は、以前の描き方(シェーダーも同じ条件で切り替える)。大きさ・角度も以前のものに
+        gl!.uniform4f(u.objM, carM, objEx, objYaw, objPit + (CAR_OLD || carLp ? 0 : CARP.pit));
         const drawP = dtl < 36.0 ? 0 : Math.min(1, Math.max(0, (now - objDrawT) / 2.2)); // 描き上がり(0..1)
         gl!.uniform4f(u.objM2, sA, carA ? baseOf(carA) : wrap[0], carB ? baseOf(carB) : wrap[0], dtl >= 39.6 ? 1 : drawP);
-        gl!.uniform4f(u.objM3, carA ? sizeOf(carA) : 300, carB ? sizeOf(carB) : 300, carOX >= 0 ? carOX : vw * 0.5, carOY >= 0 ? carOY : vh * 0.5);
+        const szf = CAR_OLD || carLp ? sizeOf : carSize;
+        gl!.uniform4f(u.objM3, carA ? szf(carA) : 300, carB ? szf(carB) : 300, carOX >= 0 ? carOX : vw * 0.5, carOY >= 0 ? carOY : vh * 0.5);
+        // 機材(作り直し): 置き方・光源・入れ替えの帯
+        gl!.uniform1f(u.carOld, CAR_OLD ? 1 : 0);
+        carOn = !CAR_OLD && objReady && !!carA && dtl >= 36.0 && dtl < 43.0 && !carLp;
+        carCd = Math.max(2, Math.floor((vw < vh ? CARP.cellP : CARP.cellL) * (cv.width / Math.max(1, vw)) + 0.5)); // 升は実画素の整数倍(ずれると升の列にモアレが出る)
+        if (!CAR_OLD) {
+          const port = vw < vh;
+          gl!.uniform4f(u.carV, carRoll(), port ? CARP.oxP * vw : CARP.oxL * vw, port ? CARP.oyP * vh : CARP.oyL * vh, (carA ? carSize(carA) : 300) * CARP.zk);
+          // 灯り: 触っている間は指(マウス)の所。離すと、機材のまわりを ひとりでに巡る(1秒に12回だけ動く。升の白黒が、コマ送りで組み替わる)
+          const la = (Math.floor(now * 12) / 12) * CARP.spd + 2.2;
+          const ax = vw * (0.5 + (port ? 0.42 : 0.36) * Math.cos(la)), ay = vh * (0.5 + (port ? 0.14 : 0.2) * Math.sin(la)); // 機材の上を、横長の輪で巡る(機材から離れると、機材が暗く沈むだけになる)
+          carLX = ax + (sunX - ax) * fingOn; carLY = ay + (sunY - ay) * fingOn;
+          gl!.uniform4f(u.carL, carLX, carLY, CARP.H * Math.min(vw, vh), CARP.R * Math.max(vw, vh));
+          gl!.uniform4f(u.carE, port ? CARP.cellP : CARP.cellL, CARP.line, 0, 0);
+          gl!.uniform4f(u.carS, carA ? carCell(carA) * CARP.splat : 0.01, carB ? carCell(carB) * CARP.splat : 0.01, CARP.amb, CARP.gain);
+          // 入れ替えの帯: 起点(タップした所。ひとりでに移るときは画面の真ん中)を通る斜めの帯が、画面の端まで開く
+          const wx = carOX >= 0 ? carOX : vw * 0.5, wy = carOY >= 0 ? carOY : vh * 0.5;
+          let rMax = 0; for (const [cx, cy] of [[0, 0], [vw, 0], [0, vh], [vw, vh]]) rMax = Math.max(rMax, Math.abs((cx - wx) * 0.4695 + (cy - wy) * 0.8829));
+          const we = carM * carM * (3 - 2 * carM);
+          carWR = carMorph ? we * (rMax + 24) : -1;
+          gl!.uniform4f(u.carW, wx, wy, carWR, 1 / carCd);
+          carWX = wx; carWY = wy;
+          carDev = CARP.dev >= 0 ? CARP.dev : dtl < 36.0 ? 0 : Math.min(1, Math.max(0, (now - objDrawT) / 0.8)); // CARP.dev は確認用(現れ具合を止めて見る)
+        }
       }
       // 画面のきまり: 紙の間は、上の文字が墨で刷られる / 立体の間は、画面がカメラのファインダーになる /
       // 4次元で半回転した後は、画面の文字も鏡になる / 無限の流れの間は、画面が自分自身を中に含む
@@ -6629,7 +6842,8 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform1f(pu.cine, cine);
     gl!.uniform3f(pu.beat, beatK, beatPh, beatQ);
     gl!.uniform1f(pu.dark, darkV);
-    gl!.uniform1f(pu.glare, glareV);
+    gl!.uniform1f(pu.glare, carOn ? 0 : glareV); // 機材(作り直し)の間は、きらめきを足さない(白黒の2値のまま)
+    { const dpv = cv.width / Math.max(1, vw); gl!.uniform4f(pu.car, carOn ? 1 : 0, carCd, carDev, 0); gl!.uniform4f(pu.carL, carLX * dpv, (vh - carLY) * dpv, CARP.bgR * Math.max(vw, vh) * dpv, CARP.bgK); gl!.uniform4f(pu.carW, carWX * dpv, (vh - carWY) * dpv, carWR * dpv, carOn && carWR >= 0 ? 1 : 0); }
     { const dpv = cv.width / Math.max(1, vw); gl!.uniform3f(pu.sunG, sunX * dpv, (vh - sunY) * dpv, glareK); }
     gl!.uniform1f(pu.inv, inv > 0 && lpN <= 0 ? 1 : 0);
     gl!.uniform1f(pu.lpn, lpN * lpN * (3 - 2 * lpN));
@@ -6770,6 +6984,7 @@ export function mountMorph(root: HTMLElement) {
     focus(n: number) {
       focus = n;
     },
+    carp: CARP, // 確認用: 機材(作り直し)の置き方と光の数値
     get state() {
       return { phase, K, focus, trail, solid, sFrom, sTo, analog, seq: seq.slice(0, 12), openOn, openX, openWk, now };
     },
