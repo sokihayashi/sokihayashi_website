@@ -19,6 +19,7 @@
 
 import { makeSfx } from './sfx';
 import type { Poster, PosterLayer } from './typeKit';
+import type { TypeForm } from './typeForm';
 
 const M = 640; // なぞった跡を覚えておく数(輪になっていて、古いものから上書きする)
 const SEG = 32; // 作品1つぶんの長さ(跡の数)
@@ -66,7 +67,11 @@ uniform vec2 uDev;           // 48 展開: その中の時刻(秒)と、何周�
 uniform vec4 uChl; uniform vec3 uChl2; // 48: 紙の鳴り方(前の n, m / 次の n, m)と(前の符号, 次の符号, 移り具合)
 uniform vec3 uRot4;          // 48: 4次元の回り(なぞると回り、慣性で回り続ける)
 uniform vec4 uBun;           // 48: 線の束のつまみ(k, 上の円の大きさ, 高さ, 指で触っている度合い)
+#ifdef TY_FORM
+uniform highp sampler2D uGlyph; // 字の点も読む(1行の英文の x は 0〜40。精度を明示する)
+#else
 uniform sampler2D uGlyph;    // 48: 筆文字「林」の点(塗りの点 NF 個のあとに、輪郭の点 NE 個)。生成した書を点にしたもの
+#endif
 uniform vec4 uGlyphN;        // (NF, NE, 縦横比 = 幅/高さ, 届いたか)
 uniform float uPenV;         // 48: 指の速さ
 uniform vec4 uTr[10]; uniform float uTrA[10]; // 48: 指の通った跡(位置と速さ、何秒前か)。跡に沿って、粒が流される
@@ -111,6 +116,15 @@ uniform float uGrassOld;     // 確認用(?grass=old): 芽の場面を、2026-11
 uniform float uChlR;         // 48: 鳴る紙(クラドニ)の向き。2026-11-28 から 0(画面にそろえる。本人「斜め28°にこだわる必要はもう全くない」)。以前は 28° で、なぞると回った
 uniform vec4 uSlc;           // 48: 4次元の切り口(切る位置, 切る向き, 拍で版を入れ替える, 効き)。版は、画面に出ない軸(w)で決まる
 uniform float uPart, uPartT; // いまのパート(0 = 2D / 1 = 3D / 2 = 4D)と、そのパートに入ってからの秒数
+#ifdef TY_FORM
+// ---- 字を絵に組み込む(試し ?type=mix だけ。この印が無い既定のシェーダーには、下の式は1行も入らない)。材料は typeForm.ts が作る
+uniform vec4 uTyI;   // uGlyph に継ぎ足した字の点の始まり(番号): (4次元の1行の英文, 網の和文の字ごとの輪郭, -, -)
+uniform vec4 uTy4;   // 4次元: (出すか, 大文字の高さ(立体の単位), 行の数, 字に回す粒の割合)
+uniform vec4 uTy4A[6]; // 4次元: 行ごとに (行の真ん中の点 xyz(切り口の座標。JS が、輪の軸の上に置き、輪の面に半分沈む奥行きにする), 画面の中の傾き rad)
+uniform vec4 uTy4B[6]; // 4次元: 行ごとに (窓の始まりの点, 窓の始まり(字高の何倍か。流れる), 奥行きの振れ rad, 見えている半分の長さ(入りで真ん中から伸びる))
+uniform vec4 uTy4S;  // 4次元: (窓に入る点の数, 点の総数, 窓の半分の長さ(字高の何倍か), 文の全長)
+uniform vec4 uTy4R;  // 4次元: (-, 残す割合(出で点線になって消える), 線の太さの倍率, 字画に沿う線の半分の長さ(字高に対する割合))
+#endif
 out vec2 vQ; out vec2 vUV; out vec2 vCell; out vec2 vShape; out vec2 vRib;
 out vec4 vMix;  // x: 丸さ / y: 不透明さ(1 = ふつうに重なる, 0 = 光として足す) / z: 線を引くか / w: 表(+) か 裏(-)
 out vec4 vLit;  // x: 明るさ / y: 艶 / z: 写真の色を使う割合 / w: 糸の膨らみ
@@ -2523,7 +2537,69 @@ DP d4DTiger(float t){
 //            タップ = 切る向きが 90度 跳ぶ。触らない間は、切る位置が ひとりでに行き来し、切る向きが ゆっくり傾いていく。
 //   構図 = 管の場面のように寄る(uCut4V.x。以前の 2倍ほど)。輪が辺で切れ、穴が見える。
 //   面 = 四角を大きくして すき間をなくす。格子の線・縁の線は、寄った分だけ長く。外の輪郭と穴の縁は、仕上げ(carOut)が太い白でなぞる。
+#ifdef TY_FORM
+// 字の点: xy = 位置、z = 字画の向き(rad)。y と向きは 1つの数に詰めてある(typeForm.ts の packY)
+vec3 tyPt(int i){ vec2 v = texelFetch(uGlyph, ivec2(i % 1024, i / 1024), 0).xy; float fy = floor(v.y); return vec3(v.x, fy / 2048.0 - 1.0, (v.y - fy) * 3.14159265); }
+// ---- 字(?type=mix): 輪に半分沈む字の行。P7 の「行ごとに傾きの違う大きい字の行に、塊が数珠のように通る」を、本当の奥行きで(本人が「ダメじゃない」とした 10c の関係)。
+// 4次元の物(t4F)は、面 { x = y = 0 } のまわりの回転で変わらない。その面は 物に触れず、いま見えている切り口との交わりは 直線(= 輪の軸)で、輪の穴を いつも通る。
+// 字の行は、その軸に 等間隔に串ざしにする(輪と同じ串)。行は こちらを向いた細い大きい字で、行ごとに傾きが違う。
+// 行の奥行きは、その行の下にある輪の面の「6割の高さ」(JS が毎コマ測る): 面の低い所では 字が面の手前に浮き、高い所では 字が面の奥へ沈んで隠れる。
+// 字の粒は 輪と同じ空間にあり、奥行きの判定で 面に切られる(重ねた紙ではない)。白い面の前では黒、黒い面・地の前では白。
+// (はじめは 字を軸そのものに沿わせた。斜めに寝た字が 62°傾いて、字として見えなかった。次に 穴の中心の奥行きに置いた。面の奥になり、穴の中にしか見えなかった)
+DP d4DType(float t){
+  vec2 c = uView * 0.5 + uCut4O.xy;
+  mat4 Rm = r4(uCut4.y, 0, 3) * r4(uCut4.z, 1, 3) * r4(uCut4.w, 2, 3);
+  vec4 e1 = Rm * vec4(1.0, 0.0, 0.0, 0.0), e2 = Rm * vec4(0.0, 1.0, 0.0, 0.0), e3 = Rm * vec4(0.0, 0.0, 1.0, 0.0), e4 = Rm * vec4(0.0, 0.0, 0.0, 1.0);
+  vec4 O = e4 * uCut4.x;
+  float vp = uCut4V.y, vy = uCut4V.w, cr = cos(uCut4V.z), sr = sin(uCut4V.z);
+  vec3 xv = vec3(cos(vy), 0.0, sin(vy)), yv = vec3(sin(vy) * sin(vp), cos(vp), -cos(vy) * sin(vp)), zv = vec3(-sin(vy) * cos(vp), sin(vp), cos(vy) * cos(vp)); // 画面の右・上・手前(切り口の座標で)
+  vec3 sx = cr * xv - sr * yv, sy = sr * xv + cr * yv;
+  int nl = max(int(uTy4.z), 1), li = min(int(hsh(uint(gI) * 73U + 1U) * float(nl)), nl - 1);
+  vec4 la = uTy4A[li], lb = uTy4B[li];
+  vec3 dir = cos(lb.z) * (cos(la.w) * sx + sin(la.w) * sy) + sin(lb.z) * zv, up = -sin(la.w) * sx + cos(la.w) * sy;
+  // 窓: 文は行に沿って流れる。粒は、窓の中の決まった点を受け持ち、その点が窓を出たら 入ってくる側の点へ移る(流れても、字の点は ちらつかない)
+  int C = max(int(uTy4S.x), 1), N = max(int(uTy4S.y), 1), i0 = int(lb.x);
+  int r = int(hsh(uint(gI) * 79U + 3U) * float(C));
+  int ii = (i0 + (r - i0 % C + C) % C) % N;
+  vec3 g = tyPt(int(uTyI.x) + ii);
+  float Ls = uTy4S.w, hw = uTy4S.z, sw = mod(g.x - lb.y, Ls), s = sw - hw, H = uTy4.y;
+  vec3 p = la.xyz + dir * s * H + up * (g.y - 0.5) * H;
+  // 色: 奥へたどって 面に当たれば、その面の逆の色(白い面の前では黒)。当たらなければ 白(地は黒)
+  float tau = 0.0; bool hit = false; vec4 Xh = vec4(0.0), Gh;
+  for (int k = 0; k < 12; k++) {
+    vec3 ph = p - zv * tau; Xh = O + ph.x * e1 + ph.y * e2 + ph.z * e3;
+    float fh = t4F(Xh, Gh);
+    if (fh < 0.015) { hit = true; break; }
+    tau += fh; if (tau > 7.0) break;
+  }
+  vec3 col = hit && Xh.z > 0.0 ? D_INK : D_PAPER;
+  // 隠れるか: 手前へたどって 面に当たれば、この粒は 面の奥(出さない)。面は 四角い粒の集まりなので、粒どうしの奥行きの判定に任せると、
+  // 字が面に沈む境が ぎざぎざに ほつれた。境は 式で決め、見える粒は 面の粒より わずかに手前へ出す
+  float tf = 0.0; bool front = true;
+  for (int k = 0; k < 16; k++) {
+    vec3 ph = p + zv * tf; vec4 Xf = O + ph.x * e1 + ph.y * e2 + ph.z * e3;
+    float ff = t4F(Xf, Gh);
+    if (ff < 0.02) { front = false; break; }
+    tf += ff; if (tf > 6.0) break;
+  }
+  float Sg = uCut4V.x;
+  vec3 P = vec3(c + vec2(dot(p, sx), -dot(p, sy)) * Sg, dot(p, zv) * Sg);
+  { // 画面の上の位置は変えずに、奥行きだけ 0.2 手前へ(遠近の分を戻す)
+    float kk = smoothstep(0.0, 1.4, uPart > 0.5 ? uPartT + float(uPart > 1.5) * 9.0 : 0.0), z1 = P.z + 0.2 * Sg; vec2 cc = uView * 0.5 + uCam;
+    P = vec3(cc + (P.xy - cc) * (1500.0 - z1 * kk) / (1500.0 - P.z * kk), z1);
+  }
+  float keep = (front ? 1.0 : 0.0) * uTy4R.y * (dTrace(dScr(P), 50.0) > 0.35 ? 0.35 : 1.0); // なぞった所と、消えかけの行は 点線
+  bool show = sw <= 2.0 * hw && abs(s) <= lb.w && hsh(uint(gI) * 89U + 5U) < keep;
+  // 点ではなく、字画に沿う短い線で刷る(点では 字画の縁が ざらついて、細い字に見えなかった)。向きの定まらない所(字画の端・交わり)は 点のまま
+  vec3 tg3 = dir * cos(g.z) + up * sin(g.z);
+  vec3 tq = vec3(dot(tg3, sx), -dot(tg3, sy), dot(tg3, zv)) * (g.z < 0.004 ? 0.15 : 1.0) * uTy4R.w * H * Sg;
+  return dSeg(P - tq, P + tq, show ? uTy4R.z * max(0.8, 0.0042 * Sg) : 0.0, hit ? col : D_PAPER.bgr, 1.0); // 地の上の字: 白の 赤と青を入れ替えた色(仕上げの carOutT が、輪の体と見分ける)
+}
+#endif
 DP d4DCut(float t){
+#ifdef TY_FORM
+  if (uTy4.x > 0.5 && hsh(uint(gI) * 83U + 29U) < uTy4.w) return d4DType(t);
+#endif
   vec2 c = uView * 0.5 + uCut4O.xy;
   mat4 Rm = r4(uCut4.y, 0, 3) * r4(uCut4.z, 1, 3) * r4(uCut4.w, 2, 3);
   vec4 e1 = Rm * vec4(1.0, 0.0, 0.0, 0.0), e2 = Rm * vec4(0.0, 1.0, 0.0, 0.0), e3 = Rm * vec4(0.0, 0.0, 1.0, 0.0), e4 = Rm * vec4(0.0, 0.0, 0.0, 1.0);
@@ -2596,6 +2672,9 @@ DP d4DCut(float t){
     return dSeg(P - rq + vec3(0.0, 0.0, 0.024 * Sg), P + rq + vec3(0.0, 0.0, 0.024 * Sg), lost ? 0.0 : lw * 1.1, lineC, 1.0);
   }
   float qs = 0.033 * Sg * mix(0.4, 1.0, smoothstep(0.0, 0.07, abs(X.z))); // 面は すき間なく(以前は 0.022。白い面に黒い欠けが散った)。白と黒の境の近くは小さく(境の段々を小さく)
+#ifdef TY_FORM
+  if (uTy4.x > 0.5) qs *= 1.0 + 0.6 * uTy4.w; // 字に回した粒の分、面の四角を少し大きく(面に すき間を作らない)
+#endif
   return dDot(P, vec2(lost ? 0.0 : qs * (wht ? 1.0 : 1.15)), 0.0, fillC);
 }
 DP d4D(float t){ if (uRing4 > 0.5) return d4DRing(t); if (uLab4 > 0.5) return d4DLab(t); if (uRingOld < 0.5) return d4DCut(t); return d4DTiger(t); } // (構造体の三項演算子は使えない)
@@ -4180,7 +4259,23 @@ float carV(vec2 fc, float paper){ // paper: 刷りの反転の拍(白い紙)。�
 // (はじめは 8方向に体があるかを見て塗った。板の ふちの段々が そのまま輪郭の がたつきになった)
 uniform vec4 uCarO; // 出す度合い / 円の半径(実画素)/ 帯の半分の幅(割合の単位。0.5 で円いっぱい)/ 光のにじみを控える度合い。4次元の輪の作り直しでも使う
 float lnLum(vec2 p){ return dot(texture(uImg, p / uRes).rgb, vec3(0.3333)); }
+uniform float uCarT; // 字(?type=mix)の 4次元の輪の間だけ 1。既定は 0 で、carOut は 下の もとの式のまま
+// 字(?type=mix): 輪の外の輪郭を数える時、地の上の白い字を「輪の体」に数えない。地の上の字は、白の 赤と青を入れ替えた色(見分けのつかない差)で刷ってあり、それで見分ける
+// (数えると、地の上の細い白い字が 輪郭の白で縁どられて、太く けば立った。円を大きくして避けると、輪の輪郭のほうが荒れた。光として足して刷ると、字が まだらになった)
+float lnB(vec2 p){ vec3 c = texture(uImg, p / uRes).rgb; float l = dot(c, vec3(0.3333)), d = c.b - c.r; return l > 0.022 && !(l > 0.08 && d > 0.012 * l && d < 0.055 * l) ? 1.0 : 0.0; }
+float carOutT(vec2 fc){
+  float f = lnB(fc) * 1.5;
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.7853982;
+    f += lnB(fc + vec2(cos(a + 0.2), sin(a + 0.2)) * uCarO.y) * 1.6;
+    f += lnB(fc + vec2(cos(a + 0.6), sin(a + 0.6)) * uCarO.y * 0.72);
+    f += lnB(fc + vec2(cos(a + 0.05), sin(a + 0.05)) * uCarO.y * 0.4) * 0.6;
+  }
+  f /= 1.5 + 8.0 * 3.2;
+  return 1.0 - smoothstep(uCarO.z, uCarO.z + 0.1, abs(f - 0.5));
+}
 float carOut(vec2 fc){
+  if (uCarT > 0.5) return carOutT(fc);
   const float TH = 0.022;
   float f = step(TH, lnLum(fc)) * 1.5;
   for (int i = 0; i < 8; i++) {
@@ -4744,7 +4839,10 @@ export function mountMorph(root: HTMLElement) {
     }
     return p;
   };
-  const prog = build(VS, FS);
+  // 字を絵に組み込む版(試し ?type=mix)。この時だけ、頂点シェーダーに字の式を入れる(既定のシェーダーは 1文字も変わらない)。
+  // 頂点シェーダーが読む絵は 16枚(字の距離の絵で 15 → 16)。足りない端末では 字を出さない(絵は既定のまま)
+  const TYPE_FORM = root.dataset.set === '3d' && new URLSearchParams(location.search).get('type') === 'mix' && (gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) as number) >= 16;
+  const prog = build(TYPE_FORM ? VS.replace('precision highp int;\n', 'precision highp int;\n#define TY_FORM 1\n') : VS, FS);
   const fade = build(FADE_VS, FADE_FS);
   const floor = build(FADE_VS, FLOOR_FS);
   const post = build(FADE_VS, POST_FS)!;
@@ -4800,7 +4898,7 @@ export function mountMorph(root: HTMLElement) {
   for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
   for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
   gl.uniform1i(U('uObjEA'), 21);
-  const uLnL = U('uLn'), uLn2L = U('uLn2'), puCarO = gl.getUniformLocation(post, 'uCarO');
+  const uLnL = U('uLn'), uLn2L = U('uLn2'), puCarO = gl.getUniformLocation(post, 'uCarO'), puCarT = gl.getUniformLocation(post, 'uCarT');
   const uRingOldL = U('uRingOld'), uCut4L = U('uCut4'), uCut4VL = U('uCut4V'), uCut4OL = U('uCut4O');
   // 線の版の切り替え: 既定 = 線の磨き(dObjLn)。?car=old = 磨く前の線の版(dObjOld)。?car=dither = 升目の版。磨いた版は 展開の流れ(morph-3d の既定)だけ
   const carQs = new URLSearchParams(location.search), CAR_LN = three && !(parseInt(carQs.get('only') ?? '', 10) >= 0) && carQs.get('flow') !== 'parts' && carQs.get('car') !== 'old' && carQs.get('car') !== 'dither';
@@ -5027,15 +5125,35 @@ export function mountMorph(root: HTMLElement) {
   let glyphN = [1, 1, 0.5655, 0];
   gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, glyphTex);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, 1, 1, 0, gl.RG, gl.FLOAT, new Float32Array(2));
+  // 字を絵に組み込む版(?type=mix)では、同じ絵の 96行めから下に 字の点を継ぎ足す(読む絵の枚数を増やさない)。その分を はじめに確保しておく
+  const TY_ROW0 = 96, TY_T4ROWS = 128, TY_GKROWS = 60, TY_ROWS = 288; // 「林」の点は 75行
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, TYPE_FORM ? 1024 : 1, TYPE_FORM ? TY_ROWS : 1, 0, gl.RG, gl.FLOAT, new Float32Array(TYPE_FORM ? 1024 * TY_ROWS * 2 : 2));
   gl.activeTexture(gl.TEXTURE0);
   gl.uniform1i(U('uGlyph'), 4);
+  let tyForm: TypeForm | null = null;
+  // 確認用の数値(window.__morph.typ)。cap: 字高(立体の単位)/ frac: 字に回す粒の割合 / flow: 流れる速さ(字高 / 秒)/ gap: 行の間(軸に沿って。立体の単位)
+  // tilt: 行ごとの 画面の中の傾き(rad。P7: 行ごとに違う)/ swing: 行ごとの 奥行きの振れ / pct: 行の下の面の高さの、何割の所に 行を置くか(大きいほど 字が手前に出て、隠れる所が減る)
+  const TYP = { cap: 0.5, frac: 0.22, flow: 0.25, gap: 1.22, gapL: 1.12, zoff: 0.28, pct: 0.66, lift: 0, dot: 1, x0: -9, n: 0, err: '', seg: 0.026, tilt: [0.2, -0.1, 0.14, -0.18, 0.07], swing: [0, 0, 0, 0, 0], dz: [-9, -9, -9, -9, -9] as number[] };
+  const tfU = TYPE_FORM ? { i: U('uTyI'), t4: U('uTy4'), t4a: U('uTy4A'), t4b: U('uTy4B'), t4s: U('uTy4S'), t4r: U('uTy4R') } : null;
+  const ty4D = [0, 0, 0, 0, 0, 0]; let ty4Init = false; // 行ごとの奥行き(なめらかに追う)
+  let ty4C = 1, ty4Key = '';
+  const tyLb = (xs: Float32Array, x: number) => { let lo = 0, hi = xs.length; while (lo < hi) { const m = (lo + hi) >> 1; if (xs[m] < x) lo = m + 1; else hi = m; } return lo; };
+  if (TYPE_FORM) setTimeout(() => { if (!dead) import('./typeForm').then((m) => m.loadTypeForm(root.dataset.base ?? '')).then((F) => {
+    if (dead) return;
+    const a = new Float32Array(1024 * TY_T4ROWS * 2); a.set(F.t4.pts.subarray(0, Math.min(F.t4.pts.length, a.length)));
+    const b = new Float32Array(1024 * TY_GKROWS * 2); b.set(F.gk.pts.subarray(0, Math.min(F.gk.pts.length, b.length)));
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, glyphTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, TY_ROW0, 1024, TY_T4ROWS, gl.RG, gl.FLOAT, a);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, TY_ROW0 + TY_T4ROWS, 1024, TY_GKROWS, gl.RG, gl.FLOAT, b);
+    gl.activeTexture(gl.TEXTURE0);
+    tyForm = F; TYP.n = F.t4.n;
+  }).catch((e) => { TYP.err = String(e); }); }, 1200); // 最初の絵が出てから
   if (devLazy) fetch(`${root.dataset.base ?? ''}/lab/glyph/hayashi.bin`).then((r) => r.arrayBuffer()).then((b) => {
     if (dead) return;
     const [nf, ne] = new Uint32Array(b, 0, 2), asp = new Float32Array(b, 8, 1)[0], n = nf + ne, q = new Int16Array(b, 12, n * 2), W = 1024, H = Math.ceil(n / W), f = new Float32Array(W * H * 2);
     for (let i = 0; i < n * 2; i++) f[i] = q[i] / 32767;
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, glyphTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, W, H, 0, gl.RG, gl.FLOAT, f);
+    if (TYPE_FORM) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, Math.min(H, TY_ROW0), gl.RG, gl.FLOAT, f.subarray(0, W * Math.min(H, TY_ROW0) * 2)); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, W, H, 0, gl.RG, gl.FLOAT, f);
     gl.activeTexture(gl.TEXTURE0);
     glyphN = [nf, ne, asp, 1];
   }).catch(() => {});
@@ -5099,7 +5217,7 @@ export function mountMorph(root: HTMLElement) {
   let typeE = 0, typeOk = false, typeW = 0, typeH = 0;
   // 字の層(試し ?type=p1〜p9): P1〜P9 の紙。読み込みは、付けた時だけ
   const TYPE_Q = new URLSearchParams(location.search).get('type') ?? '';
-  const TYPE_P = three ? (TYPE_Q === 'mix' ? 10 : Number(/^p([1-9])$/.exec(TYPE_Q)?.[1] ?? 0)) : 0; // 1〜9: その規則で通す / 10(mix): 場面ごとに規則と語を替える
+  const TYPE_P = three ? (TYPE_Q === 'weave' ? 10 : Number(/^p([1-9])$/.exec(TYPE_Q)?.[1] ?? 0)) : 0; // 1〜9: その規則で通す / 10(weave。2026-11-30 までの ?type=mix): 場面ごとに規則と語を替え、できた絵に重ねて反転する。?type=mix は、重ねを使わない版(TYPE_FORM)になった
   let tpl: PosterLayer | null = null;
   let tplMix: ((scene: number) => () => Poster) | null = null, tplScene = -1, tplWeave = false;
   let tplOk = false, tplW = 0, tplH = 0, tplTop = 0, tplBot = 0, tplK = 0, tplSeg = -1, tplAb = 1, tplLaw = 0;
@@ -7067,6 +7185,58 @@ export function mountMorph(root: HTMLElement) {
         gl!.uniform4f(uCut4VL, Math.min(vw, vh) * (port ? RGP.kP : RGP.kL) * (1 - 0.28 * eIn * eIn) * (1 - (1 - RGP.exK) * eOut), port ? RGP.pitchP : RGP.pitchL, port ? RGP.rollP : RGP.rollL, RGP.yaw);
         gl!.uniform4f(uCut4OL, ((port ? RGP.oxP : RGP.oxL) + (ex[0] - 0.5) * eOut) * vw, ((port ? RGP.oyP : RGP.oyL) + (ex[1] - 0.5) * eOut) * vh, 0, 0);
         ringPost = !RING_OLD && !RING4 && !LAB4 && dtl >= 43.0 && dtl < 54.0 ? 1 : 0;
+        // 字(?type=mix): 輪の穴を通る字の列。入りは 真ん中から外へ 1.5秒で伸び、出は 点線になって消える(次の管は字なし)
+        if (tfU) {
+          const F = tyForm, on = !!F && devOn && ringPost > 0;
+          if (!on) ty4Init = false;
+          if (F && on) {
+            const T = F.t4, Sg4 = Math.min(vw, vh) * (port ? RGP.kP : RGP.kL), half = vw / 2 / Sg4 + 1.0, hc = half / TYP.cap, key = `${hc.toFixed(3)}`;
+            if (key !== ty4Key) { ty4Key = key; ty4C = 1; for (let q = 0; q < 240; q++) { const xa = (q / 240) * T.len, ia = tyLb(T.xs, xa), xe = xa + 2 * hc, ib = xe < T.len ? tyLb(T.xs, xe) : T.n + tyLb(T.xs, xe - T.len); ty4C = Math.max(ty4C, ib - ia); } ty4C = Math.min(T.n, ty4C + 8); }
+            // 切り口の座標(シェーダーの d4DCut と同じ式)。E[k] = 切り口の k 番めの軸(4次元)、O4 = 切り口の原点
+            const rot = (v: number[], a: number, i: number, j: number) => { const c = Math.cos(a), sn = Math.sin(a), vi = v[i], vj = v[j]; v[i] = c * vi - sn * vj; v[j] = sn * vi + c * vj; };
+            const E = [0, 1, 2, 3].map((k) => { const v = [0, 0, 0, 0]; v[k] = 1; rot(v, cutC, 2, 3); rot(v, cutB, 1, 3); rot(v, cutA, 0, 3); return v; });
+            const O4 = E[3].map((x) => x * cutW);
+            const F4 = (p: number[]) => { const x = [0, 1, 2, 3].map((i) => O4[i] + p[0] * E[0][i] + p[1] * E[1][i] + p[2] * E[2][i]); return Math.hypot(Math.hypot(x[0], x[1]) - 1, Math.hypot(x[2], x[3]) - 1) - 0.42; };
+            const dot3 = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            const ra = [E[0][0], E[1][0], E[2][0]], rb = [E[0][1], E[1][1], E[2][1]], a11 = dot3(ra, ra), a12 = dot3(ra, rb), a22 = dot3(rb, rb), det = Math.max(a11 * a22 - a12 * a12, 1e-3);
+            let ax = [ra[1] * rb[2] - ra[2] * rb[1], ra[2] * rb[0] - ra[0] * rb[2], ra[0] * rb[1] - ra[1] * rb[0]]; const al = Math.hypot(ax[0], ax[1], ax[2]) || 1; ax = ax.map((x) => x / al);
+            const k1 = (-a22 * O4[0] + a12 * O4[1]) / det, k2 = (a12 * O4[0] - a11 * O4[1]) / det, p0 = [0, 1, 2].map((i) => k1 * ra[i] + k2 * rb[i]); // 軸の上の、切り口の原点に いちばん近い点
+            const vp4 = port ? RGP.pitchP : RGP.pitchL, vy4 = RGP.yaw, rl4 = port ? RGP.rollP : RGP.rollL, cr = Math.cos(rl4), sr = Math.sin(rl4);
+            const xv = [Math.cos(vy4), 0, Math.sin(vy4)], yv = [Math.sin(vy4) * Math.sin(vp4), Math.cos(vp4), -Math.cos(vy4) * Math.sin(vp4)], zv = [-Math.sin(vy4) * Math.cos(vp4), Math.sin(vp4), Math.cos(vy4) * Math.cos(vp4)];
+            const sx = [0, 1, 2].map((i) => cr * xv[i] - sr * yv[i]), sy = [0, 1, 2].map((i) => sr * xv[i] + cr * yv[i]);
+            if (dot3(ax, zv) < 0) ax = ax.map((x) => -x);
+            // 輪(1つ または 2つ)の真ん中: 軸の上で、2つめの円の中心に いちばん近い所
+            const X0 = [2, 3].map((i) => O4[i] + p0[0] * E[0][i] + p0[1] * E[1][i] + p0[2] * E[2][i]), Xd = [2, 3].map((i) => ax[0] * E[0][i] + ax[1] * E[1][i] + ax[2] * E[2][i]);
+            const zm = -(X0[0] * Xd[0] + X0[1] * Xd[1]) / Math.max(Xd[0] * Xd[0] + Xd[1] * Xd[1], 1e-3);
+            const xb = TYP.x0 > -8 ? TYP.x0 : tl4 * TYP.flow, nl = Math.min(6, TYP.tilt.length, port ? 5 : 4), la = new Float32Array(24), lb = new Float32Array(24);
+            const adv = Math.min(vw / (TYP.cap * Sg4), 2 * hc) * 0.92, rev = sm((dtl - 43.0) / 1.6), kS = 1 - Math.exp(-dt / 0.45);
+            for (let q = 0; q < nl; q++) {
+              const zq = zm + TYP.zoff + (q - (nl - 1) / 2) * -(port ? TYP.gap : TYP.gapL), th = TYP.tilt[q], an = [0, 1, 2].map((i) => p0[i] + ax[i] * zq), dv = [0, 1, 2].map((i) => Math.cos(th) * sx[i] + Math.sin(th) * sy[i]);
+              // 行の下にある輪の面の高さ(見る向きに沿って測る)。9か所で測り、高さの順に並べて pct の所に行を置く: それより高い面は 字を隠し、低い面の上では 字が浮く
+              const hs: number[] = [], span = vw / 2 / Sg4;
+              for (let j = 0; j < 9; j++) {
+                const sj = ((j - 4) / 4) * span, pt = [0, 1, 2].map((i) => an[i] + dv[i] * sj + zv[i] * 5);
+                let tau = 0, hit = false;
+                for (let it = 0; it < 28; it++) { const f = F4([pt[0] - zv[0] * tau, pt[1] - zv[1] * tau, pt[2] - zv[2] * tau]); if (f < 0.012) { hit = true; break; } tau += f; if (tau > 10) break; }
+                hs.push(hit ? 5 - tau : -99);
+              }
+              // 面に当たった所だけで数える(横長の画面では、行の両端が 輪の外の地に出る。地も数えると 行が奥へ下がり、字が輪の後ろの背景になった)
+              const hh = hs.filter((v) => v > -50).sort((a, b) => a - b);
+              let tg = hh.length ? hh[Math.min(hh.length - 1, Math.max(0, Math.round(TYP.pct * (hh.length - 1))))] : 0.4;
+              tg += TYP.lift; if (TYP.dz[q] > -8) tg = TYP.dz[q];
+              ty4D[q] = ty4Init ? ty4D[q] + (tg - ty4D[q]) * kS : tg;
+              const x0 = (((xb + q * adv) % T.len) + T.len) % T.len;
+              la.set([an[0] + zv[0] * ty4D[q], an[1] + zv[1] * ty4D[q], an[2] + zv[2] * ty4D[q], th], q * 4);
+              lb.set([tyLb(T.xs, x0), x0, TYP.swing[q] ?? 0, hc * Math.min(1, Math.max(0, rev * 1.6 - (q / nl) * 0.6))], q * 4);
+            }
+            ty4Init = true;
+            gl!.uniform4f(tfU.i, TY_ROW0 * 1024, (TY_ROW0 + TY_T4ROWS) * 1024, 0, 0);
+            gl!.uniform4f(tfU.t4, 1, TYP.cap, nl, TYP.frac);
+            gl!.uniform4fv(tfU.t4a, la); gl!.uniform4fv(tfU.t4b, lb);
+            gl!.uniform4f(tfU.t4s, ty4C, T.n, hc, T.len);
+            gl!.uniform4f(tfU.t4r, 0, 1 - sm((dtl - 52.7) / 1.0), TYP.dot, TYP.seg);
+          } else gl!.uniform4f(tfU.t4, 0, 1, 0, 0);
+        }
       }
       gl!.uniform3f(u.hint, HINT && lpSec ? 1 : 0, window.innerHeight, Math.max(56, window.innerHeight * 0.08)); // 見えている画面の下端(ヒーローは画面の上端に固定。iPhone の下のバーの分を除く)と、送りの帯の高さ
       // 機材の場面: 移り・回す・分解図
@@ -7267,7 +7437,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform1f(pu.cine, cine);
     gl!.uniform3f(pu.beat, beatK, beatPh, beatQ);
     gl!.uniform1f(pu.dark, darkV);
-    { const dpv = cv.width / Math.max(1, vw); if (devOn && ringPost && !lnPost) gl!.uniform4f(puCarO, 1 - lpN, (vw < vh ? RGP.outRP : RGP.outRL) * dpv, RGP.outW, RGP.halo); else gl!.uniform4f(puCarO, devOn ? lnPost * (1 - lpN) : 0, (vw < vh ? CLP.outRP : CLP.outRL) * dpv, CLP.outW, 0.75); }
+    { const dpv = cv.width / Math.max(1, vw); if (devOn && ringPost && !lnPost) { const tk = 1; gl!.uniform4f(puCarO, 1 - lpN, (vw < vh ? RGP.outRP : RGP.outRL) * dpv * tk, RGP.outW, RGP.halo); } else gl!.uniform4f(puCarO, devOn ? lnPost * (1 - lpN) : 0, (vw < vh ? CLP.outRP : CLP.outRL) * dpv, CLP.outW, 0.75); if (TYPE_FORM) gl!.uniform1f(puCarT, devOn && ringPost && !lnPost ? 1 : 0); }
     gl!.uniform1f(pu.glare, carOn ? 0 : lnPost ? glareV * (beatQ === 9 ? 0 : CLP.glare) : glareV); // 線の磨き: きらめきは控えめに。白い地の拍(反転の版)では止める(反転の後から白が足されて、黒い線が灰色に薄まっていた) // 機材(作り直し)の間は、きらめきを足さない(白黒の2値のまま)
     { const dpv = cv.width / Math.max(1, vw); gl!.uniform4f(pu.car, carOn ? 1 : 0, carCd, carDev, 0); gl!.uniform4f(pu.carL, carLX * dpv, (vh - carLY) * dpv, CARP.bgR * Math.max(vw, vh) * dpv, CARP.bgK); gl!.uniform4f(pu.carW, carWX * dpv, (vh - carWY) * dpv, carWR * dpv, carOn && carWR >= 0 ? 1 : 0); }
     { const dpv = cv.width / Math.max(1, vw); gl!.uniform3f(pu.sunG, sunX * dpv, (vh - sunY) * dpv, glareK); }
@@ -7411,6 +7581,7 @@ export function mountMorph(root: HTMLElement) {
       focus = n;
     },
     rgp: RGP, // 確認用: 4次元の輪(切り口)の数値
+    typ: TYP, // 確認用: 字(?type=mix)の数値
     clp: CLP, // 確認用: 機材(線の磨き)の置き方と線の数値
     carp: CARP, // 確認用: 機材(作り直し)の置き方と光の数値
     get state() {

@@ -1,4 +1,5 @@
-// ヒーロー(/lab/morph-3d/)に、P1〜P9 の字の層をのせるための入り口。?type=p1〜p9 か ?type=mix を付けた時だけ読み込まれる。
+// ヒーロー(/lab/morph-3d/)に、P1〜P9 の字の層をのせるための入り口。?type=p1〜p9 か ?type=weave を付けた時だけ読み込まれる。
+// (2026-11-30: ここの「混ぜる版」は ?type=mix から ?type=weave へ名前を移した。?type=mix は、紙を重ねない版 = typeForm.ts + morph.ts の TYPE_FORM)
 // 字の層は、画面に出さない紙(canvas)に描き、ヒーローがそれを絵として受け取る。指は、ヒーローの指をそのまま渡す。
 import { createLayer, type Poster, type PosterLayer } from './typeKit';
 
@@ -15,7 +16,7 @@ const MAKERS: Record<number, () => Promise<Maker>> = {
   9: () => import('./typeP9').then((m) => m.makeP9),
 };
 
-// ?type=mix: 場面(表現)ごとに、字の入れ方を替える。並びは、ヒーローの表現の順:
+// ?type=weave(以前の ?type=mix): 場面(表現)ごとに、字の入れ方を替える。並びは、ヒーローの表現の順:
 // 線・林 / しずく / 砂・クラドニ / 焼けた紙 / 針 / 植物 / 機材 / 4次元 / 管 / 銀河 / 網 / クライン
 // 2026-11-30 本人「結局背景にあるだけっていうのが多い」「和文とも混ぜてほしいし、文字がないものも作って欲しい」:
 //   平らに重ねる紙(P1〜P9)をやめ、字は「絵と編み合わせる大きく細い字」(typeWeave)か、「管に刷る字」(morph.ts)か、「なし」だけにした。
