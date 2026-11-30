@@ -111,7 +111,7 @@ uniform float uRingOld;      // 1 = 4次元の輪を、2026-11-30 の作り直�
 uniform vec4 uCut4;          // 4次元の輪(切り口): 切る面の位置(4つめの軸の向きへ)/ 切る向き(x–w の面の角)/ 切る向き(y–w の面の角)/ 切る向き(z–w の面の角)
 uniform vec4 uCut4V;         // 4次元の輪(切り口): 大きさ(px / 単位)/ 見下ろす角 / 画面の中での傾き / 横を向く角
 uniform vec4 uTubeF;         // 管(2026-11-30): 指の位置で 縄の よりが変わる。巻きの位相の ずれ(rad)/ 巻きの半径の倍率(ゆるむ・締まる)/ 1 = 以前の反応(?tube=old。指の跡で粒が押される)/ -
-uniform float uGalOld;       // 1 = 銀河を、2026-11-30 の作り直しの前の見え方(粒の もや)で(?gal=old)
+uniform float uGalOld;       // 1 = 銀河を、2026-11-30 の作り直しの前の見え方(粒の もや)で(既定。?gal=old も同じ)/ 0 = 線だけの版(?gal=line)
 uniform vec4 uGalV;          // 銀河(線の版): 画面の中での傾き rad / 大きさ px / 横のずれ px / 縦のずれ px
 uniform vec4 uCut4O;         // 4次元の輪(切り口): 画面の中の ずれ(px。x, y)/ - / -
 uniform vec4 uLn2;           // 機材(線の磨き): 面の点の半径(いま, 次。立体の単位)/ 奥行きの縮尺 / しわの線の太さの倍率
@@ -6506,7 +6506,9 @@ export function mountMorph(root: HTMLElement) {
   const GASK_PREV = new URLSearchParams(location.search).get('gask') === 'prev'; // 確認用: 網の 指への反応を 2026-11-30 の入れ替えの前に(指の跡で輪が曲がる)。?gask=old は それより前の 流れ込む網
   const uGkFL = U('uGkF');
   let gkCrk = 0, gkTapS: [number, number, number, number] | null = null;
-  const GAL_OLD = new URLSearchParams(location.search).get('gal') === 'old'; // 確認用: 銀河を 以前の粒の もや で
+  // 2026-11-30 夜(本人「戻してください」): 銀河の既定を、線だけの版の前(粒の版。指への反応・視点の傾き・束の光の巡り・管 → 銀河の切り替え直後の振る舞い も前のとおり)に戻した。
+  // 線だけの版は ?gal=line の時だけ。?gal=old は 既定と同じ
+  const GAL_OLD = new URLSearchParams(location.search).get('gal') !== 'line';
   // 確認用(window.__morph.glp): 銀河(線の版)の置き方。roll = 画面の中での傾き(rad)、k = 大きさ、ox・oy = ずれ(画面に対する割合)。P = 縦長、L = 横長
   const GLP = { rollP: -0.42, kP: 1.12, oxP: 0.03, oyP: -0.04, rollL: -1.22, kL: 0.5, oxL: 0.02, oyL: 0.0 };
   const KLEIN_Q = new URLSearchParams(location.search).get('klein');
@@ -6579,6 +6581,10 @@ export function mountMorph(root: HTMLElement) {
   // zk: 奥行きの縮尺。w: 折れ目の線の半分の太さ(px。縦長 / 横長)。fine: しわの線の太さの倍率。splat: 体の板の半径(点の間隔に対して)。
   // outRP・outRL: 外の輪郭を決める円の半径(px。縦長 / 横長)。outW: 輪郭の半分の幅(円の中の割合の単位)。glare: きらめきの倍率。fr: 指のまわりで細部が現れる半径(画面の短い辺に対して)。dur: 入れ替えの秒
   const CLP = { kP: 2.4, kL: 1.9, rollP: -1.08, rollL: -0.49, oxP: 0, oyP: 0, oxL: 0, oyL: 0, zk: 0.5, wP: 0.95, wL: 1.25, fine: 1, splat: 1.05, outRP: 5, outRL: 7, outW: 0.17, glare: 0.35, fr: 0.2, dur: 2.4, draw: -1 }; // draw: 確認用(0 以上で、描き上がりの度合いを止めて見る)
+  // 2026-11-30 夜(本人「戻してください」): 機材の既定の構図(大きさ・位置・傾き・辺で切ること)を、線の磨きの前に戻した(寄せない: 大きさ 1 倍・傾けない・奥行きの縮尺 1)。
+  // 残したもの: 線の序列(輪郭 太い / 折れ目 中 / しわ 細い、破片を隠す、がたつきを均す)、白い地での黒い線、入れ替えを線の引き直しにしたこと、指の近くで しわが出ること、にじみ・きらめき。
+  // 寄せた構図は ?car=big。?car=old は 線の磨きの前の版 まるごと
+  if (new URLSearchParams(location.search).get('car') !== 'big') Object.assign(CLP, { kP: 1, kL: 1, rollP: 0, rollL: 0, oxP: 0, oyP: 0, oxL: 0, oyL: 0, zk: 1 });
   const lnSize = (sb: Subj) => sizeOf(sb) * (vw < vh ? CLP.kP : CLP.kL);
   const lnOn = () => CAR_LN && !!carA && !!carA.e2;
   const carGo = (ox = -1, oy = -1) => {
