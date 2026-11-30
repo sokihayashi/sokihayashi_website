@@ -87,7 +87,7 @@ uniform vec4 uObjM3;         // 48: A・B を画面に置く大きさ(px / 立�
 uniform vec4 uKm[8];         // 48: クライン群の4つの生成元(a, b, A, B)。2行ずつ、複素数の行列
 uniform vec4 uKf;            // 48: 生成元 a の吸い込む不動点(xy)と、湧き出す不動点(zw)
 uniform vec3 uKl;            // 48: a の倍率の対数(大きさ, 角度)と、流れの位相(潜った深さ。2026-11-29 から 0〜1 で回らず、積み重なる)
-uniform float uKOld;         // 1 = 以前の球(?klein=sphere)
+uniform float uKOld;         // 1 = 以前の球(?klein=sphere)/ 0 = 粒で潜る版(?klein=old)/ 2 = 模様の版(既定。粒は描かず KP_FS が描く)
 uniform highp sampler2D uGask; // 48: アポロニウスの網の輪(毎コマ JS が作る)。輪ごとに2画素: (中心 x, y, 半径, 半分の太さ) と (弧の始まり, 弧の長さ(角度), 受け持つ粒の始まり, 粒の数)
 uniform vec4 uGaskN;         // (輪の数, 粒の総数, -, -)
 uniform highp sampler2D uFrm; // LP: 情報の面の枠線。線分ごとに2画素: (x0, y0, x1, y1) と (受け持つ粒の始まり, 粒の数, -, -)。座標は送りきった時の画面
@@ -3127,6 +3127,10 @@ DP dKDive(float t){
   return d;
 }
 DP dKSphere(float t){
+  if (uKOld > 1.5) { // 2026-11-30 模様の版(KP_FS が画素ごとに描く)。粒は描かない。線へ戻る時(99秒〜)だけ、線の上の自分の場所で ふくらむ(飛ばない)
+    if (t < 90.9) { DP z0 = dDot(vec3(-4000.0, -4000.0, 0.0), vec2(0.0), 1.0, vec3(0.0)); z0.a = 0.0; return z0; }
+    DP ln = dLine(); ln.hs = vec2(0.0); ln.col = vec3(0.0); ln.a = 0.0; return ln;
+  }
   if (uKOld < 0.5) return dKDive(t);
   float Rs = max(uView.x, uView.y) * 0.75;
   vec2 C = uView * vec2(0.95, 1.0); // 球の中心は右下の外。縁が、左から右上へ画面を斜めに横切る
@@ -4213,6 +4217,7 @@ uniform float uCine; // 48: 映画の見え方(本人の言葉: グレインの�
 uniform vec4 uCar;   // 機材(作り直し): 効かせるか / 升1つの実画素(整数)/ 現れ具合 0..1 / -
 uniform vec4 uCarL;  // 機材(作り直し): 灯り(x, y。実画素・下が原点 / 背景に届く半径(実画素)/ 背景の明るさ)
 uniform vec4 uCarW;  // 機材(作り直し): 入れ替えの帯(起点 x, y。実画素・下が原点 / 帯の半分の幅(実画素)/ 出すか)
+uniform float uKPat; // クライン(模様の版): 光のにじみを止める度合い(白と黒の硬い境を ぼかさない)
 uniform float uLPn;  // LP: 送っている間は、版や反転をかけず、そのままの絵へ寄せる(枠線を、下の HTML の線と同じ色で見せる)
 in vec2 vUv;
 out vec4 o;
@@ -4413,7 +4418,7 @@ void main(){
   vec3 c = texture(uImg, uv).rgb;
   // 光の分散(3D・4D): 白い光のふちが、わずかに虹に分かれる(レンズのフレアではなく、光そのものの分散)。
   // 光源(触っている間は指、ふだんは画面の中央)から外へ、赤は外側・青は内側にずれる。中心ほど弱く、遠いほど強い。
-  float dk = 0.75 * uGrade.y + 0.7 * uGrade.z;
+  float dk = (0.75 * uGrade.y + 0.7 * uGrade.z) * (1.0 - 0.7 * uKPat); // クライン(模様の版): 細かい帯が 色の縞に見えるので、虹のにじみは 3割に
   if (dk > 0.001) {
     vec2 lc = mix(uRes * 0.5, uSunG.xy, clamp(uSunG.z, 0.0, 1.0));
     vec2 dv = gl_FragCoord.xy - lc;
@@ -4455,7 +4460,7 @@ void main(){
       blr += dot(e, vec3(0.3333)) * sp; wr += sp;
     }
     bl /= 12.0; blr /= max(wr, vec3(1e-3));
-    bl *= 1.0 - uCarO.w * uCarO.x; blr *= 1.0 - uCarO.w * uCarO.x; // 機材(線の磨き): 線が太く多いので、にじみを控える(重なって白い塊になった)
+    bl *= 1.0 - uCarO.w * uCarO.x; blr *= 1.0 - uCarO.w * uCarO.x; bl *= 1.0 - uKPat; blr *= 1.0 - uKPat; // 機材(線の磨き): 線が太く多いので、にじみを控える(重なって白い塊になった)
     // にじみは、明るい所の「外側」にだけ出す(明るい所そのものの色、つまり写真の色は変えない)
     bl *= 1.0 - smoothstep(th - 0.1, th + 0.2, lum);
     // 2D(刷り): 黒が紙の上の墨のように少し浮き、ハイライトは紙の白で止まる。彩度をわずかに落とす。
@@ -4523,7 +4528,7 @@ void main(){
     { float rule, alt; int tr = gfxPick(cq, uRes / max(uDpr, 1.0), clamp(Yc, 0.0, 1.0), rule, alt); trP = tr; if (tr > 0) m = gfxT(tr, m, clamp(Yc, 0.0, 1.0), cq, uDark, alt); m = mix(m, vec3(dot(m, vec3(0.3333)) > 0.5 ? 0.03 : 0.94), clamp(rule, 0.0, 1.0)); }
     if (uCar.x > 0.5) { float cvv = carV(gl_FragCoord.xy, trP == 1 ? 1.0 : 0.0); m = mix(vec3(0.03), vec3(0.94, 0.935, 0.92), cvv); } // 機材(作り直し): 升の模様の2値。刷りの反転(白い紙)では白黒を入れ替える
     vec2 qv = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
-    m *= 1.0 - (1.0 - uCar.x) * (trP == 1 ? 0.14 : 0.32) * smoothstep(0.22, 0.9, length(qv * vec2(1.2, 0.92) + vec2(0.0, 0.03))); // 周辺の落ちは控えめに(参照は平らな刷り。紙が灰色に濁って見えた) // 反転の版(白い紙)では、周辺の落ちを弱く(白い紙が、灰色に濁って見えた)
+    m *= 1.0 - (1.0 - uCar.x) * (1.0 - 0.6 * uKPat) * (trP == 1 ? 0.14 : 0.32) * smoothstep(0.22, 0.9, length(qv * vec2(1.2, 0.92) + vec2(0.0, 0.03))); // 周辺の落ちは控えめに(参照は平らな刷り。紙が灰色に濁って見えた) // 反転の版(白い紙)では、周辺の落ちを弱く(白い紙が、灰色に濁って見えた)
     // 粒: 16mm の反転フィルム。粗く、白にもはっきり出る。黒にも少し
     // (本人「グレインが粗い」: 粒の大きさを約半分に、強さを約6割に。細かい方は画面の画素の大きさ)
     float gq = grain(cq / 1.15, fq + 900) * 0.7 + grain(gl_FragCoord.xy / 1.3, fq + 1700) * 0.35;
@@ -4554,6 +4559,57 @@ void main(){
   c = mix(c, vec3(1.0) - c, uInv);
   if (uLPn > 0.0) c = mix(c, texture(uImg, vUv).rgb, uLPn);
   o = vec4(max(c, 0.0), 1.0);
+}`;
+
+// ---- クライン(模様の版 2026-11-30。本人「4次元以降がただ歪むだけ」「動かさなくても強さがある必要」。採点: ぼやけている・15秒ほぼ同じ絵・四辺に触れない)
+// 粒で極限集合を打つのをやめ、画素ごとに「その点が群のどのタイルにあるか」を求めて、白か黒かに決める(半透明なし)。
+// 群: マスキットの切片の群(生成元 a(z) = i·t + 1/z と b(z) = z + 2。t = ta + i·tb)。引き戻し方は Jos Leys の速い手順:
+//   帯(0 ≤ y ≤ ta)の中へ b で戻す → 分け目の線より上なら 180度 回す → a を当てる、を繰り返す。帯の外へ出たら「円板」、2つの点を行き来しはじめたら「円板の外の地」。
+// 絵: 円板 = 白い面(縁に細い黒)。地 = 引き戻した回数の偶奇で 白黒の帯(極限集合へ向かって、帯が限りなく細かくなる)。
+// 潜る: a の吸い込む不動点 p を画面の渦の中心に置く(w = (z − p)/(z − q) で a は w → λw)。λ 倍しても同じ絵なので、寄りつづけても終わらない(k = 何回 λ で戻したか)。
+// 指・マウス: 位置が t(群の生成元そのもの)になる。横 = ねじれ tb(渦の腕の数・巻きの きつさ)、縦 = 境(群が壊れる所)への近さ(円板が角を生やし、渦の中に渦が生える)。
+// 深さ(n + k − 寄った分)で 帯を出す範囲・白く埋める範囲を決める(帯が段々に現れ、終わりは 白が渦の目と極限集合から広がって 紙の白へ)。
+const KP_FS = `#version 300 es
+precision highp float;
+uniform vec4 uKA; // (ta, tb, 寄った分(対数), 回した分(rad))
+uniform vec4 uKB; // (渦の中心 x, y(実画素。下が原点), 帯を出す深さ, 白く埋める深さ)
+uniform vec4 uKC; // 生成元 a の不動点: 吸い込む p(xy)と 湧き出す q(zw)
+uniform vec4 uKD; // (log|λ|, arg λ, 円板の縁の黒い線の幅(実画素), 帯の白黒の入れ替え 0/1)
+uniform vec4 uKE; // (w = 1 の円の半径(実画素), 白の明るさ, -, -)
+out vec4 o;
+vec2 cmul(vec2 a, vec2 b){ return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+vec2 cdiv(vec2 a, vec2 b){ return vec2(a.x * b.x + a.y * b.y, a.y * b.x - a.x * b.y) / max(dot(b, b), 1e-20); }
+void main(){
+  float ta = uKA.x, tb = uKA.y, Lr = uKD.x, La = uKD.y;
+  vec2 d = gl_FragCoord.xy - uKB.xy; float r = max(length(d), 1e-3);
+  float lw = log(r / uKE.x) + uKA.z, an = atan(d.y, d.x) + uKA.w;
+  float k = floor(lw / Lr); lw -= k * Lr; an -= k * La;
+  float mw = exp(lw);
+  vec2 w = mw * vec2(cos(an), sin(an)), om = vec2(1.0, 0.0) - w;
+  vec2 z = cdiv(uKC.xy - cmul(uKC.zw, w), om);
+  float dz = length(uKC.xy - uKC.zw) / max(dot(om, om), 1e-12) * mw / r; // 画面の1画素が、z の平面で どれだけの長さか
+  float n = 0.0; int fl = 0;
+  if (z.y < 0.0 || z.y > ta) fl = 1;
+  else {
+    vec2 lz = z + 1.0, llz = z - 1.0;
+    float sl = tb / ta, kk = 7.2 - (1.95 - ta) * 15.0, kq = (2.0 * ta - 1.95) / 4.0;
+    for (int i = 0; i < 36; i++) {
+      z.x += sl * z.y; z.x = mod(z.x + 1.0, 2.0) - 1.0; z.x -= sl * z.y;
+      float sx = z.x + tb * 0.5;
+      if (z.y >= ta * 0.5 + kq * sign(sx) * (1.0 - exp(-kk * abs(sx)))) z = vec2(-tb, ta) - z;
+      float ir = 1.0 / max(dot(z, z), 1e-20);
+      z = vec2(-tb + z.x * ir, ta - z.y * ir); dz *= ir; n += 1.0;
+      if (z.y < 0.0 || z.y > ta) { fl = 1; break; }
+      vec2 dd = z - llz; if (dot(dd, dd) < 1e-6) { fl = 2; break; }
+      llz = lz; lz = z;
+    }
+  }
+  float Dr = n + k - uKA.z / Lr; // 画面の上での深さ(渦の目と極限集合へ向かって増える。時間では変わらない)
+  float v = 1.0;
+  if (fl == 1) { float dep = z.y < 0.0 ? -z.y : z.y - ta; v = smoothstep(uKD.z - 0.7, uKD.z + 0.7, dep / max(dz, 1e-20)); } // 円板: 白。縁から uKD.z 画素までは黒(円板と白い帯を分ける線。終わりは この線が太って、小さな円板から消える)
+  else if (fl == 2) { float par = mod(n + k + uKD.w, 2.0); v = Dr > uKB.w ? 1.0 : Dr <= uKB.z ? par : 0.0; }
+  else v = Dr > uKB.w ? 1.0 : 0.0;
+  o = vec4(vec3(0.985, 0.98, 0.962) * uKE.y * v, 1.0);
 }`;
 
 // ---- 字の層(試し ?type=1 だけ。2026-11-29 本人「マグニフィックとかの生成で止め絵を作って採用できるものを実装してみたら？」)
@@ -6231,6 +6287,18 @@ export function mountMorph(root: HTMLElement) {
   const KPATH: [number, Cx, Cx][] = KLEIN_OLD ? [[84, [2, 0], [2, 0]], [86.5, [1.87, 0.1], [1.87, -0.1]]] : [[84, [1.87, 0.1], [1.87, -0.1]]];
   const kmArr = new Float32Array(32);
   let kOff: Cx = [0, 0], kFlowS = 0, kFlowV = 0.16;
+  // 2026-11-30 クライン(模様の版。既定): 画素ごとに群のタイルを求めて白黒に塗る(KP_FS)。?klein=old で 粒で潜る版、?klein=sphere で球
+  const KLEIN_Q = new URLSearchParams(location.search).get('klein');
+  const kpProg = three && KLEIN_Q !== 'sphere' && KLEIN_Q !== 'old' ? build(FADE_VS, KP_FS) : null;
+  const KLEIN_PAT = !!kpProg;
+  const kpU = kpProg ? { a: gl.getUniformLocation(kpProg, 'uKA'), b: gl.getUniformLocation(kpProg, 'uKB'), c: gl.getUniformLocation(kpProg, 'uKC'), d: gl.getUniformLocation(kpProg, 'uKD'), e: gl.getUniformLocation(kpProg, 'uKE') } : null;
+  const puKPat = gl.getUniformLocation(post, 'uKPat');
+  // 確認用(window.__morph.kpp): −8 より大きい値を入れると、その値で止める。rim = 円板の縁の線(CSS px)、zoom = 寄る速さ(1秒あたりの対数)、R0 = w = 1 の円の半径(画面の短辺に対して)
+  const KPP = { ta: -9, tb: -9, zr: -9, za: -9, band: -99, cap: -99, cx: -9, cy: -9, rim: 1.1, zoom: 0.16, rot: 0.05, R0: 0.32 };
+  // 触らない間の道のり(秒, ねじれ tb, 境からの離れ): 太い帯と大きな円板 → 中くらい → 腕の多い きつい渦 → 境に近い 込み入った形
+  const KPK: [number, number, number][] = [[84, 0.09, 0.07], [88.5, 0.06, 0.04], [92.5, 0.03, 0.05], [96.5, 0.05, 0.026], [99.5, 0.06, 0.03]];
+  const kpV = new Float32Array(20);
+  let kpOn = 0, kpInit = 0, kpLt = Math.log(0.09), kpOff = 0.07, kpCx = 0.33, kpCy = 0.6, kpTapX = -1, kpTapY = -1, kpFlip = 0;
   let lastDevT = 0, inv = 0, boost = 0, droste = 0, cine = 0, glareV = 0, darkV = 0, beatK = -1, beatPh = 0, beatQ = 0;
   // 拍の並び(秒): 長い拍は静か(余白)、短い拍に版の重ねを差し込む。12秒で一巡
   const BEATS = [2.4, 1.2, 1.2, 2.4, 0.6, 0.6, 1.2, 2.4];
@@ -6795,7 +6863,7 @@ export function mountMorph(root: HTMLElement) {
     if (!drawing) return;
     drawing = false;
     // 機材の場面: 押してすぐ離した(タップ)なら、次の機材へ(長押しは分解図、なぞるは回す。押した瞬間に替えると、長押しでも替わってしまう)
-    if (devOn && e?.type === 'pointerup' && strayed < 8 && now - downT < 0.35) { const dl = devLoop(devT)[0]; if (dl >= 34.5 && dl < 39.6) carGo(ptX, ptY); if (dl >= 43.0 && dl < 54.0) cutBT += Math.PI / 2; } // 4次元の輪: タップで、切る向きが 90度 跳ぶ
+    if (devOn && e?.type === 'pointerup' && strayed < 8 && now - downT < 0.35) { const dl = devLoop(devT)[0]; if (dl >= 34.5 && dl < 39.6) carGo(ptX, ptY); if (dl >= 43.0 && dl < 54.0) cutBT += Math.PI / 2; if (KLEIN_PAT && dl >= 84 && dl < 99.5) { kpTapX = ptX / Math.max(1, vw); kpTapY = ptY / Math.max(1, vh); kpFlip = 1 - kpFlip; } } // 4次元の輪: タップで、切る向きが 90度 跳ぶ
     stroke = false;
     idle = 0.9;
     // 描かずに押しただけなら、そこの作品をひらく。
@@ -7325,7 +7393,42 @@ export function mountMorph(root: HTMLElement) {
       }
       gl!.uniform1f(u.objOn, devOn && objReady ? 1 : 0);
       gl!.uniform1f(u.ring4, RING4 ? 1 : 0);
-      gl!.uniform1f(u.kOld, KLEIN_OLD ? 1 : 0);
+      gl!.uniform1f(u.kOld, KLEIN_OLD ? 1 : KLEIN_PAT ? 2 : 0);
+      // クライン(模様の版): 群の生成元 t = ta + i·tb と、渦の中心・寄り・帯の深さ。触らない間は 時刻だけで決まる(止めても同じ絵)。
+      // 指・マウスがある間は、その位置が t(横 = ねじれ、縦 = 境への近さ。上ほど太く単純、下ほど込み入る)。タップ = 渦の中心が そこへ移り、帯の白黒が入れ替わる
+      kpOn = KLEIN_PAT && devOn && dtl >= 84 && dtl < 99.5 ? 1 : 0;
+      if (!kpOn) kpInit = 0;
+      if (kpOn) {
+        const tau = dtl - 84, port = vw < vh, dpv = cv.width / Math.max(1, vw);
+        const sm = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c); };
+        let ki = 0; while (ki < KPK.length - 2 && dtl >= KPK[ki + 1][0]) ki++;
+        const uu = sm((dtl - KPK[ki][0]) / (KPK[ki + 1][0] - KPK[ki][0]));
+        const ltA = Math.log(KPK[ki][1]) + (Math.log(KPK[ki + 1][1]) - Math.log(KPK[ki][1])) * uu, ofA = KPK[ki][2] + (KPK[ki + 1][2] - KPK[ki][2]) * uu;
+        const fu = Math.min(1, Math.max(0, fingX / Math.max(1, vw))), fv = Math.min(1, Math.max(0, fingY / Math.max(1, vh)));
+        const ltF = Math.log(0.02) + (Math.log(0.13) - Math.log(0.02)) * fu, ofF = 0.09 + (0.018 + 0.0004 / Math.exp(ltF) - 0.09) * fv;
+        const ltT = ltA + (ltF - ltA) * fingOn, ofT = ofA + (ofF - ofA) * fingOn;
+        const ca = sm(tau / 15.5), cxA = port ? 0.33 + 0.31 * ca : 0.36 + 0.26 * ca, cyA = port ? 0.6 - 0.2 * ca : 0.56 - 0.12 * ca;
+        const cxT = kpTapX >= 0 ? kpTapX : cxA, cyT = kpTapX >= 0 ? kpTapY : cyA;
+        if (!kpInit) { kpInit = 1; kpLt = ltT; kpOff = ofT; kpCx = cxA; kpCy = cyA; kpTapX = -1; kpFlip = 0; }
+        const kq = 1 - Math.exp(-dt / 0.12), kc = 1 - Math.exp(-dt / 0.3);
+        kpLt += (ltT - kpLt) * kq; kpOff += (ofT - kpOff) * kq;
+        kpCx += (cxT - kpCx) * kc; kpCy += (cyT - kpCy) * kc;
+        const tb = KPP.tb > -8 ? KPP.tb : Math.exp(kpLt), ta = KPP.ta > -8 ? KPP.ta : Math.min(1.994, 2 - 0.52 * Math.pow(tb, 0.51) + kpOff);
+        // a(z) = i·t + 1/z の不動点 z = (i·t ± √(4 − t²))/2 と、そこでの倍率 λ = −1/z²
+        const T: Cx = [ta, tb], sq = cQ(cS([4, 0], cM(T, T))), iT: Cx = [-tb, ta];
+        const z1 = cK(0.5, cA(iT, sq)), z2 = cK(0.5, cS(iT, sq));
+        const m1 = cD([-1, 0], cM(z1, z1)), m2 = cD([-1, 0], cM(z2, z2));
+        const at1 = Math.hypot(m1[0], m1[1]) < 1, pp = at1 ? z1 : z2, qq = at1 ? z2 : z1, lmK = at1 ? m1 : m2;
+        const Lr = Math.min(-0.01, Math.log(Math.max(1e-6, Math.hypot(lmK[0], lmK[1])))), La = Math.atan2(lmK[1], lmK[0]);
+        const zr = KPP.zr > -8 ? KPP.zr : -(KPP.zoom * tau + 0.35 * Math.pow(Math.max(0, tau - 12.5), 2)); // 終わりの3秒は、寄るのが速まる(渦の目へ吸い込まれる)
+        const za = KPP.za > -8 ? KPP.za : KPP.rot * tau;
+        // 2.6秒までは 円板だけ。そのあと 帯が 外から内へ 段々に現れる。終わり(97.4秒〜)は、帯が 渦の目から外へ 段々に黒へ戻り、円板は 縁の黒が太って 小さいものから消える
+        // (はじめは 白で埋めて紙の白へつないだ。紙は 99.55秒から 黒 → 砂嵐 → 白 と現像されるので、白 → 黒 → 白 の明滅になった。黒で終える)
+        const band = KPP.band > -90 ? KPP.band : tau < 2.6 ? -60 : tau < 13.6 ? Math.min(40, -9 + (tau - 2.6) * 12) : 27 - (tau - 13.6) * 26;
+        const cap = KPP.cap > -90 ? KPP.cap : 15 + 40 * Math.max(0, tau - 13.6);
+        const rim = KPP.rim * dpv * Math.exp(3.6 * Math.max(0, tau - 13.9));
+        kpV.set([ta, tb, zr, za, (KPP.cx > -8 ? KPP.cx : kpCx) * vw * dpv, (1 - (KPP.cy > -8 ? KPP.cy : kpCy)) * vh * dpv, band, cap, pp[0], pp[1], qq[0], qq[1], Lr, La, rim, kpFlip, Math.min(vw, vh) * KPP.R0 * dpv, 1, 0, 0]);
+      }
       gl!.uniform1f(u.lab4, LAB4 ? 1 : 0);
       // 4次元の輪(切り口): 切る面の位置と向き。触らない間は ひとりでに進む。指・マウスがある間は、その位置が 切る位置(横)と傾き(縦)
       {
@@ -7504,7 +7607,7 @@ export function mountMorph(root: HTMLElement) {
           if (k4 > 0.5) beatQ = 0;
         }
         darkV = devOn && dtl >= 19.0 && dtl < 99.5 ? 1 : 0;
-        glareV += ((devOn && dtl >= 19.5 && dtl < 99.0 && !(dtl >= 54.5 && dtl < 61.5) && !(dtl >= 71.0 && dtl < 84.5) ? 1 : 0) - glareV) * (1 - Math.exp(-dt / 0.6)); // 管の間は、きらめきを止める(白い面がすべて光ってしまう)
+        glareV += ((devOn && dtl >= 19.5 && dtl < 99.0 && !(dtl >= 54.5 && dtl < 61.5) && !(dtl >= 71.0 && dtl < 84.5) && !(KLEIN_PAT && dtl >= 84.0) ? 1 : 0) - glareV) * (1 - Math.exp(-dt / 0.6)); // 管の間は、きらめきを止める(白い面がすべて光ってしまう)
       }
       lastDevT = dtl;
     }
@@ -7572,6 +7675,16 @@ export function mountMorph(root: HTMLElement) {
       gl!.disable(gl!.BLEND);
       gl!.useProgram(prog);
     }
+    // 1.6) クライン(模様の版): 画面いっぱいの白黒の模様を、粒より先に刷る(84〜99.5秒)
+    if (kpOn && kpProg && kpU) {
+      gl!.useProgram(kpProg);
+      gl!.uniform4f(kpU.a, kpV[0], kpV[1], kpV[2], kpV[3]); gl!.uniform4f(kpU.b, kpV[4], kpV[5], kpV[6], kpV[7]); gl!.uniform4f(kpU.c, kpV[8], kpV[9], kpV[10], kpV[11]);
+      gl!.uniform4f(kpU.d, kpV[12], kpV[13], kpV[14], kpV[15]); gl!.uniform4f(kpU.e, kpV[16], kpV[17], kpV[18], kpV[19]);
+      gl!.depthMask(false);
+      gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+      gl!.depthMask(true);
+      gl!.useProgram(prog);
+    }
     // 2) 面を描く
     gl!.uniform4f(uFrmN, lpSec ? lpNs : 0, TILES - 4096, lpSec && lpP > 0 ? lpP : 0, lpOff);
     if (K > 0) {
@@ -7599,6 +7712,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform1f(pu.cine, cine);
     gl!.uniform3f(pu.beat, beatK, beatPh, beatQ);
     gl!.uniform1f(pu.dark, darkV);
+    gl!.uniform1f(puKPat, kpOn ? 1 : 0); // クライン(模様の版): 光のにじみと きらめきを止める(白い面がすべて光り、境が ぼける)
     { const dpv = cv.width / Math.max(1, vw); if (devOn && ringPost && !lnPost) { const tk = 1; gl!.uniform4f(puCarO, 1 - lpN, (vw < vh ? RGP.outRP : RGP.outRL) * dpv * tk, RGP.outW, RGP.halo); } else gl!.uniform4f(puCarO, devOn ? lnPost * (1 - lpN) : 0, (vw < vh ? CLP.outRP : CLP.outRL) * dpv, CLP.outW, 0.75); if (TYPE_FORM) gl!.uniform1f(puCarT, devOn && ringPost && !lnPost ? 1 : 0); }
     gl!.uniform1f(pu.glare, carOn ? 0 : lnPost ? glareV * (beatQ === 9 ? 0 : CLP.glare) : glareV); // 線の磨き: きらめきは控えめに。白い地の拍(反転の版)では止める(反転の後から白が足されて、黒い線が灰色に薄まっていた) // 機材(作り直し)の間は、きらめきを足さない(白黒の2値のまま)
     { const dpv = cv.width / Math.max(1, vw); gl!.uniform4f(pu.car, carOn ? 1 : 0, carCd, carDev, 0); gl!.uniform4f(pu.carL, carLX * dpv, (vh - carLY) * dpv, CARP.bgR * Math.max(vw, vh) * dpv, CARP.bgK); gl!.uniform4f(pu.carW, carWX * dpv, (vh - carWY) * dpv, carWR * dpv, carOn && carWR >= 0 ? 1 : 0); }
@@ -7742,6 +7856,7 @@ export function mountMorph(root: HTMLElement) {
     focus(n: number) {
       focus = n;
     },
+    kpp: KPP, // 確認用: クライン(模様の版)の数値
     rgp: RGP, // 確認用: 4次元の輪(切り口)の数値
     typ: TYP, // 確認用: 字(?type=mix)の数値
     clp: CLP, // 確認用: 機材(線の磨き)の置き方と線の数値
