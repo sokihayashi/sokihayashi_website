@@ -90,6 +90,7 @@ uniform vec3 uKl;            // 48: a の倍率の対数(大きさ, 角度)と�
 uniform float uKOld;         // 1 = 以前の球(?klein=sphere)/ 0 = 粒で潜る版(?klein=old)/ 2 = 模様の版(既定。粒は描かず KP_FS が描く)
 uniform highp sampler2D uGask; // 48: アポロニウスの網の輪(毎コマ JS が作る)。輪ごとに2画素: (中心 x, y, 半径, 半分の太さ) と (弧の始まり, 弧の長さ(角度), 受け持つ粒の始まり, 粒の数)
 uniform vec4 uGaskN;         // (輪の数, 粒の総数, -, -)
+uniform vec4 uGkF;           // 網(割れる円 2026-11-30): 指の下の円が割れている段の数(0〜3。−1 = 以前の反応 ?gask=prev)/ タップした円の段の数 / タップした所の いまの画面の位置(x, y)
 uniform highp sampler2D uFrm; // LP: 情報の面の枠線。線分ごとに2画素: (x0, y0, x1, y1) と (受け持つ粒の始まり, 粒の数, -, -)。座標は送りきった時の画面
 uniform vec4 uFrmN;           // LP: (線分の数, 粒の総数, 送りの進み 0..1, まだ送っていない分の縦のずれ px)
 uniform float uObjOn;        // 48: 機材の立体のデータが届いているか
@@ -3297,17 +3298,46 @@ vec2 gkInv(vec4 M0, vec4 M1, bool f, vec2 u){ vec2 z = gcd(gcm(M1.zw, u) - M0.zw
 vec2 gkScr(vec2 w, float Z, vec2 ro){ vec2 zt = gcm(gcd(w - GKP, w - GKQ), ro) * Z; return uView * 0.5 + vec2(zt.x, -zt.y); }
 vec2 gkW(vec2 s, float Z, vec2 ro){ vec2 zt = gcd(vec2(s.x - uView.x * 0.5, uView.y * 0.5 - s.y) / Z, ro); return gcd(GKP - gcm(zt, GKQ), vec2(1.0, 0.0) - zt); }
 // 1つの場所を折りたたみ、その場所を含む穴の縁(画面の上の点・縁の向き・円の大きさ・内への尺度)を返す
-float gkHole(vec2 s, float Z, vec2 ro, out vec2 nf, out vec2 nrm, out vec2 S0, out vec2 tg, out float Ln, out vec4 M0, out vec4 M1, out bool f){
+// 2026-11-30(本人「4次元以降がただ歪むだけ」): 指の跡で輪が曲がるのをやめ、**指の下の円(穴)が割れる**。
+// 穴に行き着いた時、指(またはタップした所)が同じ穴の中にあれば、穴の縁で もう一度 鏡に写して(円なら反転、直線なら折り返し)折りたたみを続ける。
+// 穴の中に、網の写しが生まれる(空いていた白い円の中に、次の段の円が詰まる)。置いたままにすると、指の下の 写しの中の穴が さらに割れる(3段まで)。
+// 粒の 7割が 中の円へ移り、3割は もとの縁に残る(もとの円も見える)。段の数は なめらかに増え、粒ごとに ずれて移る(hA)。
+float gkHole(vec2 s, float Z, vec2 ro, float hA, out vec2 nf, out vec2 nrm, out vec2 S0, out vec2 tg, out float Ln, out vec4 M0, out vec4 M1, out bool f){
   vec2 w = gkW(s, Z, ro);
+  float lf = max(uGkF.x, 0.0), lt = max(uGkF.y, 0.0), lv = 0.0;
+  vec2 wf = gkW(uFing.xy, Z, ro), wt = gkW(uGkF.zw, Z, ro);
   M0 = vec4(1.0, 0.0, 0.0, 0.0); M1 = vec4(0.0, 0.0, 1.0, 0.0); f = false; int kind = 2;
-  for (int i = 0; i < 30; i++) { // 折りたたむ(帯の繰り返し・左右と上下の鏡・双対の円の反転)。行き先は、円 |w| = 1 の内(穴)か、帯の外(直線の縁)
-    if (abs(w.x) > 1.0) { kind = 1; break; }
+  for (int i = 0; i < 38; i++) { // 折りたたむ(帯の繰り返し・左右と上下の鏡・双対の円の反転)。行き先は、円 |w| = 1 の内(穴)か、帯の外(直線の縁)
+    if (abs(w.x) > 1.0) {
+      float sg = w.x < 0.0 ? -1.0 : 1.0;
+      bool cf = lf - lv > 0.0 && wf.x * sg > 1.0, ct = lt - lv > 0.0 && wt.x * sg > 1.0;
+      float hl = fract(hA * (3.7 + 5.3 * lv));
+      if ((cf || ct) && hl < 0.7 * clamp(max(cf ? lf : 0.0, ct ? lt : 0.0) - lv, 0.0, 1.0)) { // 割れる: 直線の縁で折り返して、続ける
+        w.x = 2.0 * sg - w.x; wf.x = 2.0 * sg - wf.x; wt.x = 2.0 * sg - wt.x;
+        gkPush(vec2(-1.0, 0.0), vec2(2.0 * sg, 0.0), vec2(0.0), vec2(1.0, 0.0), true, M0, M1, f);
+        if (!cf) lf = 0.0; if (!ct) lt = 0.0; lv += 1.0; continue;
+      }
+      kind = 1; break;
+    }
     float n = floor((w.y + 1.0) * 0.5);
-    if (n != 0.0) { w.y -= 2.0 * n; gkPush(vec2(1.0, 0.0), vec2(0.0, -2.0 * n), vec2(0.0), vec2(1.0, 0.0), false, M0, M1, f); }
-    if (w.x < 0.0) { w.x = -w.x; gkPush(vec2(-1.0, 0.0), vec2(0.0), vec2(0.0), vec2(1.0, 0.0), true, M0, M1, f); }
-    if (w.y < 0.0) { w.y = -w.y; gkPush(vec2(1.0, 0.0), vec2(0.0), vec2(0.0), vec2(1.0, 0.0), true, M0, M1, f); }
+    if (n != 0.0) { w.y -= 2.0 * n; wf.y -= 2.0 * n; wt.y -= 2.0 * n; gkPush(vec2(1.0, 0.0), vec2(0.0, -2.0 * n), vec2(0.0), vec2(1.0, 0.0), false, M0, M1, f); }
+    if (w.x < 0.0) { w.x = -w.x; wf.x = -wf.x; wt.x = -wt.x; gkPush(vec2(-1.0, 0.0), vec2(0.0), vec2(0.0), vec2(1.0, 0.0), true, M0, M1, f); }
+    if (w.y < 0.0) { w.y = -w.y; wf.y = -wf.y; wt.y = -wt.y; gkPush(vec2(1.0, 0.0), vec2(0.0), vec2(0.0), vec2(1.0, 0.0), true, M0, M1, f); }
     vec2 dv = w - vec2(1.0); float r2 = dot(dv, dv);
-    if (r2 < 1.0) { w = vec2(1.0) + dv / r2; gkPush(vec2(1.0, 1.0), vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(-1.0, 1.0), true, M0, M1, f); continue; }
+    if (r2 < 1.0) {
+      w = vec2(1.0) + dv / r2;
+      vec2 df = wf - vec2(1.0), dt2 = wt - vec2(1.0); wf = vec2(1.0) + df / max(dot(df, df), 1e-12); wt = vec2(1.0) + dt2 / max(dot(dt2, dt2), 1e-12);
+      gkPush(vec2(1.0, 1.0), vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(-1.0, 1.0), true, M0, M1, f); continue;
+    }
+    {
+      bool cf = lf - lv > 0.0 && dot(wf, wf) < 1.0, ct = lt - lv > 0.0 && dot(wt, wt) < 1.0;
+      float hl = fract(hA * (3.7 + 5.3 * lv));
+      if ((cf || ct) && hl < 0.7 * clamp(max(cf ? lf : 0.0, ct ? lt : 0.0) - lv, 0.0, 1.0)) { // 割れる: 円の縁で反転して、続ける
+        w = w / max(dot(w, w), 1e-12); wf = wf / max(dot(wf, wf), 1e-12); wt = wt / max(dot(wt, wt), 1e-12);
+        gkPush(vec2(0.0), vec2(1.0, 0.0), vec2(1.0, 0.0), vec2(0.0), true, M0, M1, f);
+        if (!cf) lf = 0.0; if (!ct) lt = 0.0; lv += 1.0; continue;
+      }
+    }
     kind = 0; break;
   }
   if (kind == 2) { nf = w; nrm = vec2(1.0, 0.0); S0 = s; tg = vec2(1.0, 0.0); Ln = 1.0; return -1.0; }
@@ -3338,7 +3368,7 @@ DP dGaskDive(float t){
   for (int tr = 0; tr < 3; tr++) {
     vec2 sb = (vec2(hsh(uint(gI) * 7U + uint(k) * 131U + uint(tr) * 977U), hsh(uint(gI) * 11U + uint(k) * 197U + uint(tr) * 613U)) * 1.1 - 0.05) * uView;
     vec2 s = uView * 0.5 + (sb - uView * 0.5) * grow;
-    Rs = gkHole(s, Z, ro, nf, nrm, S0, tg, Ln, M0, M1, f);
+    Rs = gkHole(s, Z, ro, hsh(uint(gI) * 53U + uint(k) * 3U), nf, nrm, S0, tg, Ln, M0, M1, f);
     float Rb = Rs / grow; // 生まれた時の大きさ
     if (Rs > 0.0 && hsh(uint(gI) * 23U + uint(k) * 31U + uint(tr) * 7U) < min(1.0, 28.0 / max(Rb, 1.0))) break;
   }
@@ -3831,7 +3861,7 @@ O sDev(){
     if (tt < 63.85 + rk * 1.5 + dvA2 * 0.15) { A.hs = vec2(0.0); B.hs = vec2(0.0); } // 2026-11-29: 大きな円は切った瞬間から出す(72秒が真っ白、との監査)。以前 64 + rk·2.2
     push = 0.0; wk = 0.0; wr = 130.0;
   }
-  else if (tt < 76.0) { A = dGask(tt); B = A; push = 0.0; wk = 0.35; wr = 150.0; } // 指の跡では、輪が ゆるく曲がる(切れない程度)
+  else if (tt < 76.0) { A = dGask(tt); B = A; push = 0.0; wk = uGkF.x < -0.5 || uGaskN.x > -0.5 ? 0.35 : 0.0; wr = 150.0; } // 2026-11-30: 指の跡で輪が曲がるのは やめた(指の下の円が割れる。gkHole)。?gask=prev と ?gask=old では 以前のまま ゆるく曲がる
   else if (tt < 79.0) { A = dGask(tt); B = dKSphere(tt); b = step(76.0, tt); push = 0.0; wk = 0.9 * b; wr = 140.0; } // 2026-11-28(監査: 網の帯と球の流れが重なって乱れた): 網 → 球は、刷りが黒へ戻る 84秒で切る
   else if (tt < 91.0) { A = dKSphere(tt); B = A; push = 0.0; wk = 0.8; wr = 130.0; }
   else { A = dKSphere(tt); B = dLine(); b = dsm(91.0 + q * 1.8, 93.5 + q * 1.8, tt); push = 0.35 * b; wk = 0.8 * (1.0 - b) + b; } // 描いた順に、線が描き直される(描き直された墨の線は、はじめと同じく指で押し分けられる)
@@ -6391,6 +6421,9 @@ export function mountMorph(root: HTMLElement) {
   const kmArr = new Float32Array(32);
   let kOff: Cx = [0, 0], kFlowS = 0, kFlowV = 0.16;
   // 2026-11-30 クライン(模様の版。既定): 画素ごとに群のタイルを求めて白黒に塗る(KP_FS)。?klein=old で 粒で潜る版、?klein=sphere で球
+  const GASK_PREV = new URLSearchParams(location.search).get('gask') === 'prev'; // 確認用: 網の 指への反応を 2026-11-30 の入れ替えの前に(指の跡で輪が曲がる)。?gask=old は それより前の 流れ込む網
+  const uGkFL = U('uGkF');
+  let gkCrk = 0, gkTapS: [number, number, number, number] | null = null;
   const GAL_OLD = new URLSearchParams(location.search).get('gal') === 'old'; // 確認用: 銀河を 以前の粒の もや で
   // 確認用(window.__morph.glp): 銀河(線の版)の置き方。roll = 画面の中での傾き(rad)、k = 大きさ、ox・oy = ずれ(画面に対する割合)。P = 縦長、L = 横長
   const GLP = { rollP: -0.42, kP: 1.12, oxP: 0.03, oyP: -0.04, rollL: -1.22, kL: 0.5, oxL: 0.02, oyL: 0.0 };
@@ -6969,7 +7002,7 @@ export function mountMorph(root: HTMLElement) {
     if (!drawing) return;
     drawing = false;
     // 機材の場面: 押してすぐ離した(タップ)なら、次の機材へ(長押しは分解図、なぞるは回す。押した瞬間に替えると、長押しでも替わってしまう)
-    if (devOn && e?.type === 'pointerup' && strayed < 8 && now - downT < 0.35) { const dl = devLoop(devT)[0]; if (dl >= 34.5 && dl < 39.6) carGo(ptX, ptY); if (dl >= 43.0 && dl < 54.0) cutBT += Math.PI / 2; if (KLEIN_PAT && dl >= 84 && dl < 99.5) { kpTapX = ptX / Math.max(1, vw); kpTapY = ptY / Math.max(1, vh); kpFlip = 1 - kpFlip; } } // 4次元の輪: タップで、切る向きが 90度 跳ぶ
+    if (devOn && e?.type === 'pointerup' && strayed < 8 && now - downT < 0.35) { const dl = devLoop(devT)[0]; if (dl >= 34.5 && dl < 39.6) carGo(ptX, ptY); if (dl >= 43.0 && dl < 54.0) cutBT += Math.PI / 2; if (!GASK_OLD && !GASK_PREV && dl >= 72 && dl < 83.6) gkTapS = [ptX, ptY, gkD, now]; if (KLEIN_PAT && dl >= 84 && dl < 99.5) { kpTapX = ptX / Math.max(1, vw); kpTapY = ptY / Math.max(1, vh); kpFlip = 1 - kpFlip; } } // 4次元の輪: タップで、切る向きが 90度 跳ぶ
     stroke = false;
     idle = 0.9;
     // 描かずに押しただけなら、そこの作品をひらく。
@@ -7469,6 +7502,19 @@ export function mountMorph(root: HTMLElement) {
         gkD += (gkSpd * gkE * dt) / GKLN_JS;
         gkPh = gkD % 1; if (gkPh < 0) gkPh += 1;
         gl!.uniform4f(uGaskN, -1, gkD, gkPh, gkSpd * gkE);
+        // 割れる円: 指・マウスを置いている間、下の円が 1秒に 1.5段ずつ 割れていく(3段まで)。離すと 0.35秒で閉じる。タップした円は 2段まで割れ、網と一緒に 手前へ流れてくる(4秒ほど)
+        {
+          const live = dtl >= 72 && dtl < 83.6 && !TYPE_MODE && !tyForm;
+          if (live && fingOn > 0.5) gkCrk = Math.min(3, gkCrk + dt * 1.5); else gkCrk *= Math.exp(-dt / 0.35);
+          let tl = 0, tx = -1e4, ty = -1e4;
+          if (gkTapS && live) {
+            const age = now - gkTapS[3], g = Math.exp(GKLN_JS * (gkD - gkTapS[2]));
+            tx = vw / 2 + (gkTapS[0] - vw / 2) * g; ty = vh / 2 + (gkTapS[1] - vh / 2) * g;
+            tl = Math.min(2.2, age * 5) * (1 - sstep(3, 4.2, age));
+            if (age > 4.2 || age < 0) gkTapS = null;
+          } else gkTapS = null;
+          gl!.uniform4f(uGkFL, GASK_PREV ? -1 : live ? gkCrk : 0, GASK_PREV ? 0 : tl, tx, ty);
+        }
         // 字(?type=mix): 穴1つに1字。出は 82.8秒から 字が縁へ戻り、円だけの網になってから切る
         if (tfU) {
           if (tyForm && TYP.gkOn) {
