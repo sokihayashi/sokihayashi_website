@@ -5971,10 +5971,20 @@ export function mountMorph(root: HTMLElement) {
   const cellCv = document.createElement('canvas');
   cellCv.width = cellCv.height = CELL;
   const cellCtx = cellCv.getContext('2d')!;
+  // 軽量化(2026-11-30): 展開の流れ(/lab/morph-3d/ の既定)では、最初の絵までに要るのは 帯に出る はじめの作品の写真だけ(作品は 0 番から順に帯に出る。展開が始まるまでに出るのは 6つほど)。
+  // はじめの 10枚の写真と その奥行き(帯の写真の浮き彫りに使う)だけ すぐ取りに行き、残りの写真・奥行きと 背景(展開では使わない。作品をひらけないので)は、はじめの分が届いて 絵が出た後に、1つずつ順に取りに行く。
+  // ほかの版(/lab/morph/、/lab/morph-sharp/、?only=、?flow=parts)と ?img=all では、前のとおり 全部を すぐ取りに行く
+  const imgQs = new URLSearchParams(location.search);
+  const IMG_LATER = root.dataset.set === '3d' && !(parseInt(imgQs.get('only') ?? '', 10) >= 0) && imgQs.get('flow') !== 'parts' && imgQs.get('img') !== 'all';
+  const IMG_FIRST = 10;
+  const imgLaterA: (() => void)[] = [], imgLaterB: (() => void)[] = [];
+  let imgFirstLeft = IMG_LATER ? Math.min(nW, IMG_FIRST) : 0;
   works.slice(0, nW).forEach((a, k) => {
     const im = new Image();
     im.decoding = 'async';
+    if (IMG_LATER && k < IMG_FIRST) im.onerror = () => { imgFirstLeft--; };
     im.onload = () => {
+      if (IMG_LATER && k < IMG_FIRST) imgFirstLeft--;
       if (dead) return;
       asp[k] = im.naturalWidth / im.naturalHeight;
       score[k] = vivid(im);
@@ -5985,11 +5995,16 @@ export function mountMorph(root: HTMLElement) {
       gl.useProgram(prog);
       gl.uniform1fv(u.asp, asp);
     };
-    im.src = a.dataset.src || '';
-    // 奥行き(平面の作品は、平らのまま)
+    if (IMG_LATER && k >= IMG_FIRST) imgLaterA.push(() => { im.src = a.dataset.src || ''; });
+    else im.src = a.dataset.src || '';
+    // 奥行き(平面の作品は、平らのまま)。part: 0 = 奥行きと背景(前のとおり)/ 1 = 奥行きだけ / 2 = 背景だけ
+    const depthGo = (part: number) => {
     if (a.dataset.depth && a.dataset.flat === undefined) {
+      if (part !== 2) {
       const dm = new Image();
+      if (part === 1) dm.onerror = () => { imgFirstLeft--; };
       dm.onload = () => {
+        if (part === 1) imgFirstLeft--;
         if (dead) return;
         const c2 = document.createElement('canvas');
         c2.width = c2.height = CELL;
@@ -6000,8 +6015,10 @@ export function mountMorph(root: HTMLElement) {
         gl.bindTexture(gl.TEXTURE_2D, datlas);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, (k % ACOLS) * CELL, Math.floor(k / ACOLS) * CELL, gl.RGBA, gl.UNSIGNED_BYTE, c2);
       };
+      if (part === 1) imgFirstLeft++;
       dm.src = a.dataset.depth;
-      if (a.dataset.bg) {
+      }
+      if (part !== 1 && a.dataset.bg) {
         const bm = new Image();
         bm.onload = () => {
           if (dead) return;
@@ -6015,7 +6032,22 @@ export function mountMorph(root: HTMLElement) {
         bm.src = a.dataset.bg;
       }
     }
+    };
+    // 帯の写真は、奥行きを使って 浮き彫りに照らされる。はじめの 10枚は 奥行きも すぐ読む(背景は 作品をひらいた時だけ使うので 後で)
+    if (!IMG_LATER) depthGo(0);
+    else if (k < IMG_FIRST) { depthGo(1); imgLaterB.push(() => depthGo(2)); }
+    else imgLaterB.push(() => depthGo(0));
   });
+  // 後回しにした分を、1つずつ順に(70ms おき)取りに行く。始めるのは tick から(はじめの 10枚が届き、粒を 2コマ描いた後)
+  let imgLaterOn = false, imgDrawn = 0;
+  const imgLaterGo = () => {
+    imgLaterOn = true;
+    const q = [...imgLaterA, ...imgLaterB];
+    imgLaterA.length = imgLaterB.length = 0;
+    let i = 0;
+    const next = () => { if (dead || i >= q.length) return; q[i++](); setTimeout(next, 70); };
+    next();
+  };
   gl.uniform1fv(u.asp, asp);
 
   // 描く先: いったん別の面に描いてから、画面へ写す(残像を残すため。ふちを なめらかにするため)。
@@ -7973,6 +8005,7 @@ export function mountMorph(root: HTMLElement) {
       gl!.enable(gl!.DEPTH_TEST);
       gl!.enable(gl!.BLEND);
       gl!.drawArraysInstanced(gl!.TRIANGLE_STRIP, 0, 4, TILES);
+      if (IMG_LATER && !imgLaterOn && ++imgDrawn >= 2 && (imgFirstLeft <= 0 || imgDrawn > 240)) imgLaterGo(); // 軽量化: 後回しにした画像を、ここから取りに行く(はじめの 10枚が届かなくても、240コマ後には始める)
     }
     // 3) 残像用に取っておき、画面へ写す
     gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, drawFbo);
