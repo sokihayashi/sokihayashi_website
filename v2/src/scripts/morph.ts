@@ -91,7 +91,7 @@ uniform float uObjOn;        // 48: 機材の立体のデータが届いてい�
 uniform vec3 uPrint;         // 48: 綿毛が飛ぶ瞬間の太陽の位置と時刻(影が紙に焼きつく)
 uniform vec3 uSun;           // 48: 太陽の位置(画面の座標。触っている間は指、離すと空をめぐる)と、指で動かしている度合い
 uniform float uFlat;         // 確認用(?flat=1): 立体の間も真上から、寄って見る(グラフィックとしての見え方の比較)
-uniform float uCarOld;       // 確認用(?car=old): 機材の場面を、2026-11-30 の作り直しの前の見え方(稜線の粒)に戻す
+uniform float uCarOld;       // 1 = 機材の場面を、2026-11-30 の作り直しの前の見え方(稜線の粒)で描く。既定。0 は升目の版(?car=dither)
 uniform highp sampler2D uObjB; // 機材(作り直し): 次の立体の面の点(xyz)と、向き(2つの角度を1つの数に詰めたもの)
 uniform vec4 uCarL;          // 機材(作り直し): 光源(画面の座標 x, y / 面からの高さ px / 光が届く半径 px)
 uniform vec4 uCarV;          // 機材(作り直し): 置き方(画面の中での傾き rad / 横のずれ px / 縦のずれ px / 奥行きの縮尺 px)
@@ -3067,7 +3067,7 @@ DP dObjOld(float t, float kt, float th4){
   s1 = mix(s0, s1, dk);
   return dSeg(s0, s1, mix(mix(0.35, 0.6, fr), 0.85, 1.0 - sh) * step(0.001, dk), cl * (1.0 + 1.2 * (1.0 - dk) * step(0.001, dk)), 1.0);
 }
-// ---- 機材の作り直し(2026-11-30)。以前の見え方(稜線の粒)は dObjOld に残してある(?car=old)。
+// ---- 機材の作り直し(2026-11-30)。以前の見え方(稜線の粒)は dObjOld(同じ日に既定へ戻した。この升目の版は ?car=dither の時だけ)。
 // 本人「3Dのやつスキャンだからっていうのも相まって線が荒れてるのよ。それを表現に見せる工夫が欲しい」「粒子表現が多いからパターンとして」
 // 「示唆していないから動かさなくても強さがある必要がある」。総点検: 黒の中央に高さ2割の物が浮くだけで、絵が画面の端に触れない。
 // 作り: 粒は すべて「面の点」になり、機材の面を すき間なく敷く(不透明の四角。奥行きで重なる)。粒の色は絵の色ではなく、
@@ -5536,7 +5536,9 @@ export function mountMorph(root: HTMLElement) {
   let chlA = CHL[0], chlB = CHL[0], chlX = 1, chlI = 0, chlAt = 0, chlR = 0, chlW = 0;
   const TUNE = CHL.slice().sort((a, b) => a[0] + a[1] - (b[0] + b[1])); // 調律の並び: 粗い模様 → 細かい模様
   let tuneOn = false, tuneMu = 0;
-  const CAR_OLD = new URLSearchParams(location.search).get('car') === 'old'; // 確認用: 機材の場面を、作り直しの前の見え方(稜線の粒)で見る
+  // 2026-11-30 本人: 升目(配列ディザ)の版は「使えない」(線をやめる意味ではなく、線を磨く案を探していた)。既定は、作り直しの前の線の版(稜線の粒)に戻す。
+  // 升目の版は消さずに ?car=dither の時だけ出す(その時だけ: 回る量 4割、入れ替え 1.5秒・斜めの帯、グレアなし、帯ごとの半回転)。?car=old は既定と同じ
+  const CAR_OLD = new URLSearchParams(location.search).get('car') !== 'dither';
   const GRASS_OLD = new URLSearchParams(location.search).get('grass') === 'old'; // 確認用: 芽(毛)の場面を、作り直しの前の見え方で見る
   const FLAT = new URLSearchParams(location.search).get('flat') === '1'; // 確認用
   const chlTo = (m: number[]) => {
