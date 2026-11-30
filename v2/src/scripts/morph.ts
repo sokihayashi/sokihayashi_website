@@ -5933,7 +5933,8 @@ export function mountMorph(root: HTMLElement) {
   const TRN = 10, trX = new Float32Array(TRN * 4), trT = new Float64Array(TRN).fill(-99), trA = new Float32Array(TRN).fill(99), trO = new Float32Array(TRN * 4);
   let trI = 0, trLast = 0, trPX = 0, trPY = 0, fingX = 0, fingY = 0, fingOn = 0, sunX = -1, sunY = -1, prX = 0, prY = 0, prT = 0, glareK = 0;
   let penVX = 0, penVY = 0, penV = 0, lastPX = 0, lastPY = 0, sndV = 0;
-  const sndKind = (d: number) => (d < 2.2 || d >= 99 ? 1 : d < 9.5 ? 2 : d < 17.5 ? 3 : 0); // なぞりの音の種類(1 ペン / 2 墨 / 3 板 / 0 なし)
+  // なぞりの音の種類(1 ペン / 2 墨 / 3 板 / 4 焼けた紙 / 5 毛 / 6 植物 / 7 機材 / 8 4次元 / 9 管 / 10 銀河 / 11 網 / 12 クライン)。2026-11-30: 17.5秒より後の場面にも音(以前は 0 = なし)。境目は、絵が切り替わる時刻(sfx.ts は、種類が1つ進んだ瞬間に、その場面の出来事の音を1回鳴らす)
+  const sndKind = (d: number) => (d < 2.2 || d >= 99 ? 1 : d < 9.5 ? 2 : d < 17.5 ? 3 : d < 19.8 ? 4 : d < 27.5 ? 5 : d < 36 || (!objReady && d < 42.5) ? 6 : d < 43 ? 7 : d < 54 ? 8 : d < 61.5 ? 9 : d < 72 ? 10 : d < 84 ? 11 : 12);
   // 場面の変わり目(反転と明るさの山)
   // 場面の変わり目の反転は、次元の境目の3回だけ(2026-11-28 本人「反映して」。3つの AI: 同じ強さの反転が多すぎる)。以前: [17.5, 34.5, 39.5, 60, 72, 84, 96]
   const DEV_CUTS = [17.5, 39.5, 72];
@@ -6502,7 +6503,7 @@ export function mountMorph(root: HTMLElement) {
       waitMove = true;
     } else if (devCanDraw()) begin(penX, penY);
     if (devOn) tapFx(ptX, ptY);
-    if (devOn) sfx.tap(sndKind(devLoop(devT)[0]), ptX / Math.max(1, vw), chlB); // 展開の紙の間: 紙を叩く音・板を弾く音
+    if (devOn) sfx.tap(sndKind(devLoop(devT)[0]), ptX / Math.max(1, vw), chlB, ptY / Math.max(1, vh)); // 展開の間: その場面の物を叩く・弾く音(紙・板・焼けた紙・毛 … クライン)
     else sfx.pluck(K / SEG);
     try {
       root.setPointerCapture(e.pointerId);
@@ -6851,7 +6852,7 @@ export function mountMorph(root: HTMLElement) {
       if (devOn) {
         const spd = Math.hypot(penVX, penVY) / Math.max(dt, 1e-3);
         sndV += (Math.min(1, spd / 1800) - sndV) * (1 - Math.exp(-dt / 0.045));
-        sfx.rub(sndKind(dtl), drawing, sndV, ptX / Math.max(1, vw), spd > 1 ? penVY / Math.hypot(penVX, penVY) : 0, chlB);
+        sfx.rub(sndKind(dtl), drawing, sndV, ptX / Math.max(1, vw), spd > 1 ? penVY / Math.hypot(penVX, penVY) : 0, chlB, [carMorph ? 1 : 0, gkD, kFlowS, rot4[0], rot4[1], rot4[2], ptY / Math.max(1, vh)]); // 末尾の配列: 場面の状態(機材の入れ替わり・網の深さ・クラインの深さ・4次元の向き・指の縦)。ひとりでに起きる出来事の音に使う
       }
       // 紙の鳴り方
       if (devOn && dtl >= 9.5 && dtl < 17.0) {
