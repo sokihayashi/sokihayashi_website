@@ -101,6 +101,10 @@ uniform vec4 uCarE;          // 機材(作り直し): 升の大きさ(CSS px)/ �
 uniform vec4 uCarS;          // 機材(作り直し): 面の点の半分の大きさ(いま, 次。立体の単位 × 縮尺で px)/ 地の明るさ / 光の強さ
 uniform highp sampler2D uObjEA; // 機材(線の磨き 2026-11-30): 稜線の序列(x = いまの立体, y = 次の立体。0.5 以上 = 折れ目・部品の境 / 0.12〜0.5 = スキャンのしわ / それ未満 = 孤立した破片)
 uniform vec4 uLn;            // 機材(線の磨き): 効かせるか / 線の太さの基準(px)/ 指のまわりで細部が現れる半径(px)/ 入れ替えの波が届く距離(px)
+uniform float uRingOld;      // 1 = 4次元の輪を、2026-11-30 の作り直しの前の見え方(d4DTiger)で(?ring=old)
+uniform vec4 uCut4;          // 4次元の輪(切り口): 切る面の位置(4つめの軸の向きへ)/ 切る向き(x–w の面の角)/ 切る向き(y–w の面の角)/ 切る向き(z–w の面の角)
+uniform vec4 uCut4V;         // 4次元の輪(切り口): 大きさ(px / 単位)/ 見下ろす角 / 画面の中での傾き / 横を向く角
+uniform vec4 uCut4O;         // 4次元の輪(切り口): 画面の中の ずれ(px。x, y)/ - / -
 uniform vec4 uLn2;           // 機材(線の磨き): 面の点の半径(いま, 次。立体の単位)/ 奥行きの縮尺 / しわの線の太さの倍率
 uniform float uJoinOld;      // 確認用(?join=old): 毛 → 植物のつなぎを、2026-11-30 の作り直しの前(粒が まっすぐ飛ぶ)に戻す
 uniform float uGrassOld;     // 確認用(?grass=old): 芽の場面を、2026-11-30 の作り直しの前の見え方に戻す
@@ -2513,7 +2517,88 @@ DP d4DTiger(float t){
   float qs = 0.022 * Sg; // 面は隙間なく(1粒の受け持つ面積の 2倍ほどを覆う)
   return dDot(P, vec2(lost ? 0.0 : qs * (wht ? 1.0 : 1.2)), 0.0, fillC);
 }
-DP d4D(float t){ if (uRing4 > 0.5) return d4DRing(t); if (uLab4 > 0.5) return d4DLab(t); return d4DTiger(t); } // (構造体の三項演算子は使えない)
+// ---- 4次元の輪の作り直し(2026-11-30 本人「4次元以降がただ歪むだけっていうのが多いのでこれも入れ替え必要」。止め絵の採点: 真ん中で形が変わるだけ・四辺に触れない・白い面に すき間)。
+// 以前の版は d4DTiger(?ring=old)。物(4次元のトーラス)と刷りの決まり(白黒 = 2つめの円の こちら側 / 向こう側、線 = 管の格子)は同じ。変えたのは:
+//   切り方 = JS が決める(uCut4)。指・マウスの位置が、切る面の位置(横)と傾き(縦)になる。動かすと、輪が太り・2つに分かれ・つながり・かご形になる(回す・歪ませる のをやめた)。
+//            タップ = 切る向きが 90度 跳ぶ。触らない間は、切る位置が ひとりでに行き来し、切る向きが ゆっくり傾いていく。
+//   構図 = 管の場面のように寄る(uCut4V.x。以前の 2倍ほど)。輪が辺で切れ、穴が見える。
+//   面 = 四角を大きくして すき間をなくす。格子の線・縁の線は、寄った分だけ長く。外の輪郭と穴の縁は、仕上げ(carOut)が太い白でなぞる。
+DP d4DCut(float t){
+  vec2 c = uView * 0.5 + uCut4O.xy;
+  mat4 Rm = r4(uCut4.y, 0, 3) * r4(uCut4.z, 1, 3) * r4(uCut4.w, 2, 3);
+  vec4 e1 = Rm * vec4(1.0, 0.0, 0.0, 0.0), e2 = Rm * vec4(0.0, 1.0, 0.0, 0.0), e3 = Rm * vec4(0.0, 0.0, 1.0, 0.0), e4 = Rm * vec4(0.0, 0.0, 0.0, 1.0);
+  vec4 O = e4 * uCut4.x;
+  float u1 = hsh(uint(gI) * 3U + 1U), u2 = hsh(uint(gI) * 7U + 5U), u3 = hsh(uint(gI) * 11U + 9U);
+  float cz = 1.0 - 2.0 * u2, sz = sqrt(max(0.0, 1.0 - cz * cz)), ph = 6.2831853 * u3;
+  vec3 p = vec3(sz * cos(ph), sz * sin(ph), cz) * 2.0 * pow(u1, 0.333);
+  bool isLine = dvA1 < 0.34;
+  bool famT = hsh(uint(gI) * 53U + 7U) < 0.55;
+  bool famS = hsh(uint(gI) * 71U + 13U) < 0.09; // 白と黒の境(2つめの円の こちら側 / 向こう側 の境 = X.z = 0)をなぞる線。面の四角の段々が、境に出ていた
+  float ca = famT ? 3.14159265 * floor(hsh(uint(gI) * 61U + 3U) * 12.0) / 12.0 : 3.14159265 * floor(hsh(uint(gI) * 61U + 3U) * 8.0) / 8.0;
+  vec4 G;
+  for (int k = 0; k < 9; k++) {
+    vec4 X = O + p.x * e1 + p.y * e2 + p.z * e3;
+    float f1 = t4F(X, G);
+    vec3 gr = vec3(dot(G, e1), dot(G, e2), dot(G, e3));
+    vec3 st;
+    if (isLine) {
+      float rho = max(length(X.xy), 1e-4), sig = max(length(X.zw), 1e-4);
+      float f2; vec4 g4;
+      if (famS) { f2 = X.z; g4 = vec4(0.0, 0.0, 1.0, 0.0); }
+      else if (famT) { vec4 gh = vec4(-sin(ca), cos(ca), 0.0, 0.0); f2 = dot(gh, X); g4 = gh; }
+      else { f2 = (sig - T4R2) * cos(ca) - (rho - T4R1) * sin(ca); g4 = vec4(-sin(ca) * X.xy / rho, cos(ca) * X.zw / sig); }
+      vec3 g2 = vec3(dot(g4, e1), dot(g4, e2), dot(g4, e3));
+      float a11 = dot(gr, gr), a12 = dot(gr, g2), a22 = dot(g2, g2), det = a11 * a22 - a12 * a12;
+      if (det < 1e-5) st = f1 * gr / max(a11, 0.08);
+      else { float l1 = (a22 * f1 - a12 * f2) / det, l2 = (-a12 * f1 + a11 * f2) / det; st = l1 * gr + l2 * g2; }
+    } else st = f1 * gr / max(dot(gr, gr), 0.08);
+    float L = length(st); if (L > 0.6) st *= 0.6 / L;
+    p -= st;
+  }
+  vec4 X = O + p.x * e1 + p.y * e2 + p.z * e3;
+  float f = t4F(X, G);
+  vec3 gr3 = vec3(dot(G, e1), dot(G, e2), dot(G, e3));
+  bool lost = abs(f) / max(length(gr3), 0.2) > 0.02;
+  float rho = max(length(X.xy), 1e-4), sig = max(length(X.zw), 1e-4);
+  vec3 g2L = vec3(0.0);
+  if (isLine) {
+    vec4 g4 = famS ? vec4(0.0, 0.0, 1.0, 0.0) : famT ? vec4(-sin(ca), cos(ca), 0.0, 0.0) : vec4(-sin(ca) * X.xy / rho, cos(ca) * X.zw / sig);
+    float f2 = famS ? X.z : famT ? dot(g4, X) : (sig - T4R2) * cos(ca) - (rho - T4R1) * sin(ca);
+    g2L = vec3(dot(g4, e1), dot(g4, e2), dot(g4, e3));
+    lost = lost || abs(f2) / max(length(g2L), 0.05) > 0.02 || dot(g2L, g2L) < 0.01;
+  }
+  // 見る向き: 斜め上から(穴が見える)。そのあと 画面の中で傾ける
+  float vp = uCut4V.y, vy = uCut4V.w, cr = cos(uCut4V.z), sr = sin(uCut4V.z);
+  vec3 q = vec3(p.x * cos(vy) + p.z * sin(vy), p.y, -p.x * sin(vy) + p.z * cos(vy));
+  q = vec3(q.x, q.y * cos(vp) - q.z * sin(vp), q.y * sin(vp) + q.z * cos(vp));
+  q.xy = vec2(q.x * cr - q.y * sr, q.x * sr + q.y * cr);
+  vec3 n3 = normalize(gr3 + 1e-5);
+  vec3 nv = vec3(n3.x * cos(vy) + n3.z * sin(vy), n3.y, -n3.x * sin(vy) + n3.z * cos(vy));
+  nv = vec3(nv.x, nv.y * cos(vp) - nv.z * sin(vp), nv.y * sin(vp) + nv.z * cos(vp));
+  nv.xy = vec2(nv.x * cr - nv.y * sr, nv.x * sr + nv.y * cr);
+  float Sg = uCut4V.x;
+  vec3 P = vec3(c + vec2(q.x, -q.y) * Sg, q.z * Sg);
+  bool wht = X.z > 0.0; // 白黒 = 2つめの円の こちら側 / 向こう側
+  vec3 fillC = wht ? D_PAPER : D_INK, lineC = wht ? D_INK : D_PAPER;
+  float lw = max(0.85, 0.0062 * Sg);
+  if (isLine) {
+    vec3 tg = cross(n3, g2L); tg = dot(tg, tg) > 1e-8 ? normalize(tg) : vec3(1.0, 0.0, 0.0);
+    vec3 tv = vec3(tg.x * cos(vy) + tg.z * sin(vy), tg.y, -tg.x * sin(vy) + tg.z * cos(vy));
+    tv = vec3(tv.x, tv.y * cos(vp) - tv.z * sin(vp), tv.y * sin(vp) + tv.z * cos(vp));
+    tv.xy = vec2(tv.x * cr - tv.y * sr, tv.x * sr + tv.y * cr);
+    vec3 tq = vec3(tv.x, -tv.y, tv.z) * 0.04 * Sg;
+    if (famS) return dSeg(P - tq + vec3(0.0, 0.0, 0.045 * Sg), P + tq + vec3(0.0, 0.0, 0.045 * Sg), lost ? 0.0 : lw * 1.5, D_PAPER, 1.0);
+    return dSeg(P - tq + vec3(0.0, 0.0, 0.035 * Sg), P + tq + vec3(0.0, 0.0, 0.035 * Sg), lost ? 0.0 : lw, lineC, 1.0);
+  }
+  if (abs(nv.z) < 0.2) { // 面の縁(横から見える所): 縁に沿う短い線
+    vec3 rt = normalize(cross(nv, vec3(0.0, 0.0, 1.0)) + vec3(1e-5, 0.0, 0.0));
+    vec3 rq = vec3(rt.x, -rt.y, 0.0) * 0.037 * Sg;
+    return dSeg(P - rq + vec3(0.0, 0.0, 0.024 * Sg), P + rq + vec3(0.0, 0.0, 0.024 * Sg), lost ? 0.0 : lw * 1.1, lineC, 1.0);
+  }
+  float qs = 0.033 * Sg * mix(0.4, 1.0, smoothstep(0.0, 0.07, abs(X.z))); // 面は すき間なく(以前は 0.022。白い面に黒い欠けが散った)。白と黒の境の近くは小さく(境の段々を小さく)
+  return dDot(P, vec2(lost ? 0.0 : qs * (wht ? 1.0 : 1.15)), 0.0, fillC);
+}
+DP d4D(float t){ if (uRing4 > 0.5) return d4DRing(t); if (uLab4 > 0.5) return d4DLab(t); if (uRingOld < 0.5) return d4DCut(t); return d4DTiger(t); } // (構造体の三項演算子は使えない)
 // ---- 4次元の輪を、管として描く(本人の参照: 格子の線を引いた管の結び目。黒い管に白い格子、白い管に黒い格子、模様の入った管)。
 // 7本のホップの輪は、どの2本も1回ずつ くぐり合う。管の面は不透明で、手前の管が奥の管を隠す。なぞって4次元で回すと、結び目が組み変わる。
 // 1本の管 = 面の小片 200×24 + 輪の線 48本 + 縦の線 8本。
@@ -4093,7 +4178,7 @@ float carV(vec2 fc, float paper){ // paper: 刷りの反転の拍(白い紙)。�
 // まわりの円(半径 uCarO.y)の中で「地でない」画素の割合を数え、割合が半分の所(= 境)を中心に、幅 uCarO.z の帯を白にする。
 // 割合で見るので、体の板の ふちの でこぼこ・体の中の小さな穴・細い線の にじみ では線が乱れない(境が 円の大きさで ならされる)。
 // (はじめは 8方向に体があるかを見て塗った。板の ふちの段々が そのまま輪郭の がたつきになった)
-uniform vec4 uCarO; // 出す度合い / 円の半径(実画素)/ 帯の半分の幅(割合の単位。0.5 で円いっぱい)/ -
+uniform vec4 uCarO; // 出す度合い / 円の半径(実画素)/ 帯の半分の幅(割合の単位。0.5 で円いっぱい)/ 光のにじみを控える度合い。4次元の輪の作り直しでも使う
 float lnLum(vec2 p){ return dot(texture(uImg, p / uRes).rgb, vec3(0.3333)); }
 float carOut(vec2 fc){
   const float TH = 0.022;
@@ -4159,7 +4244,7 @@ void main(){
       blr += dot(e, vec3(0.3333)) * sp; wr += sp;
     }
     bl /= 12.0; blr /= max(wr, vec3(1e-3));
-    bl *= 1.0 - 0.75 * uCarO.x; blr *= 1.0 - 0.75 * uCarO.x; // 機材(線の磨き): 線が太く多いので、にじみを控える(重なって白い塊になった)
+    bl *= 1.0 - uCarO.w * uCarO.x; blr *= 1.0 - uCarO.w * uCarO.x; // 機材(線の磨き): 線が太く多いので、にじみを控える(重なって白い塊になった)
     // にじみは、明るい所の「外側」にだけ出す(明るい所そのものの色、つまり写真の色は変えない)
     bl *= 1.0 - smoothstep(th - 0.1, th + 0.2, lum);
     // 2D(刷り): 黒が紙の上の墨のように少し浮き、ハイライトは紙の白で止まる。彩度をわずかに落とす。
@@ -4716,6 +4801,7 @@ export function mountMorph(root: HTMLElement) {
   for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
   gl.uniform1i(U('uObjEA'), 21);
   const uLnL = U('uLn'), uLn2L = U('uLn2'), puCarO = gl.getUniformLocation(post, 'uCarO');
+  const uRingOldL = U('uRingOld'), uCut4L = U('uCut4'), uCut4VL = U('uCut4V'), uCut4OL = U('uCut4O');
   // 線の版の切り替え: 既定 = 線の磨き(dObjLn)。?car=old = 磨く前の線の版(dObjOld)。?car=dither = 升目の版。磨いた版は 展開の流れ(morph-3d の既定)だけ
   const carQs = new URLSearchParams(location.search), CAR_LN = three && !(parseInt(carQs.get('only') ?? '', 10) >= 0) && carQs.get('flow') !== 'parts' && carQs.get('car') !== 'old' && carQs.get('car') !== 'dither';
   gl.activeTexture(gl.TEXTURE0);
@@ -5904,6 +5990,11 @@ export function mountMorph(root: HTMLElement) {
   const PLATE_FAM = (d: number): number[] => (d < 4.8 ? [0] : d < 9.5 ? [0] : d < 17.5 ? [0, 9] : d < 34.4 ? [0, 8, 9] : d < 42.5 ? [0, 9] : d < 56.5 ? [0] : d < 61.5 ? [9] : d < 72 ? [0] : d < 84 ? [9] : d < 99 ? [0] : [0]); // 管の間(55.5〜61.5)は反転: 白い紙に、黒い管と白い管
   let devObjN = 0;
   const RING4 = new URLSearchParams(location.search).get('ring4') === '1'; // 確認用: 4次元を以前のホップの輪で見る
+  // 4次元の輪の作り直し(2026-11-30)。?ring=old で以前の版。k: 大きさ(画面の短い辺に対する 1単位の px。縦長 / 横長。以前は 0.21)。pitch: 見下ろす角。roll: 画面の中での傾き。yaw: 横を向く角。
+  // wMax: 切る位置が行き来する幅(1.42 で物の外)。spd: 行き来の速さ(rad/秒)。tilt: 切る向きが傾いていく速さ(rad/秒)。outR・outW: 外の輪郭(機材と同じ仕組み)。halo: 光のにじみを控える度合い。exP・exL・exK: 出で遠ざかる先(縦長 / 横長)と、その時の大きさの割合
+  const RING_OLD = new URLSearchParams(location.search).get('ring') === 'old';
+  const RGP = { kP: 0.5, kL: 0.4, pitchP: 0.75, pitchL: 0.5, rollP: 0, rollL: 0, yaw: -0.35, oxP: 0, oyP: 0, oxL: 0, oyL: 0, wMax: 1.2, spd: 0.5, tilt: 0.085, outRP: 5, outRL: 7, outW: 0.17, halo: 0.4, exP: [0.45, 0.56], exL: [0.6, 0.72], exK: 0.3, w: -9, a: -9 }; // w・a: 確認用(-9 でなければ、切る位置・向きを その値に止める)
+  let cutPh = 0, cutW = 1.2, cutA = 0, cutB = 0, cutBT = 0, cutC = 0, ringPost = 0;
   const LAB4 = new URLSearchParams(location.search).get('lab4') === '1'; // 確認用: 4次元を 2026-11-28 の迷路で見る
   const HINT = new URLSearchParams(location.search).get('hint') === '1'; // 試し: 1周の終わりだけ、送りの帯に墨の上向きの印を書く
   const DEV_OBJ_ORDER = [6, 0, 1, 3, 4, 5, 7, 8, 9, 10, 11, 12]; // α7 IV から、並びの順に。MacBook(2)は外した(本人 2026-11-28「3Dオブジェクトの PC よくわからないかもね」)
@@ -6448,7 +6539,7 @@ export function mountMorph(root: HTMLElement) {
     if (!drawing) return;
     drawing = false;
     // 機材の場面: 押してすぐ離した(タップ)なら、次の機材へ(長押しは分解図、なぞるは回す。押した瞬間に替えると、長押しでも替わってしまう)
-    if (devOn && e?.type === 'pointerup' && strayed < 8 && now - downT < 0.35) { const dl = devLoop(devT)[0]; if (dl >= 34.5 && dl < 39.6) carGo(ptX, ptY); }
+    if (devOn && e?.type === 'pointerup' && strayed < 8 && now - downT < 0.35) { const dl = devLoop(devT)[0]; if (dl >= 34.5 && dl < 39.6) carGo(ptX, ptY); if (dl >= 43.0 && dl < 54.0) cutBT += Math.PI / 2; } // 4次元の輪: タップで、切る向きが 90度 跳ぶ
     stroke = false;
     idle = 0.9;
     // 描かずに押しただけなら、そこの作品をひらく。
@@ -6955,6 +7046,27 @@ export function mountMorph(root: HTMLElement) {
       gl!.uniform1f(u.ring4, RING4 ? 1 : 0);
       gl!.uniform1f(u.kOld, KLEIN_OLD ? 1 : 0);
       gl!.uniform1f(u.lab4, LAB4 ? 1 : 0);
+      // 4次元の輪(切り口): 切る面の位置と向き。触らない間は ひとりでに進む。指・マウスがある間は、その位置が 切る位置(横)と傾き(縦)
+      {
+        const port = vw < vh;
+        if (lastDevT < 43.0 && dtl >= 43.0) { cutPh = 0; cutBT = 0; cutB = 0; }
+        const tl4 = Math.max(0, dtl - 43.0);
+        if (dtl >= 43.0 && dtl < 54.0) cutPh += dt * RGP.spd * (1 - fingOn);
+        const wAuto = RGP.wMax * Math.cos(cutPh), aAuto = 0.12 + RGP.tilt * tl4;
+        const wF = (0.5 - fingX / Math.max(1, vw)) * 2.6, aF = 0.5 + (fingY / Math.max(1, vh) - 0.5) * 1.5;
+        cutW = RGP.w > -8 ? RGP.w : wAuto + (wF - wAuto) * fingOn;
+        cutA = RGP.a > -8 ? RGP.a : aAuto + (aF - aAuto) * fingOn;
+        cutB += (cutBT - cutB) * (1 - Math.exp(-dt / 0.11));
+        cutC = 0.05 * tl4;
+        gl!.uniform1f(uRingOldL, RING_OLD ? 1 : 0);
+        gl!.uniform4f(uCut4L, cutW, cutA, cutB, cutC);
+        // つなぎ目: 入り(43.0〜43.6秒)は 7割の大きさから寄る。出(53.2〜54.0秒)は、次の管が生えはじめる所(exP・exL。画面に対する位置)へ 小さく遠ざかる(以前は 画面いっぱいの輪から、離れた所の小さな結び目へ切れた)
+        const sm = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c); };
+        const eIn = 1 - sm((dtl - 43.0) / 0.6), eOut = sm((dtl - 53.2) / 0.8), ex = port ? RGP.exP : RGP.exL;
+        gl!.uniform4f(uCut4VL, Math.min(vw, vh) * (port ? RGP.kP : RGP.kL) * (1 - 0.28 * eIn * eIn) * (1 - (1 - RGP.exK) * eOut), port ? RGP.pitchP : RGP.pitchL, port ? RGP.rollP : RGP.rollL, RGP.yaw);
+        gl!.uniform4f(uCut4OL, ((port ? RGP.oxP : RGP.oxL) + (ex[0] - 0.5) * eOut) * vw, ((port ? RGP.oyP : RGP.oyL) + (ex[1] - 0.5) * eOut) * vh, 0, 0);
+        ringPost = !RING_OLD && !RING4 && !LAB4 && dtl >= 43.0 && dtl < 54.0 ? 1 : 0;
+      }
       gl!.uniform3f(u.hint, HINT && lpSec ? 1 : 0, window.innerHeight, Math.max(56, window.innerHeight * 0.08)); // 見えている画面の下端(ヒーローは画面の上端に固定。iPhone の下のバーの分を除く)と、送りの帯の高さ
       // 機材の場面: 移り・回す・分解図
       if (devOn) {
@@ -7154,7 +7266,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform1f(pu.cine, cine);
     gl!.uniform3f(pu.beat, beatK, beatPh, beatQ);
     gl!.uniform1f(pu.dark, darkV);
-    { const dpv = cv.width / Math.max(1, vw); gl!.uniform4f(puCarO, devOn ? lnPost * (1 - lpN) : 0, (vw < vh ? CLP.outRP : CLP.outRL) * dpv, CLP.outW, 0); }
+    { const dpv = cv.width / Math.max(1, vw); if (devOn && ringPost && !lnPost) gl!.uniform4f(puCarO, 1 - lpN, (vw < vh ? RGP.outRP : RGP.outRL) * dpv, RGP.outW, RGP.halo); else gl!.uniform4f(puCarO, devOn ? lnPost * (1 - lpN) : 0, (vw < vh ? CLP.outRP : CLP.outRL) * dpv, CLP.outW, 0.75); }
     gl!.uniform1f(pu.glare, carOn ? 0 : lnPost ? glareV * (beatQ === 9 ? 0 : CLP.glare) : glareV); // 線の磨き: きらめきは控えめに。白い地の拍(反転の版)では止める(反転の後から白が足されて、黒い線が灰色に薄まっていた) // 機材(作り直し)の間は、きらめきを足さない(白黒の2値のまま)
     { const dpv = cv.width / Math.max(1, vw); gl!.uniform4f(pu.car, carOn ? 1 : 0, carCd, carDev, 0); gl!.uniform4f(pu.carL, carLX * dpv, (vh - carLY) * dpv, CARP.bgR * Math.max(vw, vh) * dpv, CARP.bgK); gl!.uniform4f(pu.carW, carWX * dpv, (vh - carWY) * dpv, carWR * dpv, carOn && carWR >= 0 ? 1 : 0); }
     { const dpv = cv.width / Math.max(1, vw); gl!.uniform3f(pu.sunG, sunX * dpv, (vh - sunY) * dpv, glareK); }
@@ -7297,6 +7409,7 @@ export function mountMorph(root: HTMLElement) {
     focus(n: number) {
       focus = n;
     },
+    rgp: RGP, // 確認用: 4次元の輪(切り口)の数値
     clp: CLP, // 確認用: 機材(線の磨き)の置き方と線の数値
     carp: CARP, // 確認用: 機材(作り直し)の置き方と光の数値
     get state() {
