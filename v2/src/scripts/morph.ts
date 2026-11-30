@@ -5117,6 +5117,9 @@ void main(){
 }`;
 
 export function mountMorph(root: HTMLElement) {
+  const PERF = new URLSearchParams(location.search).get('perf') === '1'; // 計測(?perf=1 の時だけ、隅に数字を出す)
+  const perfT0 = PERF ? performance.now() : 0;
+  let perfT1 = 0;
   const cv = root.querySelector<HTMLCanvasElement>('[data-canvas]')!;
   const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' });
   if (!gl) return () => {};
@@ -5151,6 +5154,7 @@ export function mountMorph(root: HTMLElement) {
   const fade = build(FADE_VS, FADE_FS);
   const floor = build(FADE_VS, FLOOR_FS);
   const post = build(FADE_VS, POST_FS)!;
+  if (PERF) perfT1 = performance.now();
   if (!prog || !fade || !floor) return () => {};
   gl.useProgram(floor);
   gl.uniform1i(gl.getUniformLocation(floor, 'uShadow'), 3);
@@ -7174,8 +7178,37 @@ export function mountMorph(root: HTMLElement) {
   let raf = 0;
   let last = performance.now();
   const t0 = last;
+  // ---- 計測(?perf=1 の時だけ。既定では 何も作らず、何も計算しない)。実機(iPhone)で、隅の数字を読むため。
+  // 1行目: 1コマの間隔の平均と最悪(直近2秒)・22ms を超えたコマの割合・JS の時間 / 2行目: 場面と展開の秒・描く面の大きさ・画素比・画質の段 / 3行目: 開いてから最初の絵まで
+  const perfHud = PERF ? (() => {
+    const el = document.createElement('div');
+    el.style.cssText = 'position:fixed;left:6px;top:calc(env(safe-area-inset-top,0px) + 58px);z-index:99999;pointer-events:none;font:10px/1.35 ui-monospace,Menlo,monospace;color:#fff;background:rgba(0,0,0,.62);padding:3px 5px;white-space:pre;border-radius:2px';
+    document.body.appendChild(el);
+    const iv: number[] = [], at: number[] = [], js: number[] = [];
+    const SC: [number, string][] = [[2, '線'], [4.6, '林'], [9.5, 'しずく'], [17.5, '砂・クラドニ'], [19.6, '焼けた紙'], [27.5, '芽'], [34.5, '植物'], [42.8, '機材'], [56, '4次元の輪'], [62, '管'], [72, '銀河'], [84, '網'], [99.5, 'クライン'], [1e9, '線へ戻る']];
+    let prev = 0, shown = 0, n = 0, first = '', stall = 0, stallAt = 0;
+    return {
+      el,
+      frame(t: number, jsMs: number) {
+        n++;
+        if (n === 1) first = `mount ${perfT0.toFixed(0)}ms / build ${(perfT1 - perfT0).toFixed(0)} / 1st frame ${(performance.now() - perfT1).toFixed(0)}`;
+        if (prev) { iv.push(t - prev); at.push(t); js.push(jsMs); if (t - prev > stall) { stall = t - prev; stallAt = t; } } // いちばん長く止まった所(最初の絵のシェーダーの準備、機材の読み込み など)
+        prev = t;
+        while (at.length && at[0] < t - 2000) { at.shift(); iv.shift(); js.shift(); }
+        if (t - shown < 500 || !iv.length) return;
+        shown = t;
+        let sum = 0, mx = 0, over = 0, jsum = 0;
+        for (let i = 0; i < iv.length; i++) { sum += iv[i]; if (iv[i] > mx) mx = iv[i]; if (iv[i] > 22) over++; jsum += js[i]; }
+        const avg = sum / iv.length, dl = devOn ? devLoop(devT)[0] : -1;
+        let sc = devOn ? '' : 'band';
+        if (devOn) for (const [e, name] of SC) if (dl < e) { sc = name; break; }
+        el.textContent = `${avg.toFixed(1)}ms avg  ${mx.toFixed(0)} max  ${(1000 / avg).toFixed(0)}fps  >22ms ${Math.round((over / iv.length) * 100)}%  js ${(jsum / iv.length).toFixed(1)}\n${sc} ${dl >= 0 ? dl.toFixed(1) + 's' : ''}  ${cv.width}x${cv.height} @${(cv.width / Math.max(1, vw)).toFixed(2)} (dpr ${(window.devicePixelRatio || 1).toFixed(2)})\n${first} / longest ${stall.toFixed(0)}ms @${(stallAt / 1000).toFixed(1)}s`;
+      },
+    };
+  })() : null;
+  const tickR: (t: number) => void = perfHud ? (t) => { const a = performance.now(); tick(t); perfHud.frame(t, performance.now() - a); } : tick;
   function tick(t: number) {
-    raf = requestAnimationFrame(tick);
+    raf = requestAnimationFrame(tickR);
     const dt = Math.min(0.05, Math.max(0.001, (t - last) / 1000));
     gDt = dt;
     if (hov && now - hovT > 0.4) hovEnd();
@@ -7963,7 +7996,7 @@ export function mountMorph(root: HTMLElement) {
   };
   size(true);
   lpLayout();
-  raf = requestAnimationFrame(tick);
+  raf = requestAnimationFrame(tickR);
 
   (window as unknown as Record<string, unknown>).__morph = {
     sfx, // 確認用: 音(?sfxrec で録れる)
@@ -8062,6 +8095,7 @@ export function mountMorph(root: HTMLElement) {
     for (const el of navA) el.style.transform = '';
     snd.remove();
     sfx.dispose();
+    perfHud?.el.remove();
     gl.getExtension('WEBGL_lose_context')?.loseContext();
   };
 }
