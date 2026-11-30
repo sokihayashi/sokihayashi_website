@@ -99,6 +99,7 @@ uniform vec4 uCarW;          // 機材(作り直し): 入れ替えの帯(起点 
 float gCarLow = 0.0;         // 機材(作り直し): この粒を、画面の左下の小さな絵(升1つ = 1画素)に描くか
 uniform vec4 uCarE;          // 機材(作り直し): 升の大きさ(CSS px)/ 稜線を描くか / - / -
 uniform vec4 uCarS;          // 機材(作り直し): 面の点の半分の大きさ(いま, 次。立体の単位 × 縮尺で px)/ 地の明るさ / 光の強さ
+uniform float uJoinOld;      // 確認用(?join=old): 毛 → 植物のつなぎを、2026-11-30 の作り直しの前(粒が まっすぐ飛ぶ)に戻す
 uniform float uGrassOld;     // 確認用(?grass=old): 芽の場面を、2026-11-30 の作り直しの前の見え方に戻す
 uniform float uChlR;         // 48: 鳴る紙(クラドニ)の向き。2026-11-28 から 0(画面にそろえる。本人「斜め28°にこだわる必要はもう全くない」)。以前は 28° で、なぞると回った
 uniform vec4 uSlc;           // 48: 4次元の切り口(切る位置, 切る向き, 拍で版を入れ替える, 効き)。版は、画面に出ない軸(w)で決まる
@@ -1979,6 +1980,36 @@ DP dGrassOld(float t, float kt){
 //   毛は3種: 短い下毛(灰色)、中の毛、長い上毛(白。2本ぶんの粒 8節で1本)。根もとは白い芯として残る。長さは模様の細かさ(鳴り方)に合わせる。
 // 動き: 生える前線が、画面の左下の外から弧になって渡る。1本ずつ、巻いた先をほどきながら勢いよく出て、行き過ぎて戻り(ばね)、そのあと ゆっくり伸び続ける。長い毛ほど遅い。
 //   生えたあとは、波が毛並みを渡る(穂波: 速く倒れ、ゆっくり巻きながら戻る)。なぞると、なぞった向きへ梳かれて暗く沈む。タップは衝撃の輪(以前と同じ)。
+// ---- 毛 → 植物のつなぎ(2026-11-30 本人「毛のクラドニから花うまく繋がってないかも？ 別の場所から花が生えて前を何かが横切る」)
+// 以前: 粒ごとに ばらばらの時刻に、毛の位置から株の中の位置へ まっすぐ飛んだ(毛の位置と株は無関係なので、粒が画面を横切った。株は毛と関係のない所から生えた)。
+// いま: 毛は、いちばん近い株の根を中心に、つむじ(渦)に梳かれて巻き込まれ、渦の中心へ消える。その中心から茎が立つ。
+//   粒の受け持ちの入れ替え(巻き込まれた株 → 自分の株)は、渦の中心で大きさが 0 の間に済ませる(見えない)。粒は自分の株の根から出て、育つ株の中の位置へ上がる。
+//   株から遠い毛(画面の外・奥の帯)は、その場で根もとへ引っ込む。
+// 株の根(床の座標)。dPlant の中の置き方と同じ値(縦長の lp の表を変えたら、ここも合わせる)
+int dPlantN(){ return uView.y > uView.x * 1.3 ? 7 : DK; }
+vec2 dPlantRoot(int k){
+  if (uView.y > uView.x * 1.3) {
+    vec2 lp = k == 0 ? vec2(-0.04, 0.2) : k == 1 ? vec2(-0.36, 0.3) : k == 2 ? vec2(0.5, -0.1) : k == 3 ? vec2(0.18, -0.1) : k == 4 ? vec2(-0.41, 0.05) : k == 5 ? vec2(0.33, 0.12) : vec2(-0.06, -0.26);
+    return lp * uView;
+  }
+  float por = clamp(uView.y / uView.x - 1.0, 0.0, 1.0);
+  vec2 spr = vec2(((float(k) + 0.5) / float(DK) - 0.5) * uView.x * mix(1.04, 1.75, por) + (hsh(uint(k) * 61U + 9U) - 0.5) * uView.x * 0.05, (hsh(uint(k) * 53U + 3U) - 0.5) * uView.y * mix(0.6, 0.75, por));
+  return mix(dDropC(k, 0.0, 1.0) - uView * 0.5, spr, 0.82);
+}
+float dvWhS = 0.0, dvWhTe = 99.0; // つむじ: 巻き込まれ具合(1 で中心に消えた)と、自分の株の根から出はじめる時刻
+vec3 dvPlantR = vec3(0.0);        // dPlant が決めた、この粒の株の根(床の座標)
+const float WH_T0 = 26.9, WH_D = 1.15, WH_A = 2.3;
+// 1点を、渦の中心 N のまわりで巻き込む。遠い点ほど遅れて動きだす(内側が先に回るので、毛が渦の腕に梳かれる)
+vec3 dWhorl(vec3 P, vec2 N, float Rc, float sgn, float hj, float t, out float s, out float te){
+  vec2 v = P.xz - N; float r0 = length(v);
+  float Ts = WH_T0 + 0.95 * pow(min(r0 / Rc, 1.3), 0.8) + 0.25 * hj;
+  float g = clamp((t - Ts) / WH_D, 0.0, 1.0);
+  s = g * g; te = Ts + WH_D;
+  float a = sgn * WH_A * (0.45 * g + 0.55 * s) * (0.75 + 0.5 * hj);
+  float co = cos(a), si = sin(a);
+  vec2 w = vec2(co * v.x - si * v.y, si * v.x + co * v.y) * (1.0 - s);
+  return vec3(N.x + w.x, P.y * (1.0 - s), N.y + w.y);
+}
 DP dGrass(float t, float kt){
   if (uGrassOld > 0.5) return dGrassOld(t, kt);
   vec2 c = uView * 0.5;
@@ -2055,13 +2086,31 @@ DP dGrass(float t, float kt){
   }
   float u0 = float(j) / fn, u1 = u0 + 1.0 / fn;
   // 植物へ飛び立つ粒は、飛ぶ前に節が縮む(長い節のまま飛ぶと、途中が針金の もつれに見えた。以前の短い芽と同じく、点になって飛ぶ)
-  { float sh = 1.0 - 0.8 * dsm(27.0 + dvA2 * 2.3 - 0.2, 27.0 + dvA2 * 2.3 + 0.3, t); vec3 mid = (Pa + Pb) * 0.5; Pa = mid + (Pa - mid) * sh; Pb = mid + (Pb - mid) * sh; }
+  float whW = 1.0; dvWhS = 0.0; dvWhTe = 99.0;
+  if (uJoinOld > 0.5) { float sh = 1.0 - 0.8 * dsm(27.0 + dvA2 * 2.3 - 0.2, 27.0 + dvA2 * 2.3 + 0.3, t); vec3 mid = (Pa + Pb) * 0.5; Pa = mid + (Pa - mid) * sh; Pb = mid + (Pb - mid) * sh; }
+  else if (t > WH_T0) {
+    // つむじ: 毛の根に いちばん近い株の根へ(毛1本の節は、同じ株へ。途中で ちぎれない)
+    int nk = dPlantN(), bi = 0; float best = 1e9; vec2 N = vec2(0.0);
+    for (int i = 0; i < DK; i++) { if (i >= nk) break; vec2 q = dPlantRoot(i); float d = distance(q, R); if (d < best) { best = d; N = q; bi = i; } }
+    float hj = hsh(uint(bid) * 71U + 29U);
+    float Rc = min(uView.x, uView.y) * 0.42;
+    if (best < Rc * (0.8 + 0.4 * hj)) {
+      float sgn = bi - (bi / 2) * 2 == 0 ? 1.0 : -1.0, sa, ta, sb, tb;
+      Pa = dWhorl(Pa, N, Rc, sgn, hj, t, sa, ta); Pb = dWhorl(Pb, N, Rc, sgn, hj, t, sb, tb);
+      dvWhS = sb; dvWhTe = tb; whW = 1.0 - sb * sb * sb;
+    } else {
+      // 株から遠い毛は、その場で根もとへ引っ込む
+      float Ts = WH_T0 + 0.9 * hj, sr = dsm(Ts, Ts + 0.7, t); vec3 R3 = vec3(R.x, 0.0, R.y);
+      Pa = mix(Pa, R3, sr); Pb = mix(Pb, R3, sr);
+      dvWhS = sr; dvWhTe = max(Ts + 0.7, 27.5 + dvA2 * 1.8); whW = 1.0 - sr;
+    }
+  }
   float hb = cls < 0.5 ? 0.34 + 0.3 * hr : cls < 1.5 ? 0.55 + 0.4 * h4 : 0.95 + 0.25 * h4;
   float sprout = smoothstep(0.0, 0.12, p);
   vec3 seed = D_PAPER * (0.8 + 0.2 * dvA1);
   vec3 col = D_PAPER * mix(1.0, hb * 0.8, smoothstep(0.0, 0.6, u1)) * (1.0 + 0.9 * exp(-2.5 * p) * u1) * (1.0 - 0.5 * tr * smoothstep(0.0, 0.3, u1)); // 根もとは白い芯。先へ向かって、毛の種類ごとの灰色へ
   col = mix(seed, col, sprout) * (1.0 + 1.4 * min(shf, 1.0));
-  float w = mix(0.8, (0.42 + 0.09 * cls) * (1.0 - 0.6 * u0), sprout);
+  float w = mix(0.8, (0.42 + 0.09 * cls) * (1.0 - 0.6 * u0), sprout) * whW;
   return dSeg(dCam(Pa, kt), dCam(Pb, kt), w, col, 1.0);
 }
 // ---- 植物(塔の場面の置きかえ): 9つのしずくから伸びる。茎は光(指)のほうへ弧を描いて曲がる。
@@ -2116,6 +2165,7 @@ DP dPlant(float t, float kt){
     R = vec3(lp.x * uView.x, 0.0, lp.y * uView.y);
     H = uView.y * hh; dvLs = ls; hsc = hs; psc = 0.6;
   }
+  dvPlantR = R;
   // 影の粒: 綿毛が飛ぶ瞬間(34.4秒)の形と太陽で止まり、紙に焼きついて残る(日光写真)。紙が落ちると一緒に落ちる
   bool shd = dvA3 < 0.38;
   bool burn = shd && t > 34.4;
@@ -2180,6 +2230,7 @@ DP dPlant(float t, float kt){
       // しだ: 茎の両側に、小葉が対になって並ぶ(先ほど短い)。羽の形
       float sn = 0.08 + 0.84 * (floor(e1 * 24.0) + 0.5) / 24.0; // 小葉は1枚ずつの線(面で塗らない)
       P = dFrond(R, lv, H, Phi, gs, sn, e2, e3 < 0.5 ? -1.0 : 1.0, age, dCamDir(kt));
+      if (uJoinOld < 0.5) P = mix(tip, P, dsm(sn * 0.8, sn * 0.8 + 0.25, gs)); // 2026-11-30: 小葉は、茎の先が節に届いてから その節に開く(以前は、まだ伸びていない茎の上に、長さ0の小葉の点が先に並んでいた)
       col = D_PAPER * (0.62 + 0.33 * (1.0 - e2)); sz = 0.8;
     } else {
       // 綿毛: 葉は黄金角で9枚。縁は細い線、中に筋、面は まばらな点(植物図鑑の版画の描き方)。節を茎の先が通り過ぎてから開く
@@ -2214,7 +2265,9 @@ DP dPlant(float t, float kt){
       float e4 = hsh(uint(gI) * 37U + 21U);
       if (e4 > 0.3) { // 先のほうの小葉(上ほど小さい)
         float age = dsm(32.0 + hk * 0.6, 34.2, t);
-        P = dFrond(R, lv, H, Phi, gs, 0.6 + 0.38 * (floor(e1 * 12.0) + 0.5) / 12.0, e2, e3 < 0.5 ? -1.0 : 1.0, age, dCamDir(kt));
+        float sn2 = 0.6 + 0.38 * (floor(e1 * 12.0) + 0.5) / 12.0;
+        P = dFrond(R, lv, H, Phi, gs, sn2, e2, e3 < 0.5 ? -1.0 : 1.0, age, dCamDir(kt));
+        if (uJoinOld < 0.5) P = mix(tip, P, dsm(sn2 * 0.8, sn2 * 0.8 + 0.25, gs));
         col = D_PAPER * (0.62 + 0.33 * (1.0 - e2)); sz = 0.8;
       } else { // 先は渦巻き(ぜんまい)。見る向きに垂直な面で巻き、伸びるにつれて ほどける
         float u = e1;
@@ -2223,7 +2276,9 @@ DP dPlant(float t, float kt){
         float rad = H * 0.06 * dvLs * exp(-u * 2.0) * (0.6 + 0.4 * open);
         vec3 V = dCamDir(kt), pp = cross(tanT, V); pp = dot(pp, pp) > 1e-4 ? normalize(pp) : vec3(1.0, 0.0, 0.0);
         P = top + (pp * cos(ang) + tanT * sin(ang)) * rad + (pp * 0.5 - vec3(0.0, 0.3, 0.0)) * H * 0.04 * dvLs * u;
-        P = mix(tip, P, max(open, 0.3)); col = D_PAPER * 0.85; sz = 0.95;
+        if (uJoinOld < 0.5) P = tip + (P - top) * max(open, 0.3); // 2026-11-30: ぜんまいは、伸びる茎の先に乗って上がる(以前は、茎より先に 3割の高さに浮いていた)
+        else P = mix(tip, P, max(open, 0.3));
+        col = D_PAPER * 0.85; sz = 0.95;
       }
     } else {
       // 綿毛: 種の渦(回り続ける)。実を結ぶと、渦の種がそのまま球に並び直し、綿毛の球になる(球の上の黄金角の並び)
@@ -3260,6 +3315,11 @@ O sDev(){
   else if (t < 17.5) { A = dChl(t, 0.0); B = A; push = 0.0; wk = 0.2; } // 2026-11-28: 指で歪ませるのを弱めた(以前 0.5)。叩く・鳴らし続ける・回すが主役
   else if (t < 21.0) { A = dChl(t, kt); B = dGrass(t, kt); b = dsm(19.5 + dvA2 * 0.9, 20.1 + dvA2 * 0.9, t); push = 0.0; wk = 0.6; } // 粒ごとに少しずつ(全部が同時に飛ぶと、暗い途中の粒だけの空の画面になった) // 紙が傾いて青く焼け、白く抜けた砂が芽になる
   else if (t < 27.0) { A = dGrass(t, kt); B = A; push = 0.0; wk = 0.12; } // 2026-11-28: 歪ませる押しは弱く(以前 0.5)。芽は風の場(ばね)と、タップの衝撃の輪で動く
+  else if (t < 30.5 && uJoinOld < 0.5) { // 2026-11-30: 毛は つむじに巻き込まれて渦の中心へ消え、粒は自分の株の根から出る(dGrass の終わりの説明)
+    A = dGrass(t, kt); float ws = dvWhS, te = dvWhTe; B = dPlant(t, kt);
+    if (ws > 0.999) A = dDot(dCam(dvPlantR, kt), vec2(0.0), 1.0, B.col);
+    b = dsm(te, te + 0.45, t); push = 0.0; wk = 0.8;
+  }
   else if (t < 30.5) { A = dGrass(t, kt); B = dPlant(t, kt); b = dsm(27.0 + dvA2 * 2.3, 28.1 + dvA2 * 2.3, t); push = 0.0; wk = 0.8; } // 1粒の移りは短く、粒ごとにずらす(途中の暗い粒ばかりの画面にしない)
   else if (t < 34.5 || (uObjOn < 0.5 && t < 42.5)) { A = dPlant(t, kt); B = A; push = 0.0; wk = 0.1 + 0.3 * dvHy * dvHy; wr = 100.0; } // 2026-11-28: 茎は風の場で しなる(以前 0.3 + 1.2·dvHy²) // 上ほど、なぞった向きへ しなる(花の頭が ちぎれないよう、広く効かせる)
   else if (t < 36.0) { A = dPlant(t, kt); B = A; push = 0.0; wk = 0.0; } // 焼きついた影(フォトグラム)と、綿毛が飛んでいくのを見せる
@@ -3297,7 +3357,7 @@ O sDev(){
   // 重なる(不透明)⇔ 光として足す、が入れ替わる所では、明るさを いったん落としてから入れ替える
   if (A.a != B.a) o.col = b < 0.5 ? A.col * (1.0 - b * 1.6) : B.col * (0.2 + 1.6 * (b - 0.5));
   else o.col = mix(A.col, B.col, b);
-  if ((t >= 19.5 && t < 21.0) || (t >= 27.0 && t < 30.5)) o.col *= 1.0 - 0.55 * sin(3.14159 * b); // 移る途中の粒は暗く(白い雲にしない)。粒ごとにずらしたので、暗くするのは控えめに(反転の版でも線が残る)
+  if ((t >= 19.5 && t < 21.0) || (t >= 27.0 && t < 30.5 && uJoinOld > 0.5)) o.col *= 1.0 - 0.55 * sin(3.14159 * b); // 移る途中の粒は暗く(白い雲にしない)。粒ごとにずらしたので、暗くするのは控えめに(反転の版でも線が残る)
   o.alpha = b < 0.5 ? A.a : B.a;
   o.tex = 0.0;
   o.shape = mix(dShape(A), dShape(B), bs);
@@ -4491,7 +4551,7 @@ export function mountMorph(root: HTMLElement) {
   const u = {
     view: U('uView'), dp: U('uDp'), w: U('uW'), time: U('uTime'), phase: U('uPhase'), k: U('uK'), twK: U('uTwK'), zK: U('uZK'),
     pass: U('uPass'), asp: U('uAsp'), pitch: U('uPitch'), cols: U('uCols'), cells: U('uCells'), step: U('uStep'),
-    focus: U('uFocus'), focusAsp: U('uFocusAsp'), from: U('uFrom'), to: U('uTo'), openW: U('uOpenW'), sharp: U('uSharp'), twLim: U('uTwLim'), map: U('uMap'), fold: U('uFold'), pen: U('uPen'), light: U('uLight'), cam: U('uCam'), tilt: U('uTilt'), part: U('uPart'), partT: U('uPartT'), dev: U('uDev'), chl: U('uChl'), chl2: U('uChl2'), rot4: U('uRot4'), bun: U('uBun'), penV: U('uPenV'), tr: U('uTr'), trA: U('uTrA'), fing: U('uFing'), km: U('uKm'), kf: U('uKf'), kl: U('uKl'), objOn: U('uObjOn'), sun: U('uSun'), print: U('uPrint'), slc: U('uSlc'), chlR: U('uChlR'), grassOld: U('uGrassOld'), shk: U('uShk'), chlFx: U('uChlFx'), objM: U('uObjM'), objM2: U('uObjM2'), objM3: U('uObjM3'), carOld: U('uCarOld'), carL: U('uCarL'), carV: U('uCarV'), carW: U('uCarW'), carS: U('uCarS'), carE: U('uCarE'), ring4: U('uRing4'), lab4: U('uLab4'), hint: U('uHint'), kOld: U('uKOld'), flat: U('uFlat'), sty: U('uSty'), sw: U('uSw'), nw: U('uNew'), old: U('uOld'), ret: U('uRet'),
+    focus: U('uFocus'), focusAsp: U('uFocusAsp'), from: U('uFrom'), to: U('uTo'), openW: U('uOpenW'), sharp: U('uSharp'), twLim: U('uTwLim'), map: U('uMap'), fold: U('uFold'), pen: U('uPen'), light: U('uLight'), cam: U('uCam'), tilt: U('uTilt'), part: U('uPart'), partT: U('uPartT'), dev: U('uDev'), chl: U('uChl'), chl2: U('uChl2'), rot4: U('uRot4'), bun: U('uBun'), penV: U('uPenV'), tr: U('uTr'), trA: U('uTrA'), fing: U('uFing'), km: U('uKm'), kf: U('uKf'), kl: U('uKl'), objOn: U('uObjOn'), sun: U('uSun'), print: U('uPrint'), slc: U('uSlc'), chlR: U('uChlR'), grassOld: U('uGrassOld'), joinOld: U('uJoinOld'), shk: U('uShk'), chlFx: U('uChlFx'), objM: U('uObjM'), objM2: U('uObjM2'), objM3: U('uObjM3'), carOld: U('uCarOld'), carL: U('uCarL'), carV: U('uCarV'), carW: U('uCarW'), carS: U('uCarS'), carE: U('uCarE'), ring4: U('uRing4'), lab4: U('uLab4'), hint: U('uHint'), kOld: U('uKOld'), flat: U('uFlat'), sty: U('uSty'), sw: U('uSw'), nw: U('uNew'), old: U('uOld'), ret: U('uRet'),
   };
   gl.uniform1i(U('uPath'), 0);
   gl.uniform1i(U('uAtlas'), 1);
@@ -5540,6 +5600,7 @@ export function mountMorph(root: HTMLElement) {
   // 升目の版は消さずに ?car=dither の時だけ出す(その時だけ: 回る量 4割、入れ替え 1.5秒・斜めの帯、グレアなし、帯ごとの半回転)。?car=old は既定と同じ
   const CAR_OLD = new URLSearchParams(location.search).get('car') !== 'dither';
   const GRASS_OLD = new URLSearchParams(location.search).get('grass') === 'old'; // 確認用: 芽(毛)の場面を、作り直しの前の見え方で見る
+  const JOIN_OLD = GRASS_OLD || new URLSearchParams(location.search).get('join') === 'old'; // 確認用: 毛 → 植物のつなぎを、作り直しの前(粒が まっすぐ飛んで入れ替わる)で見る
   const FLAT = new URLSearchParams(location.search).get('flat') === '1'; // 確認用
   const chlTo = (m: number[]) => {
     if (m[0] === chlB[0] && m[1] === chlB[1] && m[2] === chlB[2]) return;
@@ -6490,6 +6551,7 @@ export function mountMorph(root: HTMLElement) {
       }
       gl!.uniform1f(u.chlR, chlR);
       gl!.uniform1f(u.grassOld, GRASS_OLD ? 1 : 0);
+      gl!.uniform1f(u.joinOld, JOIN_OLD ? 1 : 0);
       gl!.uniform1f(u.flat, FLAT ? 1 : 0);
       gl!.uniform4f(u.chl, chlA[0], chlA[1], chlB[0], chlB[1]);
       gl!.uniform3f(u.chl2, chlA[2], chlB[2], chlX); // 移り具合は、そのまま渡す(粒ごとの時差は、シェーダーでつける)
