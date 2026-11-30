@@ -2,7 +2,7 @@
 // 指でなぞると、なぞった範囲いっぱいに、1字を引き伸ばした輪郭の細線が立つ(縦になぞれば縦に伸びて、行をまたぐ)。
 // 押したままにすると、そこに、ぼけた墨のかたまりが育つ。細線は、白地では黒く、墨の中では白く見える(上下をつなぐ)。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。Fraunces、SIL OFL)。
-import { INK, PAPER, blurBlob, fitSize, mulberry32, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, KEEP, PAPER, blurBlob, fitSize, mulberry32, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 const ROWS = ['soki', 'hayashi', 'design', 'video', 'vj'];
 const INFO = ['SOKI HAYASHI', 'DESIGN / VIDEO / VJ', 'TOKYO', '2026', 'SOKI-HAYASHI.COM'];
@@ -19,6 +19,10 @@ export function makeP3(): Poster {
   let T: Layer | null = null;
   const outs: Out[] = [];
   const blobs: Blob[] = [];
+  const order: number[] = []; // 描いた順(0 = 細線、1 = 墨)。古いものから消す
+  const trim = () => {
+    while (order.length > KEEP) (order.shift() === 0 ? outs : blobs).shift();
+  };
   const act = new Map<number, Act>();
   let gi = 0;
   let cap = 60;
@@ -139,6 +143,8 @@ export function makeP3(): Poster {
         a.moved = true;
         if (a.blob) {
           blobs.push(a.blob); // 押してから動かした時は、育った墨を残す
+          order.push(1);
+          trim();
           redrawM(k);
         }
         a.blob = null;
@@ -149,11 +155,15 @@ export function makeP3(): Poster {
       if (!a) return;
       act.delete(id);
       a.p = p;
-      if (a.moved) outs.push({ ch: a.ch, x0: a.p0.x, y0: a.p0.y, x1: p.x, y1: p.y });
-      else {
+      if (a.moved) {
+        outs.push({ ch: a.ch, x0: a.p0.x, y0: a.p0.y, x1: p.x, y1: p.y });
+        order.push(0);
+      } else {
         const b = a.blob ?? { x: p.x, y: p.y, r: cap * 0.5, seed: (k.rnd() * 1e9) | 0 };
         blobs.push(b);
+        order.push(1);
       }
+      trim();
       redrawM(k);
     },
   };

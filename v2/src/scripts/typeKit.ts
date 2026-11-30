@@ -4,6 +4,8 @@
 
 export const PAPER = '#f4f1ea';
 export const INK = '#000';
+// 残す跡の数: これを超えると、古い跡から消えて、字が元に戻る(ヒーローの帯が、古い所から巻き取られるのと同じ規則)
+export const KEEP = 3;
 
 export type Pt = { x: number; y: number; t: number };
 export type FontSpec = { family: string; file: string; weight?: string; style?: string; vars?: string };

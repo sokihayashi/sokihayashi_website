@@ -3,7 +3,7 @@
 // なぞった範囲が一つの区画になり、同じ版面がちがう倍率で入る(縦長の区画では 90 度回す。切り取る位置は毎回ちがう)。
 // 端では字の一部しか見えず、隣の区画では同じ語が読める。押しただけの区画は、その中だけ倍率が上がる。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。Archivo と IBM Plex Mono、SIL OFL)。
-import { INK, PAPER, mulberry32, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, KEEP, PAPER, mulberry32, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 type Block = { c0: number; r0: number; c1: number; r1: number; z: number; rot: number; u: number; v: number };
 const UW = 100, UH = 140; // 版面の大きさ(版面の単位)
@@ -31,7 +31,8 @@ function info(c: CanvasRenderingContext2D) {
 export function makeP9(): Poster {
   let G: Layer | null = null; // 格子の小さな版面
   let cols = 4, rows = 8, cw = 0, ch = 0, ox = 0, oy = 0;
-  const blocks: Block[] = [];
+  const blocks: Block[] = []; // 指で作った区画(古いものから消える)
+  const presets: Block[] = []; // はじめから置いてある区画
   const act = new Map<number, { a: [number, number]; b: [number, number]; blk: Block; t0: number }>();
 
   const cellAt = (x: number, y: number): [number, number] => [
@@ -87,11 +88,11 @@ export function makeP9(): Poster {
           const fit = rot ? Math.min(ch / UW, cw / UH) : Math.min(cw / UW, ch / UH);
           drawBlock(k, G.c, { c0: i, r0: j, c1: i, r1: j, z: (fit * UW) / ((rot ? ch : cw) * 0.92), rot, u: 0.5, v: 0.5 });
         }
-      if (!blocks.length) {
+      if (!presets.length) {
         // はじめから、大きく切り取った区画を3つ置く(P9 のように、読む距離が飛ぶ所を作る)
-        blocks.push({ c0: 0, r0: 1, c1: Math.min(cols - 1, 2), r1: 2, z: 3.2, rot: 0, u: 0.32, v: 0.58 });
-        blocks.push({ c0: cols - 1, r0: Math.floor(rows * 0.45), c1: cols - 1, r1: Math.min(rows - 1, Math.floor(rows * 0.45) + 3), z: 2.4, rot: 1, u: 0.4, v: 0.12 });
-        blocks.push({ c0: 0, r0: rows - 2, c1: Math.min(cols - 1, 1), r1: rows - 1, z: 6, rot: 0, u: 0.18, v: 0.6 });
+        presets.push({ c0: 0, r0: 1, c1: Math.min(cols - 1, 2), r1: 2, z: 3.2, rot: 0, u: 0.32, v: 0.58 });
+        presets.push({ c0: cols - 1, r0: Math.floor(rows * 0.45), c1: cols - 1, r1: Math.min(rows - 1, Math.floor(rows * 0.45) + 3), z: 2.4, rot: 1, u: 0.4, v: 0.12 });
+        presets.push({ c0: 0, r0: rows - 2, c1: Math.min(cols - 1, 1), r1: rows - 1, z: 6, rot: 0, u: 0.18, v: 0.6 });
       }
     },
     render(k) {
@@ -100,6 +101,7 @@ export function makeP9(): Poster {
       c.fillStyle = PAPER;
       c.fillRect(0, 0, k.W, k.H);
       c.drawImage(G.cv, 0, 0, k.W, k.H);
+      for (const b of presets) drawBlock(k, c, b);
       for (const b of blocks) drawBlock(k, c, b);
       for (const a of act.values()) drawBlock(k, c, a.blk);
       return false;
@@ -125,7 +127,7 @@ export function makeP9(): Poster {
       if (!s) return;
       act.delete(id);
       blocks.push(s.blk);
-      if (blocks.length > 40) blocks.shift();
+      while (blocks.length > KEEP) blocks.shift();
     },
   };
 }

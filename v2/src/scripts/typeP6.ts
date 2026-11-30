@@ -2,7 +2,7 @@
 // 上半分は白地に黒の明朝、下半分は黒地に白の幅広のゴシック。指で囲んだ形が透明体になり、その内側だけ、下の版面(字と白黒の境)がずれて見える。
 // 縁では、ずれがもっと強くなる。囲んだ線が自分と交わると、交わりの内側は元の版面のまま(穴)。透明体は3つまで残る。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。Bodoni Moda・Unbounded・Archivo、SIL OFL)。
-import { INK, PAPER, fitSize, polyPath, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, KEEP, PAPER, fitSize, polyPath, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 type Lens = { poly: Pt[]; cx: number; cy: number; s: number; dx: number; dy: number };
 
@@ -166,7 +166,7 @@ export function makeP6(): Poster {
       const L = makeLens(k, a);
       if (!L) return;
       lenses.push(L);
-      if (lenses.length > 3) lenses.shift();
+      while (lenses.length > KEEP) lenses.shift();
       rebuildC(k);
     },
   };

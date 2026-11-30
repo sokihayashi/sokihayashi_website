@@ -2,7 +2,7 @@
 // 指は細い線画を描く。描いた線が囲んだ内側では、字が輪郭だけになる(重ねて囲むと、また黒に戻る)。線は字の輪郭と同じ細さ。
 // 押しただけの所は、小さな円の内側が輪郭になる。下段の大きな数字の黒い縦画が、離れて見た時の骨格になる。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。Instrument Serif と Bodoni Moda、SIL OFL)。
-import { INK, PAPER, fitSize, polyPath, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, KEEP, PAPER, fitSize, polyPath, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 type Row = { t: string; font: string; px: number; x: number; y: number; sx: number; sy: number };
 type Path = { pts: Pt[]; tap: boolean };
@@ -153,6 +153,7 @@ export function makeP4(): Poster {
       const span = Math.max(...q.pts.map((a) => Math.hypot(a.x - q.pts[0].x, a.y - q.pts[0].y)));
       q.tap = span < 8;
       paths.push(q);
+      while (paths.length > KEEP) paths.shift();
     },
   };
 }

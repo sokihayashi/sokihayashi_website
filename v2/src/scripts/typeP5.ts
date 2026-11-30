@@ -6,7 +6,7 @@
 // 速くなぞると細く切れる(縦になぞれば縦画が1本だけ欠ける)。ゆっくりなぞると太く裂ける(行に沿えば一語が長く裂ける)。
 // 押したままにすると、星形の輪郭がその場で膨らむ。波の細かさと振れ幅は行ごとに違う(P5 で行ごとに波が違うのと同じ)。
 
-import { mountPoster, type Kit, type Layer, type Poster } from './typeKit';
+import { KEEP, mountPoster, type Kit, type Layer, type Poster } from './typeKit';
 
 const PAPER = '#f4f1ea';
 const INK = '#000';
@@ -417,9 +417,25 @@ export function makeP5(): Poster {
     T.c.restore();
     strokeShape(Ln.c, s);
   }
+  let kit: Kit | null = null;
+  function rebuild() {
+    if (!T || !Ln || !kit) return;
+    for (const L of [T, Ln]) {
+      L.c.save();
+      L.c.setTransform(1, 0, 0, 1, 0, 0);
+      L.c.clearRect(0, 0, L.cv.width, L.cv.height);
+      L.c.restore();
+    }
+    drawType(kit);
+    for (const s of strokes) apply(s);
+  }
   const commit = (s: Shape) => {
     strokes.push(s);
-    apply(s);
+    if (strokes.length > KEEP) {
+      // 古い跡から消す(字が元に戻る)
+      while (strokes.length > KEEP) strokes.shift();
+      rebuild();
+    } else apply(s);
   };
 
   type Ptr = { x0: number; y0: number; t0: number; seed: number; burst: Burst; band: Band | null };
@@ -429,6 +445,7 @@ export function makeP5(): Poster {
   return {
     fonts: [{ family: FAMILY, file: 'ibm-plex-mono-latin-300-normal.woff2', weight: '300' }],
     layout(k) {
+      kit = k;
       W = k.W;
       H = k.H;
       T = k.layer();

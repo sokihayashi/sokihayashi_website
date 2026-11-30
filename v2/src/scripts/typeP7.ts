@@ -2,7 +2,7 @@
 // 指でなぞった所に、太さの変わる液体の筋と、離れた滴ができる。白地の上では液体はほとんど見えず、
 // 黒い字画をまたぐ所でだけ、縁と厚みが急に見え、内側にその字画の断片が拡大されて映る。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。Archivo、SIL OFL)。
-import { INK, PAPER, Wave, clamp, fitSize, mulberry32, normals, polyPath, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, KEEP, PAPER, Wave, clamp, fitSize, mulberry32, normals, polyPath, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 const WORDS = ['soki', 'hayashi', 'design', 'video', 'vj', 'tokyo'];
 const ANG = [-7, 5, -3, 8, -10, 4];
@@ -224,7 +224,16 @@ export function makeP7(): Poster {
       q.pts.push(p);
       q.endDrops = 2 + Math.floor(k.rnd() * 3);
       liqs.push(q);
-      if (Lc) drawLiq(k, Lc.c, q);
+      if (Lc) {
+        if (liqs.length > KEEP) {
+          while (liqs.length > KEEP) liqs.shift();
+          Lc.c.save();
+          Lc.c.setTransform(1, 0, 0, 1, 0, 0);
+          Lc.c.clearRect(0, 0, Lc.cv.width, Lc.cv.height);
+          Lc.c.restore();
+          for (const z of liqs) drawLiq(k, Lc.c, z);
+        } else drawLiq(k, Lc.c, q);
+      }
     },
   };
 }

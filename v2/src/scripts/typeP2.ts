@@ -2,7 +2,7 @@
 // 見出しは語ごとに縦長のかたまり(明朝を横に縮めた長体。輪郭だけ)。指は、太い黒い字画を描く(幅の広いペン先。向きで太さが変わる)。
 // 黒い字画が字と重なる所では、字の輪郭が白い細線として残る(墨どうしは打ち消し合う)。小組みは空きに置く。
 // 字は ?type=1 の時だけ(仮の情報・仮の書体。SIL OFL)。
-import { INK, PAPER, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
+import { INK, KEEP, PAPER, resample, type Kit, type Layer, type Poster, type Pt } from './typeKit';
 
 type Word = { t: string; cx: number; cy: number; h: number; rot?: number };
 const TALL: Word[] = [
@@ -145,7 +145,14 @@ export function makeP2(): Poster {
       strokes.push(s);
       if (B) {
         B.c.fillStyle = INK;
-        nib(B.c, s);
+        if (strokes.length > KEEP) {
+          while (strokes.length > KEEP) strokes.shift();
+          B.c.save();
+          B.c.setTransform(1, 0, 0, 1, 0, 0);
+          B.c.clearRect(0, 0, B.cv.width, B.cv.height);
+          B.c.restore();
+          for (const q of strokes) nib(B.c, q);
+        } else nib(B.c, s);
       }
     },
   };
