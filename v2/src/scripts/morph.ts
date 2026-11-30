@@ -4218,11 +4218,18 @@ void main(){
     }
     #undef HGT
   }
-  vec3 tc = layC.x >= 0.0 ? layC * vTint : texture(uAtlas, (vCell + uv) / vec2(${ACOLS}.0, ${AROWS}.0)).rgb * vTint * shade;
+  // 軽量化(2026-11-30): 写真を使わない粒(vLit.z = 0。展開の粒は ぜんぶ そう)は、写真を読まない。tc は 下で 0 を掛けて混ぜられるだけなので、結果は同じ。
+  // 銀河の粒の版は 1コマに 1000万画素を超えて塗るので、1画素ごとの この読み出しと 下の繊維の計算が 重かった。
+  // (分岐の中なので textureLod にした。この絵に ミップは無く、拡大も縮小も線形なので、texture と同じ値)
+  vec3 tc = vec3(0.0);
+  if (layC.x >= 0.0) tc = layC * vTint;
+  else if (vLit.z != 0.0) tc = textureLod(uAtlas, (vCell + uv) / vec2(${ACOLS}.0, ${AROWS}.0), 0.0).rgb * vTint * shade;
   // 立体の紙(入れ替えた並び)の質感。pw = 紙である割合。
   float pw = vAlt.a * uSharp;
   // 繊維: 帯の向きに少し長い むら と、細かい ざらつき。紙の上の場所で決まる(画面には貼りつかない)。
-  float fib = pnoise(vRib * vec2(0.3, 1.5)) * 0.6 + pnoise(vRib * 2.4) * 0.4;
+  // 軽量化: 紙でない粒(pw = 0)では、繊維は 0 を掛けて使われるだけなので、計算しない(sin を 8回)
+  float fib = 0.5;
+  if (pw != 0.0) fib = pnoise(vRib * vec2(0.3, 1.5)) * 0.6 + pnoise(vRib * 2.4) * 0.4;
   // 紙の裏。入れ替えた並びでは、表の写真が透ける(薄い紙の裏から見た刷り。真っ白な穴にしない。写真の色を残す)。
   // 透け方は、繊維の薄い所と厚い所で むら がある。
   // 紙では、透けは光の現象として出す: 手前から照らされた裏は、ほぼ白い紙(刷りは うっすら)。
@@ -7326,6 +7333,7 @@ export function mountMorph(root: HTMLElement) {
     };
   })() : null;
   const tickR: (t: number) => void = perfHud ? (t) => { const a = performance.now(); tick(t); perfHud.frame(t, performance.now() - a); } : tick;
+  let shDirty = false; // 影の地図に、前のコマの影が残っているか
   function tick(t: number) {
     raf = requestAnimationFrame(tickR);
     const dt = Math.min(0.05, Math.max(0.001, (t - last) / 1000));
@@ -7931,11 +7939,16 @@ export function mountMorph(root: HTMLElement) {
 
     // 0) 影の地図(立体が少しでもあるとき)
     const shadowOn = K > 0 && (sFrom === 1 || sTo === 1);
+    // 軽量化(2026-11-30): 影の地図(1024×1024)を毎コマ消していたのを、「影を描くコマ」と「前のコマに描いた影が残っているコマ」だけにする。
+    // 展開の流れでは 影を描かない(立体の紙 1 の時だけ)ので、毎コマの用意と消去が無くなる。地図の中身は、読まれる時には 前と同じ(空か、そのコマの影)
+    if (shadowOn || shDirty) {
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, shFbo);
     gl!.viewport(0, 0, SHADOW, SHADOW);
     gl!.enable(gl!.DEPTH_TEST);
     gl!.disable(gl!.BLEND);
     gl!.clear(gl!.DEPTH_BUFFER_BIT);
+    shDirty = shadowOn;
+    }
     if (shadowOn) {
       // 描いている地図を、同時に読めるようにしておくと、描画そのものが拒否される。描く間だけ外す。
       gl!.activeTexture(gl!.TEXTURE3);
