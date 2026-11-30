@@ -87,7 +87,7 @@ uniform vec4 uObjM3;         // 48: A・B を画面に置く大きさ(px / 立�
 uniform vec4 uKm[8];         // 48: クライン群の4つの生成元(a, b, A, B)。2行ずつ、複素数の行列
 uniform vec4 uKf;            // 48: 生成元 a の吸い込む不動点(xy)と、湧き出す不動点(zw)
 uniform vec3 uKl;            // 48: a の倍率の対数(大きさ, 角度)と、流れの位相(潜った深さ。2026-11-29 から 0〜1 で回らず、積み重なる)
-uniform float uKOld;         // 1 = 以前の球(?klein=sphere)/ 0 = 粒で潜る版(?klein=old)/ 2 = 模様の版(既定。粒は描かず KP_FS が描く)
+uniform float uKOld;         // 1 = 以前の球(?klein=sphere)/ 0 = 粒で潜る版(既定。?klein=old も同じ)/ 2 = 模様の版(?klein=tile。粒は描かず KP_FS が描く)
 uniform highp sampler2D uGask; // 48: アポロニウスの網の輪(毎コマ JS が作る)。輪ごとに2画素: (中心 x, y, 半径, 半分の太さ) と (弧の始まり, 弧の長さ(角度), 受け持つ粒の始まり, 粒の数)
 uniform vec4 uGaskN;         // (輪の数, 粒の総数, -, -)
 uniform vec4 uGkF;           // 網(割れる円 2026-11-30): 指の下の円が割れている段の数(0〜3。−1 = 以前の反応 ?gask=prev)/ タップした円の段の数 / タップした所の いまの画面の位置(x, y)
@@ -5271,6 +5271,7 @@ export function mountMorph(root: HTMLElement) {
   const uGalOldL = U('uGalOld'), uGalVL = U('uGalV');
   const uRingOldL = U('uRingOld'), uCut4L = U('uCut4'), uCut4VL = U('uCut4V'), uCut4OL = U('uCut4O');
   // 線の版の切り替え: 既定 = 線の磨き(dObjLn)。?car=old = 磨く前の線の版(dObjOld)。?car=dither = 升目の版。磨いた版は 展開の流れ(morph-3d の既定)だけ
+  const CAR_DIM = new URLSearchParams(location.search).get('car') === 'dim'; // 確認用: 機材の にじみ(25%)・きらめき(35%。白い地の拍では止める)を控えた版(2026-11-30 の線の磨きの時の見え方)
   const carQs = new URLSearchParams(location.search), CAR_LN = three && !(parseInt(carQs.get('only') ?? '', 10) >= 0) && carQs.get('flow') !== 'parts' && carQs.get('car') !== 'old' && carQs.get('car') !== 'dither';
   gl.activeTexture(gl.TEXTURE0);
   type Subj = { p: Float32Array; n: Float32Array; order: Uint32Array; area: number; hx: number; hz: number; lo: number; hi: number; idx: number; e?: Float32Array; e2?: Float32Array; ea?: Float32Array; rk?: Float32Array }; // e2・ea・rk: 線の磨き(なめらかにした稜線 / 稜線の序列 / 面の点の半径の割合)
@@ -6498,7 +6499,7 @@ export function mountMorph(root: HTMLElement) {
   const KPATH: [number, Cx, Cx][] = KLEIN_OLD ? [[84, [2, 0], [2, 0]], [86.5, [1.87, 0.1], [1.87, -0.1]]] : [[84, [1.87, 0.1], [1.87, -0.1]]];
   const kmArr = new Float32Array(32);
   let kOff: Cx = [0, 0], kFlowS = 0, kFlowV = 0.16;
-  // 2026-11-30 クライン(模様の版。既定): 画素ごとに群のタイルを求めて白黒に塗る(KP_FS)。?klein=old で 粒で潜る版、?klein=sphere で球
+  // 2026-11-30 クライン(模様の版。?klein=tile): 画素ごとに群のタイルを求めて白黒に塗る(KP_FS)。既定(?klein=old も同じ)は 粒で潜る版、?klein=sphere で球
   const TUBE_OLD = new URLSearchParams(location.search).get('tube') === 'old'; // 確認用: 管の 指への反応を 以前のまま(指の跡で粒が押される)
   const uTubeFL = U('uTubeF');
   let tbTw = 0, tbLo = 0;
@@ -6509,7 +6510,9 @@ export function mountMorph(root: HTMLElement) {
   // 確認用(window.__morph.glp): 銀河(線の版)の置き方。roll = 画面の中での傾き(rad)、k = 大きさ、ox・oy = ずれ(画面に対する割合)。P = 縦長、L = 横長
   const GLP = { rollP: -0.42, kP: 1.12, oxP: 0.03, oyP: -0.04, rollL: -1.22, kL: 0.5, oxL: 0.02, oyL: 0.0 };
   const KLEIN_Q = new URLSearchParams(location.search).get('klein');
-  const kpProg = three && KLEIN_Q !== 'sphere' && KLEIN_Q !== 'old' ? build(FADE_VS, KP_FS) : null;
+  // 2026-11-30 夜(本人「クラインの絵柄を大きく変えることを指示したつもりはない」「クラインのグレアや滲みを消すのも特に指示してなくて」): 既定を、模様の版の前(粒で潜る版。グレア・にじみ・虹のにじみ・周辺の落ち・終わり方・なぞって潜る速さ も前のとおり)に戻した。
+  // 白黒の模様の版は ?klein=tile の時だけ。?klein=old は 既定と同じ。?klein=sphere は そのまま
+  const kpProg = three && KLEIN_Q === 'tile' ? build(FADE_VS, KP_FS) : null;
   const KLEIN_PAT = !!kpProg;
   const kpU = kpProg ? { a: gl.getUniformLocation(kpProg, 'uKA'), b: gl.getUniformLocation(kpProg, 'uKB'), c: gl.getUniformLocation(kpProg, 'uKC'), d: gl.getUniformLocation(kpProg, 'uKD'), e: gl.getUniformLocation(kpProg, 'uKE') } : null;
   const puKPat = gl.getUniformLocation(post, 'uKPat');
@@ -6537,7 +6540,12 @@ export function mountMorph(root: HTMLElement) {
   // 4次元の輪の作り直し(2026-11-30)。?ring=old で以前の版。k: 大きさ(画面の短い辺に対する 1単位の px。縦長 / 横長。以前は 0.21)。pitch: 見下ろす角。roll: 画面の中での傾き。yaw: 横を向く角。
   // wMax: 切る位置が行き来する幅(1.42 で物の外)。spd: 行き来の速さ(rad/秒)。tilt: 切る向きが傾いていく速さ(rad/秒)。outR・outW: 外の輪郭(機材と同じ仕組み)。halo: 光のにじみを控える度合い。exP・exL・exK: 出で遠ざかる先(縦長 / 横長)と、その時の大きさの割合
   const RING_OLD = new URLSearchParams(location.search).get('ring') === 'old';
-  const RGP = { kP: 0.5, kL: 0.4, pitchP: 0.75, pitchL: 0.5, rollP: 0, rollL: 0, yaw: -0.35, oxP: 0, oyP: 0, oxL: 0, oyL: 0, wMax: 1.2, spd: 0.5, tilt: 0.085, outRP: 5, outRL: 7, outW: 0.17, halo: 0.4, exP: [0.45, 0.56], exL: [0.6, 0.72], exK: 0.3, w: -9, a: -9 }; // w・a: 確認用(-9 でなければ、切る位置・向きを その値に止める)
+  // 2026-11-30 夜(本人「四次元の輪を大きくしたり…を指示したつもりはない」): 既定の構図(大きさ・位置・傾き)と にじみを、作り直しの前(d4DTiger: 大きさ 0.21・見下ろす角 0.5・画面の中央・入りと出で大きさも位置も変えない・外の輪郭なし・にじみは控えない)に戻した。
+  // 残したもの: 指への反応の入れ替え(指の位置 = 切る位置と傾き、タップで 90度、触らない時は ひとりでに進む)と、白い面のすき間を埋めた直し(d4DCut の面の四角・白黒の境の線)。
+  // 寄せた構図の版(外の輪郭・にじみを控える・入りと出の動き つき)は ?ring=big(?ring=new も同じ)。?ring=old は 作り直しの前の版 まるごと
+  const RING_BIG = ['big', 'new'].includes(new URLSearchParams(location.search).get('ring') ?? '');
+  const RGP = { kP: 0.5, kL: 0.4, pitchP: 0.75, pitchL: 0.5, rollP: 0, rollL: 0, yaw: -0.35, oxP: 0, oyP: 0, oxL: 0, oyL: 0, wMax: 1.2, spd: 0.5, tilt: 0.085, outRP: 5, outRL: 7, outW: 0.17, halo: 0.4, exP: [0.45, 0.56], exL: [0.6, 0.72], exK: 0.3, inK: 0.28, w: -9, a: -9 }; // w・a: 確認用(-9 でなければ、切る位置・向きを その値に止める)
+  if (!RING_BIG) Object.assign(RGP, { kP: 0.21, kL: 0.21, pitchP: 0.5, pitchL: 0.5, rollP: 0, rollL: 0, oxP: 0, oyP: 0, oxL: 0, oyL: 0, halo: 0, exP: [0.5, 0.5], exL: [0.5, 0.5], exK: 1, inK: 0 }); // 既定: 作り直しの前の構図(inK: 入りで小さく始める割合。exK・exP・exL: 出で遠ざかる大きさと先)
   let cutPh = 0, cutW = 1.2, cutA = 0, cutB = 0, cutBT = 0, cutC = 0, ringPost = 0;
   const LAB4 = new URLSearchParams(location.search).get('lab4') === '1'; // 確認用: 4次元を 2026-11-28 の迷路で見る
   const HINT = new URLSearchParams(location.search).get('hint') === '1'; // 試し: 1周の終わりだけ、送りの帯に墨の上向きの印を書く
@@ -7715,7 +7723,7 @@ export function mountMorph(root: HTMLElement) {
         // つなぎ目: 入り(43.0〜43.6秒)は 7割の大きさから寄る。出(53.2〜54.0秒)は、次の管が生えはじめる所(exP・exL。画面に対する位置)へ 小さく遠ざかる(以前は 画面いっぱいの輪から、離れた所の小さな結び目へ切れた)
         const sm = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c); };
         const eIn = 1 - sm((dtl - 43.0) / 0.6), eOut = sm((dtl - 53.2) / 0.8), ex = port ? RGP.exP : RGP.exL;
-        gl!.uniform4f(uCut4VL, Math.min(vw, vh) * (port ? RGP.kP : RGP.kL) * (1 - 0.28 * eIn * eIn) * (1 - (1 - RGP.exK) * eOut), port ? RGP.pitchP : RGP.pitchL, port ? RGP.rollP : RGP.rollL, RGP.yaw);
+        gl!.uniform4f(uCut4VL, Math.min(vw, vh) * (port ? RGP.kP : RGP.kL) * (1 - RGP.inK * eIn * eIn) * (1 - (1 - RGP.exK) * eOut), port ? RGP.pitchP : RGP.pitchL, port ? RGP.rollP : RGP.rollL, RGP.yaw);
         gl!.uniform4f(uCut4OL, ((port ? RGP.oxP : RGP.oxL) + (ex[0] - 0.5) * eOut) * vw, ((port ? RGP.oyP : RGP.oyL) + (ex[1] - 0.5) * eOut) * vh, 0, 0);
         ringPost = !RING_OLD && !RING4 && !LAB4 && dtl >= 43.0 && dtl < 54.0 ? 1 : 0;
         // 字(?type=mix): 輪の穴を通る字の列。入りは 真ん中から外へ 1.5秒で伸び、出は 点線になって消える(次の管は字なし)
@@ -7981,8 +7989,8 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform3f(pu.beat, beatK, beatPh, beatQ);
     gl!.uniform1f(pu.dark, darkV);
     gl!.uniform1f(puKPat, kpOn ? 1 : 0); // クライン(模様の版): 光のにじみと きらめきを止める(白い面がすべて光り、境が ぼける)
-    { const dpv = cv.width / Math.max(1, vw); if (devOn && ringPost && !lnPost) { const tk = 1; gl!.uniform4f(puCarO, 1 - lpN, (vw < vh ? RGP.outRP : RGP.outRL) * dpv * tk, RGP.outW, RGP.halo); } else gl!.uniform4f(puCarO, devOn ? lnPost * (1 - lpN) : 0, (vw < vh ? CLP.outRP : CLP.outRL) * dpv, CLP.outW, 0.75); if (TYPE_FORM) gl!.uniform1f(puCarT, devOn && ringPost && !lnPost ? 1 : 0); }
-    gl!.uniform1f(pu.glare, carOn ? 0 : lnPost ? glareV * (beatQ === 9 ? 0 : CLP.glare) : glareV); // 線の磨き: きらめきは控えめに。白い地の拍(反転の版)では止める(反転の後から白が足されて、黒い線が灰色に薄まっていた) // 機材(作り直し)の間は、きらめきを足さない(白黒の2値のまま)
+    { const dpv = cv.width / Math.max(1, vw); if (devOn && ringPost && RING_BIG && !lnPost) { const tk = 1; gl!.uniform4f(puCarO, 1 - lpN, (vw < vh ? RGP.outRP : RGP.outRL) * dpv * tk, RGP.outW, RGP.halo); } else gl!.uniform4f(puCarO, devOn ? lnPost * (1 - lpN) : 0, (vw < vh ? CLP.outRP : CLP.outRL) * dpv, CLP.outW, CAR_DIM ? 0.75 : 0); if (TYPE_FORM) gl!.uniform1f(puCarT, devOn && ringPost && RING_BIG && !lnPost ? 1 : 0); }
+    gl!.uniform1f(pu.glare, carOn ? 0 : lnPost && CAR_DIM ? glareV * (beatQ === 9 ? 0 : CLP.glare) : glareV); // 2026-11-30 夜(本人「ノイズ混じりグレア表現は全体的なトンマナに近い」): 機材の にじみ・きらめきは、線の磨きの前の強さに戻した。控えた版は ?car=dim // 線の磨き: きらめきは控えめに。白い地の拍(反転の版)では止める(反転の後から白が足されて、黒い線が灰色に薄まっていた) // 機材(作り直し)の間は、きらめきを足さない(白黒の2値のまま)
     { const dpv = cv.width / Math.max(1, vw); gl!.uniform4f(pu.car, carOn ? 1 : 0, carCd, carDev, 0); gl!.uniform4f(pu.carL, carLX * dpv, (vh - carLY) * dpv, CARP.bgR * Math.max(vw, vh) * dpv, CARP.bgK); gl!.uniform4f(pu.carW, carWX * dpv, (vh - carWY) * dpv, carWR * dpv, carOn && carWR >= 0 ? 1 : 0); }
     { const dpv = cv.width / Math.max(1, vw); gl!.uniform3f(pu.sunG, sunX * dpv, (vh - sunY) * dpv, glareK); }
     gl!.uniform1f(pu.inv, inv > 0 && lpN <= 0 ? 1 : 0);
@@ -7996,8 +8004,8 @@ export function mountMorph(root: HTMLElement) {
     // 下の式は、上で uCarO・uGlare・uGrade・uKPat に入れた値と同じ条件。広げる半径は、3つの読み出しが届く いちばん遠い所 + 2画素
     {
       const dpv = cv.width / Math.max(1, vw);
-      const mCar = devOn ? (ringPost && !lnPost ? 1 - lpN : lnPost * (1 - lpN)) : 0;
-      const mGl = carOn ? 0 : lnPost ? glareV * (beatQ === 9 ? 0 : CLP.glare) : glareV;
+      const mCar = devOn ? (ringPost && RING_BIG && !lnPost ? 1 - lpN : lnPost * (1 - lpN)) : 0;
+      const mGl = carOn ? 0 : lnPost && CAR_DIM ? glareV * (beatQ === 9 ? 0 : CLP.glare) : glareV;
       const mBl = grade[0] + grade[1] + grade[2] > 0.001 && grade[1] + grade[2] > 0 && !kpOn;
       const mK = Math.ceil((Math.max(cv.height * 0.016, 12.6 * Math.max(dpv, 1), Math.max(RGP.outRP, RGP.outRL, CLP.outRP, CLP.outRL) * dpv) + 2) / 8);
       const mOn = MAXSKIP && mK <= 8 && (mCar > 0.001 || mGl > 0.001 || mBl);
