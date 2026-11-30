@@ -17,5 +17,6 @@
 | monoton-latin-400-normal.woff2 | Monoton、ラテン文字だけ。P1 で使う | SIL Open Font License 1.1(全文と著作権表示は OFL-monoton.txt) | npm の @fontsource/monoton 5.3.0 |
 | tilt-prism-latin-full-normal.woff2 | Tilt Prism(可変)、ラテン文字だけ。P1 で使う | SIL Open Font License 1.1(全文と著作権表示は OFL-tilt-prism.txt) | npm の @fontsource-variable/tilt-prism 5.3.0 |
 | major-mono-display-latin-400-normal.woff2 | Major Mono Display、ラテン文字だけ。P1 で使う | SIL Open Font License 1.1(全文と著作権表示は OFL-major-mono-display.txt) | npm の @fontsource/major-mono-display 5.3.0 |
+| noto-serif-jp-subset-200-normal.woff2 | Noto Serif JP ExtraLight(200)から、使う28字だけを抜き出したもの(林触れてみる少し減理由のないひとつでは奥行き面を重ね線引)。/lab/morph-3d/ の ?type=mix で使う | SIL Open Font License 1.1(全文と著作権表示は OFL-noto-serif-jp.txt) | npm の @fontsource/noto-serif-jp 5.3.1 の小分けの書体を、fonttools で抜き出して1つにまとめた |
 
 OFL は、書体を作品やサイトに組み込んで配ることを認めている(書体そのものを単体で売ることは認めていない)。配るときは、それぞれの OFL-….txt(Big Shoulders は OFL.txt)を一緒に置く。

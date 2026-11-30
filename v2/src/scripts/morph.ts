@@ -4022,6 +4022,7 @@ uniform vec4 uRect; // 紙の置き場所(画面の画素。左・上・幅・�
 uniform vec2 uRes;
 uniform float uK;
 uniform vec3 uAb; // 吸収の進み(0〜1。範囲の外 = なし)、地が黒か、画素の倍率
+uniform float uWeave; // 1 = 字を、絵と編み合わせて刷る(?type=mix)
 uniform int uLaw; // 次の表現: 0 線 / 1 しずく / 2 砂 / 3 焼けた紙 / 4 針 / 5 植物 / 6 機材 / 7 4次元 / 8 管 / 9 銀河 / 10 網 / 11 クライン
 out vec4 o;
 float ink(sampler2D t, vec2 uv){
@@ -4055,6 +4056,22 @@ void main(){
   vec2 uv = (p - uRect.xy) / uRect.zw;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
   float aB = ink(uTypeTex, uv);
+  if (uWeave > 0.5 && aB + ink(uTypeTex, uv + vec2(5.0 * uAb.z) / uRect.zw) + ink(uTypeTex, uv - vec2(5.0 * uAb.z) / uRect.zw) > 0.0) {
+    // 編み合わせ(結び目の図の描き方): 画面を なだらかな まだらに分け、片方では字が絵の手前を通り(字のまわりで、絵の線が切れる)、
+    // もう片方では字が絵の奥を通る(絵の線のまわりで、字が切れる)。同じ1本の字画が、絵の上と下を交互に通る
+    float d = uAb.z, S0 = min(uRect.z, uRect.w);
+    float side = smoothstep(0.47, 0.53, vn(p / (0.21 * S0) + 3.7)); // 1 = 字が奥
+    float m0 = matter(gl_FragCoord.xy), mD = m0, iD = aB;
+    for (int i = 0; i < 8; i++) {
+      float an = float(i) * 0.7853982;
+      vec2 o2 = vec2(cos(an), sin(an));
+      mD = max(mD, matter(gl_FragCoord.xy + o2 * 3.0 * d));
+      iD = max(iD, ink(uTypeTex, uv + vec2(o2.x, -o2.y) * 3.5 * d / uRect.zw));
+    }
+    float front = max(aB, (iD - aB) * smoothstep(0.3, 0.55, m0));  // 字と、字のふちで消える絵
+    float back = aB * (1.0 - smoothstep(0.25, 0.5, mD));            // 絵と、絵のふちで消える字
+    aB = mix(front, back, side);
+  }
   float a = aB;
   if (uAb.x > 0.0 && uAb.x < 1.0) {
     float t = uAb.x, d = uAb.z;
@@ -4425,7 +4442,7 @@ export function mountMorph(root: HTMLElement) {
   const TYPE_Q = new URLSearchParams(location.search).get('type') ?? '';
   const TYPE_P = three ? (TYPE_Q === 'mix' ? 10 : Number(/^p([1-9])$/.exec(TYPE_Q)?.[1] ?? 0)) : 0; // 1〜9: その規則で通す / 10(mix): 場面ごとに規則と語を替える
   let tpl: PosterLayer | null = null;
-  let tplMix: ((scene: number) => () => Poster) | null = null, tplScene = -1;
+  let tplMix: ((scene: number) => () => Poster) | null = null, tplScene = -1, tplWeave = false;
   let tplOk = false, tplW = 0, tplH = 0, tplTop = 0, tplBot = 0, tplK = 0, tplSeg = -1, tplAb = 1, tplLaw = 0;
   // 表現の変わり目(展開の時刻。おおよそ): 林 / しずく / 砂とクラドニ / 焼けた紙 / 針 / 植物 / 機材 / 4次元 / 管 / 銀河 / 網 / クライン
   const TPL_CUTS = [4.6, 9.5, 17.5, 21.0, 27.5, 34.5, 42.8, 56.0, 62.0, 72.0, 84.0, 99.5]; // 2026-11-30: 機材は 42.8 まで続く(実機で、4次元の字が機材にかかっていた)。管は 56〜62
@@ -4434,7 +4451,7 @@ export function mountMorph(root: HTMLElement) {
   const tplProg = TYPE_P ? build(FADE_VS, TYPEP_FS) : null;
   const tplTex = tplProg ? gl.createTexture() : null;
   const tplOld = tplProg ? gl.createTexture() : null;
-  const tplU = tplProg ? { rect: gl.getUniformLocation(tplProg, 'uRect'), res: gl.getUniformLocation(tplProg, 'uRes'), k: gl.getUniformLocation(tplProg, 'uK'), ab: gl.getUniformLocation(tplProg, 'uAb'), law: gl.getUniformLocation(tplProg, 'uLaw') } : null;
+  const tplU = tplProg ? { rect: gl.getUniformLocation(tplProg, 'uRect'), res: gl.getUniformLocation(tplProg, 'uRes'), k: gl.getUniformLocation(tplProg, 'uK'), ab: gl.getUniformLocation(tplProg, 'uAb'), law: gl.getUniformLocation(tplProg, 'uLaw'), weave: gl.getUniformLocation(tplProg, 'uWeave') } : null;
   if (tplProg && tplTex && tplOld) {
     for (const [unit, tex] of [[gl.TEXTURE17, tplTex], [gl.TEXTURE18, tplOld]] as [number, WebGLTexture][]) {
       gl.activeTexture(unit); gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -4446,7 +4463,7 @@ export function mountMorph(root: HTMLElement) {
     gl.useProgram(tplProg);
     gl.uniform1i(gl.getUniformLocation(tplProg, 'uTypeTex'), 17); gl.uniform1i(gl.getUniformLocation(tplProg, 'uOld'), 18); gl.uniform1i(gl.getUniformLocation(tplProg, 'uFrame'), 2);
     gl.useProgram(prog);
-    import('./typeHero').then((m) => m.mountTypeHero(TYPE_P, root.dataset.base ?? '')).then((L) => { if (dead) L?.layer.dispose(); else if (L) { tpl = L.layer; tplMix = L.scene; } }).catch(() => {});
+    import('./typeHero').then((m) => m.mountTypeHero(TYPE_P, root.dataset.base ?? '')).then((L) => { if (dead) L?.layer.dispose(); else if (L) { tpl = L.layer; tplMix = L.scene; tplWeave = L.weave; } }).catch(() => {});
   }
   // 管に刷る字(?type=mix の時だけ中身を入れる。ふだんは空の絵をつないでおく: つながないと、別の絵を字として読んでしまう)
   const tubeTex = gl.createTexture();
@@ -6544,6 +6561,7 @@ export function mountMorph(root: HTMLElement) {
         gl!.uniform1f(tplU.k, tplK);
         gl!.uniform3f(tplU.ab, tplAb, darkV, dpv);
         gl!.uniform1i(tplU.law, tplLaw);
+        gl!.uniform1f(tplU.weave, tplWeave ? 1 : 0);
         gl!.enable(gl!.BLEND);
         gl!.blendFunc(gl!.ONE_MINUS_DST_COLOR, gl!.ONE_MINUS_SRC_COLOR);
         gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
