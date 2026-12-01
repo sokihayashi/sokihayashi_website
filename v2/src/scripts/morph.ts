@@ -63,7 +63,8 @@ export function mountMorph(root: HTMLElement) {
   const TYPE_FORM = root.dataset.set === '3d' && new URLSearchParams(location.search).get('type') === 'mix' && (gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) as number) >= 16;
   const VS_TY = TYPE_FORM ? VS.replace('precision highp int;\n', 'precision highp int;\n#define TY_FORM 1\n') : VS;
   // 網の別の版(試し ?end=3d。2026-12-01): 網の場面(72〜84秒)を、120胞体の骨組みを中から見る絵に差し替える。この時だけ、シェーダーに その式を入れる(既定のシェーダーは 前処理の後 1文字も変わらない)
-  const END3D = root.dataset.set === '3d' && new URLSearchParams(location.search).get('end') === '3d';
+  const END3Q = root.dataset.set === '3d' ? new URLSearchParams(location.search).get('end') : null;
+  const END3D = END3Q === '3d' || END3Q === '3d1', E3V = END3Q === '3d' ? 2 : 1; // ?end=3d = 第2版(奥へ進み続ける・線と砂の粒)/ ?end=3d1 = 第1版(2026-12-01 の最初の試作。なめらかな ぼけ)
   const VS_FULL = END3D ? VS_TY.replace('precision highp int;\n', 'precision highp int;\n#define END3D 1\n') : VS_TY;
   const FS_FULL = END3D ? FS.replace('precision highp float;\n', 'precision highp float;\n#define END3D 1\n') : FS;
   // 軽量化(2026-11-30): 頂点シェーダーを 2本に分ける仕組み(展開の流れ = /lab/morph-3d/ だけ)。**既定では使わない(前のとおり 1本)。?vs=split の時だけ**。
@@ -502,6 +503,7 @@ export function mountMorph(root: HTMLElement) {
   //   ox・oy = 絵の中心の ずれ(画面に対する割合)/ wmax = 骨+ぼけの 半分の幅の上限(短辺に対して)/ seed = はじめの向き / node = 頂点の丸(骨の半径の何倍か)/ dD = D の変わる速さ(1秒あたり。寄っていく)/
   //   sfar・sfarT = ピントより奥の ぼけの半径の上限(短辺に対して。触らない時・指を置いた時。奥の細かい網を 広く塗ると重い)/ pull = 置き続けた時に進む速さ(rad/秒)/ pick・tapK = 確認用の読み出し
   const E3P = { D: 2.2, fk: 0.75, r: 0.0095, ap: 0.03, sfar: 0.012, sfarT: 0.035, flow: 0.24, roll: 0.085, ox: 0.04, oy: -0.03, wmax: 0.24, seed: 1, node: 1, dD: -0.04, zfA: 0.72, zfB: 0.16, zfT: 9, zfPh: 0, pull: 0.55, zf: -9, pick: [0, 0, 0], tapK: [-1, -1, 0, 0] };
+  const E3Q = { D: 3.0, fk: 0.68, ox: 0.16, oy: -0.14, off: 0.19, offA: 0.6, T: 1.8, acc: 0.35, rollK: 0.35, rollPh: 0.3, ph0: 0, r: 0.008, band: 1.0, nk0: 0.9, nk1: 1.4, w0: 0.45, wmin: 0.3, wmaxL: 0.9, wmax: 0.24, ap: 0.02, zfK: 1.0, fogA: 1.15, fogB: 1.75, ga: 0.7, gs0: 1.5, gs1: 7, gk: 0.6, dens: 2.0, tex: 0.04, smooth: 0, steer: 1.4, boost: 1.6, stat: [0, 0, 0, 0, 0, 0] }; // 第2版の数値(説明は 下の「第2版」の所)
   let e3On = false; // この場面を描いているコマか(粒の重ね方を替える)
   let e3Frame: ((dtl: number, dt: number, tracking: boolean) => void) | null = null, e3Tap: ((x: number, y: number) => void) | null = null;
   if (END3D) {
@@ -652,6 +654,119 @@ export function mountMorph(root: HTMLElement) {
       gl!.uniform4f(uP, E3P.r, E3P.ox * vw, E3P.oy * vh, E3P.wmax * Math.min(vw, vh));
       gl!.uniform4f(uQ, E3P.node, (E3P.sfar + (E3P.sfarT - E3P.sfar) * Math.min(1, fingOn * 1.2)) * Math.min(vw, vh), 0, 0);
     };
+    // ---- 第2版(?end=3d。2026-12-01 本人「自己相似は もっと どんどん奥に入ってく感じあっていいな」「線の表現は、出し方は変わっていても 表現としては統一感あったほうが」)。第1版は ?end=3d1。
+    // 奥へ進み続ける: 小部屋の中心を結ぶ大円(十二面体が 面どうしで 10個つながった輪の軸)に沿って、止まらずに進む。五角形の窓を 1部屋 T 秒で 次々にくぐる。
+    //   進む(36°)のと同じだけ 軸のまわりに回す(rollK = 1)と、120胞体は 自分自身に重なり 1部屋ごとに 絵が ぴったり元に戻るが、回って見えるほうが勝つので 既定は 0.35(回りは控えめ。窓は 1部屋ごとに 36° ずれて現れる)。窓をくぐる所で 少し速くなる。
+    //   視点は 第1版と同じ「落とした先の空間の、原点から D の所」。原点のまわりが いちばん小さく見える(入れ子の芯)。その向こう側(また大きくなる側)は 霧で消す。
+    // 線の質: 細い線(太さをつぶす)と、砂の粒。ピントは 入れ子の芯に合わせ、手前の骨ほど 粒が散る。
+    // 指・マウス: 置いた所へ 向きを変える(その下の物が 中央へ来る)。押し続けると 速く進む。タップ: その下の部屋へ 一気に抜ける。離すと、いちばん前にある部屋の中心へ 向きを直して 進み続ける。
+    // 数値(window.__morph.e3): D・fk・ox・oy = 第1版と同じ / T = 1部屋を抜ける秒数 / acc = 窓の所の速さの山(0〜1)/ rollK = 進む角に対する 回る角 / r = 骨の半径 /
+    //   wg・w0・wmin・wmaxL = 太さのつぶし方(指数・基準・最小・最大 px)/ ap = 絞り / zfK = ピントの深さ(芯までの距離に対して)/ fogA・fogB = 霧(同じく)/
+    //   ga = 粒の半径 px / gs0・gs1 = 線が消える ぼけの半径 px / gk = 散る半径の倍率 / dens = 粒の濃さ / tex = ピントの合った骨に乗せる粒の割合 / smooth = 1 で なめらかな ぼけ(見比べ用)/
+    //   steer = 向きを変える速さ / boost = 押し続けた時の速さの上乗せ(倍)/ stat = 確認用の読み出し
+    if (E3V === 2) {
+      const Q = E3Q, CA = 0.6283185307179586;
+      const uM = U('uE3M'), uW = U('uE3W'), uF = U('uE3F');
+      // 軸: 小部屋の中心 C[0] を 原点(南極)に、隣の中心を その手前(+z)に置く
+      { const a = C[0]; let b: number[] = C[1], bd = -2; for (let k = 1; k < 120; k++) { const d = d4(a, C[k]); if (d < 0.9999 && d > bd) { bd = d; b = C[k]; } }
+        const m = new Float64Array(16); const rows = [[0.31, 0.83, 0.22, 0.41], [0.17, -0.29, 0.91, 0.23], b, a.map((v) => -v)];
+        // 行の順: w(−a), z(b), x, y の順に 直交させてから 並べ直す
+        const t = new Float64Array(16); [rows[3], rows[2], rows[0], rows[1]].forEach((r, i) => { for (let j = 0; j < 4; j++) t[i * 4 + j] = r[j]; }); orth(t);
+        for (let j = 0; j < 4; j++) { m[j] = t[8 + j]; m[4 + j] = t[12 + j]; m[8 + j] = t[4 + j]; m[12 + j] = t[j]; }
+        R0 = m; }
+      const blkT = new Float32Array(5120 * 4), einfo = new Float32Array(2048 * 4), nsg = new Int32Array(1200), ngr = new Float32Array(1200);
+      let free = false, hold2 = 0, extra = 0, Ko = I4();
+      const turn2 = (dl: M4) => { const A = mm(Ko, Ri); Ru = orth(mm(mm(mm(tr(A), dl), A), Ru)); Rw = mm(mm(A, Ru), R0); };
+      let tap2: { T: number[]; v: number[]; ang: number; t0: number; done: number } | null = null;
+      const tang = (d: number[]) => { const n = Dc * Dc + 1, cd = Dc * d[2], T = [(2 * d[0]) / n, (2 * d[1]) / n, (2 * d[2] * n - 4 * Dc * cd) / (n * n), (4 * cd) / (n * n)], tn = Math.hypot(T[0], T[1], T[2], T[3]); return T.map((v) => v / tn); };
+      const ray2 = (x: number, y: number) => { const d = [(x - (vw / 2 + Q.ox * vw)) / f, -(y - (vh / 2 + Q.oy * vh)) / f, -1], n = Math.hypot(d[0], d[1], d[2]); return [d[0] / n, d[1] / n, d[2] / n]; };
+      const toward = (T: number[], Tf: number[]) => { const c = Math.max(-1, Math.min(1, d4(T, Tf))), v = Tf.map((x, i) => x - c * T[i]), vn = Math.hypot(v[0], v[1], v[2], v[3]); return { ang: Math.acos(c), v: vn > 1e-9 ? v.map((x) => x / vn) : null }; };
+      e3Tap = (x, y) => { const T = tang(ray2(x, y)), r = toward(T, tang([0, 0, -1])); tap2 = { T, v: r.v ?? T, ang: r.v ? r.ang : 0, t0: now, done: 0 }; free = true; };
+      e3Frame = (dtl, dt, tracking) => {
+        if (dtl < 72) { Ru = I4(); tap2 = null; free = false; hold2 = 0; extra = 0; }
+        const tau = Math.max(0, dtl - 72), live = dtl >= 72 && dtl < 84;
+        Dc = Q.D; f = Q.fk * Math.min(vw, vh);
+        const L0 = Math.hypot(Dc, 1), thc = 2 * Math.atan(Dc);
+        const u = tau / Q.T, uc = (((thc - CA / 2) / CA) % 1 + 1) % 1;
+        const phi = CA * (u + (Q.acc * Math.sin(6.2831853 * (u - uc))) / 6.2831853) + Q.ph0;
+        Ri = mm(rotP([0, 0, 0, -1], [0, 0, 1, 0], phi), rotP([1, 0, 0, 0], [0, 1, 0, 0], Q.rollK * phi + Q.rollPh));
+        const Tf = tang([0, 0, -1]), c = xc();
+        Ko = rotP(c, tang([Math.cos(Q.offA), Math.sin(Q.offA), 0]), Q.off); // 視点を 軸から 横へ ずらす(軸の真上を進むと、左右対称の 花の図になる。ずらすと、窓の 片側の骨が すぐそばを通る)
+        Rw = mm(mm(mm(Ko, Ri), Ru), R0);
+        if (tap2) { // タップ: 0.8秒で、その向きへ 向きを変えながら 1部屋ぶん 余分に進む
+          const k = Math.min(1, (now - tap2.t0) / 0.8), e = k * k * (3 - 2 * k), de = e - tap2.done; tap2.done = e;
+          if (tap2.ang > 1e-4) turn2(rotP(tap2.T, tap2.v, tap2.ang * de));
+          turn2(rotP([0, 0, 0, -1], [0, 0, 1, 0], CA * de));
+          if (k >= 1) tap2 = null;
+        } else if (tracking && live) { // 指・マウスの向きへ 曲がる
+          const r = toward(tang(ray2(ptX, ptY)), Tf);
+          if (r.v && r.ang > 2e-3) { turn2(rotP(tang(ray2(ptX, ptY)), r.v, r.ang * (1 - Math.exp(-dt * Q.steer)))); free = true; }
+        } else if (free) { // 離した後: いちばん前にある 部屋の中心へ 向きを直す(部屋の中心を 次々に通る道へ戻る)
+          let bs = -2, bT: number[] | null = null;
+          for (let k = 0; k < 120; k++) { const X = mv(Rw, C[k]), d = d4(X, c); if (d > 0.9435 || d < 0.5) continue; const T = X.map((v, i) => v - d * c[i]), tn = Math.hypot(T[0], T[1], T[2], T[3]), sc = d4(T, Tf) / tn; if (sc > bs) { bs = sc; bT = T.map((v) => v / tn); } }
+          if (bT) { const r = toward(bT, Tf); if (r.v && r.ang > 1e-4) turn2(rotP(bT, r.v, r.ang * (1 - Math.exp(-dt * 1.6)))); }
+        }
+        hold2 = drawing && live ? hold2 + dt : 0; // 押し続ける: 速く進む
+        extra += ((hold2 > 0.2 ? Q.boost : 0) - extra) * (1 - Math.exp(-dt / 0.35));
+        if (extra > 1e-3) { turn2(rotP([0, 0, 0, -1], [0, 0, 1, 0], (CA / Q.T) * extra * dt)); free = true; }
+        // 骨ごとの表: 線に使う枚数(画面での長さで 8〜64)と、砂の粒の数(墨の量 × ピントからの外れ)。16枚の組を 骨に配る
+        const zf = Q.zfK * L0, fogA = Q.fogA * L0, fogB = Q.fogB * L0, mn = Math.min(vw, vh), wm = Q.wmax * mn;
+        for (let i = 0; i < 600; i++) { const v = V[i]; for (let k = 0; k < 4; k++) RV[i * 4 + k] = Rw[k * 4] * v[0] + Rw[k * 4 + 1] * v[1] + Rw[k * 4 + 2] * v[2] + Rw[k * 4 + 3] * v[3]; }
+        const cx = vw / 2 + Q.ox * vw, cy = vh / 2 + Q.oy * vh, sx = [0, 0, 0], sy = [0, 0, 0], ww = [0, 0, 0], sbb = [0, 0, 0];
+        let segSum = 0, grSum = 0, nvis = 0;
+        for (let e = 0; e < 1200; e++) {
+          const i = E[e][0] * 4, j = E[e][1] * 4;
+          let near = false, far = false, mrg = 0, zmin = 1e9, nn = 0;
+          for (let q = 0; q < 3; q++) {
+            const wa = LW[q], wb = LW[2 - q];
+            const X0 = wa * RV[i] + wb * RV[j], X1 = wa * RV[i + 1] + wb * RV[j + 1], X2 = wa * RV[i + 2] + wb * RV[j + 2], X3 = wa * RV[i + 3] + wb * RV[j + 3];
+            const wq = 1 - X3; if (wq < 4e-4) { far = true; break; }
+            const z = Dc - X2 / wq; if (z < 0.2) { near = true; nn++; zmin = Math.min(zmin, 0.2); ww[q] = 0; sbb[q] = 0; continue; }
+            zmin = Math.min(zmin, z);
+            sx[q] = cx + (f * X0) / wq / z; sy[q] = cy - (f * X1) / wq / z;
+            ww[q] = (f * Q.r) / wq / z; // 骨の本当の 半分の幅 px
+            sbb[q] = Math.min(wm, f * Q.ap * Math.abs(1 / z - 1 / zf));
+            mrg = Math.max(mrg, ww[q] * Math.max(1, Q.band) + sbb[q] * Math.max(1, Q.gk) + 4);
+          }
+          nsg[e] = 0; ngr[e] = 0; einfo[e * 4] = 0; einfo[e * 4 + 1] = 0;
+          if (far || zmin > fogB || nn === 3) continue; // 3点とも 視点の後ろ・すぐ前の骨は 出さない
+          let len = 300, wI = Math.max(ww[0], ww[1], ww[2]), sB = Math.max(sbb[0], sbb[1], sbb[2]), cw = 0;
+          if (!near) {
+            const l1 = Math.hypot(sx[1] - sx[0], sy[1] - sy[0]), l2 = Math.hypot(sx[2] - sx[1], sy[2] - sy[1]); len = l1 + l2; mrg += 0.15 * len;
+            if (Math.max(sx[0], sx[1], sx[2]) < -mrg || Math.min(sx[0], sx[1], sx[2]) > vw + mrg || Math.max(sy[0], sy[1], sy[2]) < -mrg || Math.min(sy[0], sy[1], sy[2]) > vh + mrg) continue;
+            wI = ww[1]; sB = sbb[1];
+            const a1 = l1 * (ww[0] + ww[1] + 0.3), a2 = l2 * (ww[1] + ww[2] + 0.3), m = a1 / Math.max(1e-6, a1 + a2); // 墨の量の、手前半分の割合
+            cw = Math.max(-0.95, Math.min(0.95, (0.5 - m) / Math.max(0.02, m * (1 - m))));
+          }
+          const sg = len > 140 ? 64 : len > 56 ? 32 : len > 20 ? 16 : 8;
+          const bl = Math.min(1, Math.max(0, (sB - Q.gs0) / Math.max(0.01, Q.gs1 - Q.gs0))), fg = 1 - Math.min(1, Math.max(0, (zmin - fogA) / (fogB - fogA)));
+          const gr = Q.ga * Math.min(2, Math.max(0.8, 0.8 + 0.3 * wI)), ll = Math.min(len, 1.5 * (vw + vh)), nk = Math.min(1, Math.max(0, (wI - Q.nk0) / Q.nk1)); // 細い奥の骨には 帯の粒を乗せない(粒は 手前の骨に回す)
+          const g = Q.smooth ? 0 : Math.min(6000, ((Q.dens * ll * 2 * (wI * Q.band + 0.4) * nk) / (Math.PI * gr * gr) + Q.tex * ll * (0.3 + bl)) * fg);
+          nsg[e] = sg; ngr[e] = g; einfo[e * 4] = 1; einfo[e * 4 + 1] = cw; segSum += sg; grSum += g; nvis++;
+        }
+        const NB = 4864, room = NB * 16 - segSum - nvis * 16, gk = grSum > room ? Math.max(0, room) / grSum : 1;
+        blkT.fill(0);
+        let bi = 0, used = 0;
+        for (let e = 0; e < 1200 && bi < NB; e++) {
+          if (!nsg[e]) continue;
+          const nb = Math.min(NB - bi, Math.ceil((nsg[e] + ngr[e] * gk) / 16)), nq = nb * 16; used += nq;
+          for (let k = 0; k < nb; k++, bi++) { blkT[bi * 4] = e; blkT[bi * 4 + 1] = k; blkT[bi * 4 + 2] = Math.min(nsg[e], nq); blkT[bi * 4 + 3] = nq; }
+        }
+        Q.stat = [nvis, segSum, Math.round(grSum), +gk.toFixed(3), bi, +phi.toFixed(3)];
+        gl!.activeTexture(gl!.TEXTURE6); gl!.bindTexture(gl!.TEXTURE_2D, gaskTex);
+        gl!.texSubImage2D(gl!.TEXTURE_2D, 0, 0, 5, 1024, 2, gl!.RGBA, gl!.FLOAT, einfo);
+        gl!.texSubImage2D(gl!.TEXTURE_2D, 0, 0, 8, 1024, 5, gl!.RGBA, gl!.FLOAT, blkT);
+        gl!.activeTexture(gl!.TEXTURE0);
+        for (let i = 0; i < 16; i++) r32[i] = Rw[i];
+        gl!.uniform4fv(uR, r32);
+        gl!.uniform4f(uC, Dc, f, zf, Q.ap);
+        gl!.uniform4f(uP, Q.r, Q.ox * vw, Q.oy * vh, wm);
+        gl!.uniform4f(uQ, 0, 0, 0, 0);
+        gl!.uniform4f(uM, 2, Q.ga, Q.gs0, Q.gs1);
+        gl!.uniform4f(uW, Q.band, Q.w0, Q.wmin, Q.wmaxL);
+        gl!.uniform4f(uF, fogA, fogB, Q.smooth ? 1 : 0, Q.gk);
+      };
+    }
   }
   // LP: 下の情報の面の枠線(線分の一覧)。送ると、粒がこの線に組み直る。
   const FR_W = 256, FR_H = 1, frBuf = new Float32Array(FR_W * FR_H * 4);
@@ -3361,7 +3476,7 @@ export function mountMorph(root: HTMLElement) {
 
   (window as unknown as Record<string, unknown>).__morph = {
     sfx, // 確認用: 音(?sfxrec で録れる)
-    e3: E3P, // 確認用: 網の別の版(?end=3d)の数値
+    e3: E3V === 2 ? E3Q : E3P, // 確認用: 網の別の版(?end=3d = 第2版 / ?end=3d1 = 第1版)の数値
     rot4, rv4, // 確認用: 4次元の向き(管が投影の極を通る所を、撮って確かめる)
     // 確認用: この先の並び(表現・区間・長さ)
     plan(n = 40) { seqAt(n); return seq.slice(0, n).map((c, i) => `${secOf[i]}:${c}:${lenOf[i].toFixed(2)}`); },

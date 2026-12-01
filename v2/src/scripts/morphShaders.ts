@@ -126,6 +126,10 @@ uniform vec4 uE3C;    // (視点の位置 D(立体射影した空間で、原点
 uniform vec4 uE3P;    // (骨の半径(3次元球面の上の角度 rad), 絵の中心の ずれ x, y(px), 骨+ぼけの 半分の幅の上限 px)
 uniform vec4 uE3Q;    // (頂点の丸の半径 ÷ 骨の半径(0 = 丸を出さない), ピントより奥の ぼけの半径の上限 px(奥の細かい網を 広く塗りすぎない), -, -)
 float gE3 = 0.0;      // この粒が この版の骨か(main で 奥行きを そろえる)
+// 第2版(?end=3d。第1版は ?end=3d1): 奥へ進み続ける + 線の質を ほかの場面に そろえる(細い線と、砂の粒)。uE3M.x < 1.5 の時は 第1版の式のまま
+uniform vec4 uE3M;    // (版 1 / 2, 粒の半径 px, 線が消えはじめる ぼけの半径 px, 線が消えきる ぼけの半径 px)
+uniform vec4 uE3W;    // (砂の帯の幅 ÷ 骨の本当の幅, 線の半分の幅の基準 px, 最小, 最大)。線の幅 = 基準 × √(本当の幅 ÷ 基準) を 最小〜最大に収める(線は いつも細い。太さは 砂の帯で出す)
+uniform vec4 uE3F;    // (霧の始まる奥行き, 霧で消えきる奥行き, 1 = なめらかな ぼけ(見比べ用)/ 0 = 粒が散る ぼけ, 粒の散る半径の倍率)
 #endif
 out vec2 vQ; out vec2 vUV; out vec2 vCell; out vec2 vShape; out vec2 vRib;
 out vec4 vMix;  // x: 丸さ / y: 不透明さ(1 = ふつうに重なる, 0 = 光として足す) / z: 線を引くか / w: 表(+) か 裏(-)
@@ -3911,6 +3915,84 @@ O e3Cell(){
   }
   return o;
 }
+// ---- 第2版(2026-12-01 本人「自己相似は もっと どんどん奥に入ってく感じ」「線の表現は、出し方は変わっていても 表現としては統一感あったほうが」)。
+// 粒の割り当て: 16枚ずつの組(4864組)を、JS が 毎コマ 骨に配る(表 8192〜: 骨の番号, その骨の何組めか, 線に使う枚数, その骨の全部の枚数)。
+// 骨ごとに、はじめの nseg 枚が 線(円弧を割った台形。第1版と同じ作り)、残りが 砂の粒。粒は 骨の上の決まった所に貼りついていて、ピントから外れるほど 骨のまわりへ散る
+// (ぼけ = 砂が散る。クラドニの砂・いまの網の円と 同じ丸い粒)。線は、ぼけの半径が uE3M.z〜w の間で消えていき、粒だけが残る。ピントの合った骨にも 粒が少し乗る(縁の ざらつき)。
+float e3W(float wt, out float al){ // 太さをつぶす。画素より細い線は、幅を保って 薄くする(なめらかな ぼけ の時だけ薄くする)
+  float wr = uE3W.y * sqrt(max(wt, 1e-4) / uE3W.y);
+  al = clamp(wr / uE3W.z, 0.3, 1.0);
+  return clamp(wr, uE3W.z, uE3W.w);
+}
+O e3Cell2(){
+  O o = base();
+  o.tex = 0.0; o.gate = 1.0; o.col = vec3(0.0); o.alpha = 1.0; o.shape = vec2(0.0); o.round = 3.0;
+  o.centre = vec3(uView * 0.5, 0.0); o.corner = o.centre;
+  gE3 = 1.0;
+  float F = uE3C.y;
+  const float ZN = 0.12;
+  int blk = gI / 16;
+  if (blk >= 4864) return o;
+  vec4 B = gkT(8192 + blk);
+  int nq = int(B.w + 0.5); if (nq < 1) return o;
+  int e = int(B.x + 0.5), q = int(B.y + 0.5) * 16 + (gI - blk * 16), nseg = int(B.z + 0.5);
+  if (q >= nq) return o;
+  vec4 a = gkT(e * 2), b = gkT(e * 2 + 1);
+  bool smo = uE3F.z > 0.5;
+  if (q < nseg) {
+    float t0 = float(q) / float(nseg), t1 = float(q + 1) / float(nseg);
+    vec2 S0, S1, d0, d1; float z0, z1, q0, q1;
+    e3Pt(a, b, t0, S0, z0, q0, d0); e3Pt(a, b, t1, S1, z1, q1, d1);
+    if (min(q0, q1) < 4e-4 || min(z0, z1) < (smo ? ZN : 0.32)) return o; // 視点のすぐ前を横切る骨は、線を出さない(硬い線のまま出すと、画面を横切る まっすぐな細い線になる)。砂の粒だけ残る
+    bool hi = aQ.x > 0.0;
+    vec2 S = hi ? S1 : S0; float z = hi ? z1 : z0, wq = hi ? q1 : q0;
+    float al; float w = e3W(F * uE3P.x / wq / z, al);
+    float sb = F * uE3C.w * abs(1.0 / z - 1.0 / uE3C.z);
+    float g = smoothstep(ZN, ZN * 2.5, z) * smoothstep(5e-4, 3e-3, wq);
+    float s = 0.2; // 縁は硬く(ほかの場面の線と同じ: 墨か地かの 2値。ぼかさない)
+    if (smo) { s = 0.55 + min(sb, uE3P.w); g *= al * (1.0 - smoothstep(uE3F.x, uE3F.y, z)); }
+    else {
+      // 2値のまま 消す: ピントから外れた線は、小片が 抜けていって ほどける(薄くしない)。霧の中の線は、細くなってから 切れる
+      float zm = 0.5 * (z0 + z1), fg = smoothstep(uE3F.x, uE3F.y, zm);
+      float brk = smoothstep(uE3M.z, uE3M.w, F * uE3C.w * abs(1.0 / zm - 1.0 / uE3C.z));
+      // 本当の太さが 線の太さを大きく超える骨(手前の骨・視点の後ろへ回り込む骨)も、線は抜けて 砂の帯だけになる(細い線のまま残すと、画面を横切る まっすぐな線になる)
+      brk = max(brk, smoothstep(4.0, 9.0, F * uE3P.x / min(q0, q1) / min(z0, z1)));
+      if (fg > 0.98 || hsh(uint(e) * 131U + uint(q) * 17U + 3U) < brk) return o;
+      w *= 1.0 - 0.5 * smoothstep(uE3F.x, uE3F.y, z);
+    }
+    if (g < 0.004) return o;
+    float f = w / (w + s), W = w + s;
+    float L0 = length(d0), L1 = length(d1);
+    vec2 T0 = L0 > 1e-9 ? d0 / L0 : vec2(1.0, 0.0), T1 = L1 > 1e-9 ? d1 / L1 : vec2(1.0, 0.0), T = hi ? T1 : T0;
+    float cr = T0.x * T1.y - T0.y * T1.x, dt = dot(T0, T1);
+    if (dt < 0.0) return o;
+    float Rc = length(S1 - S0) / max(abs(atan(cr, dt)), 1e-5);
+    float Wv = aQ.y * cr > 0.0 ? min(W, 0.95 * Rc) : W;
+    o.corner = vec3(S + vec2(-T.y, T.x) * Wv * aQ.y, 0.0); o.round = 3.0 + 0.98 * f;
+    o.centre = vec3(S, 0.0); o.shape = vec2(W);
+    o.col = D_PAPER * g; o.alpha = g;
+  } else {
+    int gi = q - nseg, ng = nq - nseg;
+    uint hb = uint(e) * 7919U + uint(gi) * 31U;
+    float u = (float(gi) + hsh(hb + 1U)) / float(ng), c = gkT(5120 + e).y;
+    vec2 S, dS; float z, wq;
+    e3Pt(a, b, u + c * u * (1.0 - u), S, z, wq, dS); // c: 画面で長い側(手前の端)へ 粒を寄せる(骨に沿って、画面の長さあたり 同じ数になるように)
+    if (wq < 4e-4 || z < ZN) return o;
+    float wt = F * uE3P.x / wq / z;
+    float sb = F * uE3C.w * abs(1.0 / z - 1.0 / uE3C.z);
+    float g = smoothstep(ZN, ZN * 2.5, z) * smoothstep(5e-4, 3e-3, wq);
+    if (g < 0.004 || hsh(hb + 6U) < smoothstep(uE3F.x, uE3F.y, z)) return o; // 霧の中では、粒が 間引かれて消える(薄くしない)
+    float L = length(dS); vec2 T = L > 1e-9 ? dS / L : vec2(1.0, 0.0);
+    float r1 = hsh(hb + 2U), r2 = hsh(hb + 3U) * 6.2831853, r3 = hsh(hb + 4U), r4 = hsh(hb + 5U);
+    // 粒の置き場: 骨の本当の太さの帯の中(手前の骨は、太い線ではなく 砂の帯になる)+ ピントから外れた分だけ まわりへ散る(芯に濃く、外へ まばらに)
+    vec2 P = S + vec2(-T.y, T.x) * (wt * uE3W.x + 0.4) * (2.0 * r3 - 1.0) + vec2(cos(r2), sin(r2)) * min(sb * uE3F.w, uE3P.w) * pow(r1, 0.75);
+    float ga = uE3M.y * clamp(0.8 + 0.3 * wt, 0.8, 2.0) * (0.8 + 0.4 * r4); // 手前の骨ほど 粒も大きい(いまの網の円と同じ)
+    if (P.x < -3.0 || P.y < -3.0 || P.x > uView.x + 3.0 || P.y > uView.y + 3.0) return o;
+    o.corner = vec3(P + aQ * ga, 0.0); o.centre = vec3(P, 0.0); o.shape = vec2(ga); o.round = 1.0;
+    o.col = D_PAPER * g; o.alpha = g;
+  }
+  return o;
+}
 #endif
 O sDev(){
   float t = uDev.x;
@@ -3954,7 +4036,7 @@ O sDev(){
   return base(); // 最初の場面用の頂点シェーダー(軽量化 2026-11-30): 1.2秒から先の場面は入れない。その前に、全部入りのシェーダーへ切り替わる(JS の vsSwitch)
 #else
 #ifdef END3D
-  if (tt >= 64.0 && tt < 76.0) return e3Cell(); // 網の場面(72.0〜84.0秒)を、120胞体の骨組みに差し替える(?end=3d の時だけ。切りで入って 切りで出る)
+  if (tt >= 64.0 && tt < 76.0) { if (uE3M.x > 1.5) return e3Cell2(); return e3Cell(); } // 網の場面(72.0〜84.0秒)を、120胞体の骨組みに差し替える(?end=3d の時だけ。切りで入って 切りで出る)
 #endif
   DP A, B; float b = 0.0; float push = 0.35; float wk = 1.0; float wr = 60.0; dvHy = 0.0;
   dvWeb = dvA1 < 0.35; // 粒の35%が網の直線(約2.7万本)
