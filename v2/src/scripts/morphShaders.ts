@@ -97,6 +97,7 @@ uniform vec4 uGalV;          // 銀河(線の版): 画面の中での傾き rad 
 uniform vec4 uCut4O;         // 4次元の輪(切り口): 画面の中の ずれ(px。x, y)/ - / -
 uniform vec4 uLn2;           // 機材(線の磨き): 面の点の半径(いま, 次。立体の単位)/ 奥行きの縮尺 / しわの線の太さの倍率
 uniform float uJoinOld;      // 確認用(?join=old): 毛 → 植物のつなぎを、2026-11-30 の作り直しの前(粒が まっすぐ飛ぶ)に戻す
+uniform float uJoinPrev;     // 確認用(?join=prev): 毛 → 植物のつなぎを、2026-12-01 の直しの前(大きな渦で株の根へ運ぶ)に戻す
 uniform float uGrassOld;     // 確認用(?grass=old): 芽の場面を、2026-11-30 の作り直しの前の見え方に戻す
 uniform float uChlR;         // 48: 鳴る紙(クラドニ)の向き。2026-11-28 から 0(画面にそろえる。本人「斜め28°にこだわる必要はもう全くない」)。以前は 28° で、なぞると回った
 uniform vec4 uSlc;           // 48: 4次元の切り口(切る位置, 切る向き, 拍で版を入れ替える, 効き)。版は、画面に出ない軸(w)で決まる
@@ -2084,6 +2085,27 @@ vec3 dWhorl(vec3 P, vec2 N, float Rc, float sgn, float hj, float t, out float s,
   vec2 w = vec2(co * v.x - si * v.y, si * v.x + co * v.y) * (1.0 - s);
   return vec3(N.x + w.x, P.y * (1.0 - s), N.y + w.y);
 }
+// ---- 毛 → 植物のつなぎ、直し 2(2026-12-01 本人「花の部分はまだ無駄な横切りもある」)。以前の版(上の dWhorl で、短い辺の 0.42倍 までの毛を株の根へ運ぶ)は ?join=prev
+// 横切りの正体は 3つ: (1) 縦長で、見る位置を下げる動き(dvCamY。27.0〜29.5秒に 画面の高さの 3割)が 毛にも掛かり、毛の全体が下へ滑った。(2) 渦が遠い毛(画面で 200px 先)まで株の根へ運んだ。
+//   (3) 運ぶ時間が長く、白い地への反転(28.8秒)の後も 房が宙に残った。
+// いま: 毛は、27.0秒の見る位置のまま動かさない(毛の間、見る位置を止める)。植物は、はじめから 落ち着く先の見る位置で、その場に立つ。
+//   株の根(画面の上の位置)から 短い辺の 1割 以内に根がある毛だけ、その株の根へ小さく巻き込む(茎が見えはじめる頃に巻き終わる。遅くとも 28.8秒 = 白い地への反転の前)。
+//   それより遠い毛は どこへも運ばない: 自分の根もとへ、伸びた道を戻って引っ込む(生えた時の逆)。まず どこでも 毛が節の線へ戻り、その線が 株から遠い所から先に消えて、28.6秒までに終わる。
+//   粒は、毛が消えた時から 自分の株の根を出て、育つ株の中の位置へ上がる(29.25秒までに全部。その後は dPlant だけ)。
+//   27.6秒で毛の描かれ方が 1コマで替わるのは、拍の版(ソラリゼーション。morph.ts の BEATS / PLATE_FAM)の切り替え。ここでは触っていない。
+const float JN_T0 = 27.0, JN_D = 0.5, JN_A = 2.1;
+float dvJnY = 0.0, dvJnP = 1.2; // つなぎの間の、植物の側の見る位置(sDev で決める)
+// 株の根のすぐ近くの毛を、根へ小さく巻き込む(画面の上で。内側が先に回る)
+vec3 dWhorlN(vec3 C, vec3 Nc, float Rn, float T0, float sgn, float hj, float t, out float s, out float te){
+  vec2 v = C.xy - Nc.xy; float r0 = length(v);
+  float Ts = T0 + 0.33 * pow(min(r0 / Rn, 1.3), 0.8) + 0.04 * hj;
+  float g = clamp((t - Ts) / JN_D, 0.0, 1.0);
+  s = g * g; te = Ts + JN_D;
+  float a = sgn * JN_A * (0.45 * g + 0.55 * s) * (0.75 + 0.5 * hj);
+  float co = cos(a), si = sin(a);
+  vec2 w = vec2(co * v.x - si * v.y, si * v.x + co * v.y) * (1.0 - s);
+  return vec3(Nc.xy + w, mix(C.z, Nc.z, s));
+}
 DP dGrass(float t, float kt){
   if (uGrassOld > 0.5) return dGrassOld(t, kt);
   vec2 c = uView * 0.5;
@@ -2159,7 +2181,37 @@ DP dGrass(float t, float kt){
   float amp = 0.2 + 0.15 * cls;
   float th = 0.85 + amp * (2.0 * stroke - 1.0) + (h4 - 0.5) * 0.14 + 0.25 * sin(dot(R, vec2(0.004, -0.003)) / sc + uTime * 0.21);
   float bend = 0.10 + 0.22 * rec * (0.5 + 0.25 * cls) + 0.5 * curl;
-  float cur = max(len * gr * shH * (1.0 + 0.15 * tr), 2.4); // 生える前は、線の上の白い種(砂の線が そのまま残る)
+  // つなぎ(直し 2): 株の根に近い毛か、遠い毛かを、画面の上の距離で決める
+  bool jNear = false; vec3 jNc = vec3(0.0); float jLen = 1.0, jW = 1.0, jS = 0.0, jTe = 99.0, jT0 = 0.0, jSgn = 1.0, jHj = 0.0, jRn = 1.0;
+  if (uJoinOld < 0.5 && uJoinPrev < 0.5 && t > JN_T0) {
+    int nk = dPlantN(), bi = 0; float best = 1e9;
+    // 株の根の、画面の上の位置(植物の側の見る位置で。dCam の式を 床の点(高さ 0)について開いたもの。dCam を変えたら ここも合わせる)
+    float p0 = dvCamP; dvCamP = dvJnP; float pj = dPit(kt), yj = dYaw(kt); dvCamP = p0;
+    float zj = mix(1.0, uFlat > 0.5 ? 1.45 : 0.94, kt), Yj = mix(0.0, uView.y * 0.03, kt) + dvJnY * kt, cyw = cos(yj), syw = sin(yj), cpt = cos(pj), spt = sin(pj);
+    for (int i = 0; i < DK; i++) {
+      if (i >= nk) break;
+      vec2 q = dPlantRoot(i); float z1 = -q.x * syw + q.y * cyw;
+      vec3 qc = vec3(c.x + (q.x * cyw + q.y * syw) * zj, c.y + Yj + z1 * spt * zj, z1 * cpt * zj);
+      float d = distance(dScr(qc), Rs); if (d < best) { best = d; jNc = qc; bi = i; }
+    }
+    jHj = hsh(uint(bid) * 71U + 29U);
+    float ms = min(uView.x, uView.y);
+    jRn = ms * 0.1;
+    if (best < jRn * (0.8 + 0.2 * jHj)) {
+      // 近い毛: 株が伸びはじめる時刻(dPlant の gs の始まり)に合わせて巻き込む。巻かれる前に 6割の長さへ縮む(長い毛の先が 大きく掃かない)
+      jNear = true; jSgn = bi - (bi / 2) * 2 == 0 ? 1.0 : -1.0;
+      jT0 = clamp(27.3 + hsh(uint(bi) * 29U + 11U) * 0.9 + 0.1, JN_T0, 27.85);
+      jLen = 1.0 - 0.4 * dsm(jT0 - 0.35, jT0 + 0.3, t);
+    } else {
+      // 遠い毛: その場で、伸びた道を戻って根もとへ引っ込み、細って消える。株から遠い所から先に
+      float dn = clamp((best - jRn) / (ms * mix(0.5, 0.9, clamp(uView.y / uView.x - 1.0, 0.0, 1.0)) - jRn), 0.0, 1.0);
+      // 2段: まず どこでも、毛が節の線へ引っ込む(毛並みが、もとのクラドニの細い線に戻る)。次に、その線が 株から遠い所から先に消える
+      float T1 = JN_T0 + 0.35 * hsh(uint(bid) * 37U + 3U), s1 = dsm(T1, T1 + 0.55, t);
+      float Ts = 27.4 + 0.6 * (1.0 - dn) + 0.2 * jHj, sr = dsm(Ts, Ts + 0.4, t);
+      jLen = (1.0 - 0.82 * s1) * (1.0 - sr); jW = 1.0 - sr * sr * sr; jS = sr; jTe = Ts + 0.4;
+    }
+  }
+  float cur = max(len * gr * shH * (1.0 + 0.15 * tr), 2.4) * jLen; // 生える前は、線の上の白い種(砂の線が そのまま残る)
   float lift = (0.2 + 0.25 * h4 + 0.3 * tr) * cur;
   float segL = cur / fn / PL;
   vec2 q = uv, dp = vec2(0.0); float go = 1.0; vec3 Pa = vec3(R.x, 0.0, R.y), Pb = Pa;
@@ -2183,8 +2235,8 @@ DP dGrass(float t, float kt){
   // 植物へ飛び立つ粒は、飛ぶ前に節が縮む(長い節のまま飛ぶと、途中が針金の もつれに見えた。以前の短い芽と同じく、点になって飛ぶ)
   float whW = 1.0; dvWhS = 0.0; dvWhTe = 99.0;
   if (uJoinOld > 0.5) { float sh = 1.0 - 0.8 * dsm(27.0 + dvA2 * 2.3 - 0.2, 27.0 + dvA2 * 2.3 + 0.3, t); vec3 mid = (Pa + Pb) * 0.5; Pa = mid + (Pa - mid) * sh; Pb = mid + (Pb - mid) * sh; }
-  else if (t > WH_T0) {
-    // つむじ: 毛の根に いちばん近い株の根へ(毛1本の節は、同じ株へ。途中で ちぎれない)
+  else if (uJoinPrev > 0.5 && t > WH_T0) {
+    // (?join=prev)つむじ: 毛の根に いちばん近い株の根へ(毛1本の節は、同じ株へ。途中で ちぎれない)
     int nk = dPlantN(), bi = 0; float best = 1e9; vec2 N = vec2(0.0);
     for (int i = 0; i < DK; i++) { if (i >= nk) break; vec2 q = dPlantRoot(i); float d = distance(q, R); if (d < best) { best = d; N = q; bi = i; } }
     float hj = hsh(uint(bid) * 71U + 29U);
@@ -2205,8 +2257,11 @@ DP dGrass(float t, float kt){
   vec3 seed = D_PAPER * (0.8 + 0.2 * dvA1);
   vec3 col = D_PAPER * mix(1.0, hb * 0.8, smoothstep(0.0, 0.6, u1)) * (1.0 + 0.9 * exp(-2.5 * p) * u1) * (1.0 - 0.5 * tr * smoothstep(0.0, 0.3, u1)); // 根もとは白い芯。先へ向かって、毛の種類ごとの灰色へ
   col = mix(seed, col, sprout) * (1.0 + 1.4 * min(shf, 1.0));
+  vec3 Ca = dCam(Pa, kt), Cb = dCam(Pb, kt);
+  if (jNear) { float sa, ta; Ca = dWhorlN(Ca, jNc, jRn, jT0, jSgn, jHj, t, sa, ta); Cb = dWhorlN(Cb, jNc, jRn, jT0, jSgn, jHj, t, jS, jTe); jW = 1.0 - jS * jS * jS; }
+  if (uJoinOld < 0.5 && uJoinPrev < 0.5 && t > JN_T0) { dvWhS = jS; dvWhTe = jTe; whW = jW; }
   float w = mix(0.8, (0.42 + 0.09 * cls) * (1.0 - 0.6 * u0), sprout) * whW;
-  return dSeg(dCam(Pa, kt), dCam(Pb, kt), w, col, 1.0);
+  return dSeg(Ca, Cb, w, col, 1.0);
 }
 // ---- 植物(塔の場面の置きかえ): 9つのしずくから伸びる。茎は光(指)のほうへ弧を描いて曲がる。
 // 葉は黄金角(137.5°)ずつ回って9枚。てっぺんの花は種の渦(ヴォーゲルの式: r = √i, θ = i × 137.5° → フィボナッチの螺旋)。
@@ -3770,9 +3825,11 @@ O sDev(){
   float first = 1.0 - step(0.5, uDev.y);
   int NG = ${NU} * NVi - 4096;
   dvCamP = dCamPath(t);
+  float camYf = 0.0; // 植物の場面で 見る位置が落ち着く先(縦長だけ。下の dvCamY の、27.0〜29.5秒の移りを除いた値)
   // 2026-11-29: 縦長の画面では、指を追う回り込み(±0.5 rad)で 奥と手前の株が画面の幅ほども動き、頭が見出しにかかった。植物の間だけ 4割に弱める
   if (uView.y > uView.x * 1.3 && uFlat < 0.5) {
     dvTiltK = 1.0 - 0.6 * dsm(26.0, 28.5, t) * (1.0 - dsm(34.4, 36.4, t));
+    camYf = uView.y * 0.3 * (1.0 - dsm(34.4, 36.0, t));
     dvCamY = uView.y * 0.3 * dsm(27.0, 29.5, t) * (1.0 - dsm(34.4, 36.0, t)); // 2026-11-29: 縦長では、植物が伸びる間 見る位置を上げて地面を下端へ(下の3割が空いていた)。綿毛が飛んで真上から見るまでに戻す
   }
   if (gI >= NG) return dPaper(t, first, NG);
@@ -3819,10 +3876,24 @@ O sDev(){
   else if (t < 17.5) { A = dChl(t, 0.0); B = A; push = 0.0; wk = 0.2; } // 2026-11-28: 指で歪ませるのを弱めた(以前 0.5)。叩く・鳴らし続ける・回すが主役
   else if (t < 21.0) { A = dChl(t, kt); B = dGrass(t, kt); b = dsm(19.5 + dvA2 * 0.9, 20.1 + dvA2 * 0.9, t); push = 0.0; wk = 0.6; } // 粒ごとに少しずつ(全部が同時に飛ぶと、暗い途中の粒だけの空の画面になった) // 紙が傾いて青く焼け、白く抜けた砂が芽になる
   else if (t < 27.0) { A = dGrass(t, kt); B = A; push = 0.0; wk = 0.12; } // 2026-11-28: 歪ませる押しは弱く(以前 0.5)。芽は風の場(ばね)と、タップの衝撃の輪で動く
-  else if (t < 30.5 && uJoinOld < 0.5) { // 2026-11-30: 毛は つむじに巻き込まれて渦の中心へ消え、粒は自分の株の根から出る(dGrass の終わりの説明)
+  else if (t < 30.5 && uJoinOld < 0.5 && uJoinPrev > 0.5) { // (?join=prev)2026-11-30: 毛は つむじに巻き込まれて渦の中心へ消え、粒は自分の株の根から出る(dGrass の終わりの説明)
     A = dGrass(t, kt); float ws = dvWhS, te = dvWhTe; B = dPlant(t, kt);
     if (ws > 0.999) A = dDot(dCam(dvPlantR, kt), vec2(0.0), 1.0, B.col);
     b = dsm(te, te + 0.45, t); push = 0.0; wk = 0.8;
+  }
+  else if (t < 30.5 && uJoinOld < 0.5) { // 2026-12-01(直し 2。dGrass の前の説明): 毛は 27.0秒の見る位置のまま その場で引っ込み、植物は 落ち着く先の見る位置で その場に立つ
+    float cy0 = dvCamY, cp0 = dvCamP;
+    dvJnY = camYf; dvJnP = cp0;
+    if (t < 29.3) { // 毛は 28.8秒までに消え、粒は 29.25秒までに 自分の株へ入り終える。その後は 植物だけを計算する
+      dvCamY = 0.0; dvCamP = uFlat > 0.5 ? 1.5707963 : 1.2; // 毛の側: 見る位置を止める(下げない・寝かせない)
+      A = dGrass(t, kt); float ws = dvWhS, te = dvWhTe;
+      dvCamY = dvJnY; dvCamP = cp0;                          // 植物の側: 下げ終わった位置(見る角度は これまでどおり 30.5秒まで寝ていく)
+      B = dPlant(t, kt);
+      if (ws > 0.999) A = dDot(dCam(dvPlantR, kt), vec2(0.0), 1.0, B.col);
+      b = dsm(te, te + 0.45, t);
+    } else { dvCamY = dvJnY; B = dPlant(t, kt); A = B; b = 1.0; }
+    dvCamY = cy0;
+    push = 0.0; wk = 0.8;
   }
   else if (t < 30.5) { A = dGrass(t, kt); B = dPlant(t, kt); b = dsm(27.0 + dvA2 * 2.3, 28.1 + dvA2 * 2.3, t); push = 0.0; wk = 0.8; } // 1粒の移りは短く、粒ごとにずらす(途中の暗い粒ばかりの画面にしない)
   else if (t < 34.5 || (uObjOn < 0.5 && t < 42.5)) { A = dPlant(t, kt); B = A; push = 0.0; wk = 0.1 + 0.3 * dvHy * dvHy; wr = 100.0; } // 2026-11-28: 茎は風の場で しなる(以前 0.3 + 1.2·dvHy²) // 上ほど、なぞった向きへ しなる(花の頭が ちぎれないよう、広く効かせる)

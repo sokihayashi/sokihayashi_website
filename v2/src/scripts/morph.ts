@@ -164,7 +164,7 @@ export function mountMorph(root: HTMLElement) {
   const u = {
     view: U('uView'), dp: U('uDp'), w: U('uW'), time: U('uTime'), phase: U('uPhase'), k: U('uK'), twK: U('uTwK'), zK: U('uZK'),
     pass: U('uPass'), asp: U('uAsp'), pitch: U('uPitch'), cols: U('uCols'), cells: U('uCells'), step: U('uStep'),
-    focus: U('uFocus'), focusAsp: U('uFocusAsp'), from: U('uFrom'), to: U('uTo'), openW: U('uOpenW'), sharp: U('uSharp'), twLim: U('uTwLim'), map: U('uMap'), fold: U('uFold'), pen: U('uPen'), light: U('uLight'), cam: U('uCam'), tilt: U('uTilt'), part: U('uPart'), partT: U('uPartT'), dev: U('uDev'), chl: U('uChl'), chl2: U('uChl2'), rot4: U('uRot4'), bun: U('uBun'), penV: U('uPenV'), tr: U('uTr'), trA: U('uTrA'), fing: U('uFing'), km: U('uKm'), kf: U('uKf'), kl: U('uKl'), objOn: U('uObjOn'), sun: U('uSun'), print: U('uPrint'), slc: U('uSlc'), chlR: U('uChlR'), grassOld: U('uGrassOld'), joinOld: U('uJoinOld'), shk: U('uShk'), chlFx: U('uChlFx'), objM: U('uObjM'), objM2: U('uObjM2'), objM3: U('uObjM3'), carOld: U('uCarOld'), carL: U('uCarL'), carV: U('uCarV'), carW: U('uCarW'), carS: U('uCarS'), carE: U('uCarE'), ring4: U('uRing4'), lab4: U('uLab4'), hint: U('uHint'), kOld: U('uKOld'), flat: U('uFlat'), sty: U('uSty'), sw: U('uSw'), nw: U('uNew'), old: U('uOld'), ret: U('uRet'),
+    focus: U('uFocus'), focusAsp: U('uFocusAsp'), from: U('uFrom'), to: U('uTo'), openW: U('uOpenW'), sharp: U('uSharp'), twLim: U('uTwLim'), map: U('uMap'), fold: U('uFold'), pen: U('uPen'), light: U('uLight'), cam: U('uCam'), tilt: U('uTilt'), part: U('uPart'), partT: U('uPartT'), dev: U('uDev'), chl: U('uChl'), chl2: U('uChl2'), rot4: U('uRot4'), bun: U('uBun'), penV: U('uPenV'), tr: U('uTr'), trA: U('uTrA'), fing: U('uFing'), km: U('uKm'), kf: U('uKf'), kl: U('uKl'), objOn: U('uObjOn'), sun: U('uSun'), print: U('uPrint'), slc: U('uSlc'), chlR: U('uChlR'), grassOld: U('uGrassOld'), joinOld: U('uJoinOld'), joinPrev: U('uJoinPrev'), shk: U('uShk'), chlFx: U('uChlFx'), objM: U('uObjM'), objM2: U('uObjM2'), objM3: U('uObjM3'), carOld: U('uCarOld'), carL: U('uCarL'), carV: U('uCarV'), carW: U('uCarW'), carS: U('uCarS'), carE: U('uCarE'), ring4: U('uRing4'), lab4: U('uLab4'), hint: U('uHint'), kOld: U('uKOld'), flat: U('uFlat'), sty: U('uSty'), sw: U('uSw'), nw: U('uNew'), old: U('uOld'), ret: U('uRet'),
   };
   gl.uniform1i(U('uPath'), 0);
   gl.uniform1i(U('uAtlas'), 1);
@@ -1431,6 +1431,7 @@ export function mountMorph(root: HTMLElement) {
   // 升目の版は消さずに ?car=dither の時だけ出す(その時だけ: 回る量 4割、入れ替え 1.5秒・斜めの帯、グレアなし、帯ごとの半回転)。?car=old は既定と同じ
   const CAR_OLD = new URLSearchParams(location.search).get('car') !== 'dither';
   const GRASS_OLD = new URLSearchParams(location.search).get('grass') === 'old'; // 確認用: 芽(毛)の場面を、作り直しの前の見え方で見る
+  const JOIN_PREV = !GRASS_OLD && new URLSearchParams(location.search).get('join') === 'prev'; // 確認用: 毛 → 植物のつなぎを、2026-12-01 の直しの前(大きな渦で株の根へ運ぶ)で見る
   const JOIN_OLD = GRASS_OLD || new URLSearchParams(location.search).get('join') === 'old'; // 確認用: 毛 → 植物のつなぎを、作り直しの前(粒が まっすぐ飛んで入れ替わる)で見る
   const FLAT = new URLSearchParams(location.search).get('flat') === '1'; // 確認用
   let tyWant = 0; // 字(?type=mix): いまの時刻で、字を砂に入れるか(毎コマ 決める)
@@ -2483,6 +2484,7 @@ export function mountMorph(root: HTMLElement) {
       gl!.uniform1f(u.chlR, chlR);
       gl!.uniform1f(u.grassOld, GRASS_OLD ? 1 : 0);
       gl!.uniform1f(u.joinOld, JOIN_OLD ? 1 : 0);
+      gl!.uniform1f(u.joinPrev, JOIN_PREV ? 1 : 0);
       gl!.uniform1f(u.flat, FLAT ? 1 : 0);
       gl!.uniform4f(u.chl, chlA[0], chlA[1], chlB[0], chlB[1]);
       gl!.uniform3f(u.chl2, chlA[2], chlB[2], chlX); // 移り具合は、そのまま渡す(粒ごとの時差は、シェーダーでつける)
