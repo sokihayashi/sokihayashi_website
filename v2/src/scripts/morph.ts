@@ -1530,6 +1530,16 @@ export function mountMorph(root: HTMLElement) {
   //   以前: しずく・砂 [7, 1] / クラドニ [2, 3] / 芽・植物 [7, 8, 9] / 紙に戻る [7, 1]
   //   機材 [10, 9] → [0, 9](走査線は、稜線で描いた機材を ざらつかせて読めなくした)
   const PLATE_FAM = (d: number): number[] => (d < 4.8 ? [0] : d < 9.5 ? [0] : d < 17.5 ? [0, 9] : d < 34.4 ? [0, 8, 9] : d < 42.5 ? [0, 9] : d < 56.5 ? [0] : d < 61.5 ? [9] : d < 72 ? [0] : d < 84 ? [9] : d < 99 ? [0] : [0]); // 管の間(55.5〜61.5)は反転: 白い紙に、黒い管と白い管
+  // その時刻の拍の版(下の毎コマの計算と同じ式)と、次の拍の境の時刻。反転のカットを 拍の版と そろえるのに使う
+  const plateAt = (d: number): [number, number] => {
+    const tb = d - 1.2; if (tb < 0) return [0, 1.2];
+    const cyc = Math.floor(tb / 12); let r = tb - cyc * 12, i = 0, acc = 0;
+    while (i < BEATS.length - 1 && r >= BEATS[i]) { r -= BEATS[i]; acc += BEATS[i]; i++; }
+    let nq = 0; for (let j = 0; j < i; j++) if (BEATS[j] < 2.4) nq++;
+    const fam = PLATE_FAM(d), alts = fam.slice(1);
+    return [BEATS[i] >= 2.4 || !alts.length ? fam[0] : alts[(cyc * 5 + nq) % alts.length], 1.2 + cyc * 12 + acc + BEATS[i]];
+  };
+  let invHoldA = 0, invHoldB = -1; // 反転のカットを 次の拍まで保つ間(展開の時刻。B < 0 = 保っていない)
   let devObjN = 0;
   const RING4 = new URLSearchParams(location.search).get('ring4') === '1'; // 確認用: 4次元を以前のホップの輪で見る
   // 4次元の輪の作り直し(2026-11-30)。?ring=old で以前の版。k: 大きさ(画面の短い辺に対する 1単位の px。縦長 / 横長。以前は 0.21)。pitch: 見下ろす角。roll: 画面の中での傾き。yaw: 横を向く角。
@@ -2866,7 +2876,8 @@ export function mountMorph(root: HTMLElement) {
         if (dtl >= 97.5 || dtl < 80) droste = 0; // 紙が戻る前に消す(紙の白が入れ子になって、白い四角が出ていた)
       } else droste = 0;
       // 場面の変わり目
-      if (devOn && dtl > lastDevT) for (const cT of DEV_CUTS) if (lastDevT < cT && dtl >= cT) { inv = 2; boost = 1.5; } // π のような、焼き切れる白のカット
+      let cutAt = -1;
+      if (devOn && dtl > lastDevT) for (const cT of DEV_CUTS) if (lastDevT < cT && dtl >= cT) { inv = 2; boost = 1.5; cutAt = cT; } // π のような、焼き切れる白のカット
       { const ct = devOn ? Math.min(1, Math.max(0, (dtl - 0.2) / 1.2)) : 0; cine = Math.max(devOn ? cine : 0, ct); } // 帯の写真が墨になるのと一緒に、白黒の映画になる
       {
         const tb = dtl - 1.2;
@@ -2888,6 +2899,15 @@ export function mountMorph(root: HTMLElement) {
           gl!.uniform4f(u.slc, 0.16 * Math.sin(ph * 0.55), 0.5 + ph * 0.21, beatK >= 0 ? beatK % 2 : 0, k4);
           if (k4 > 0.5) beatQ = 0;
         }
+        // 2026-12-01(1〜3コマの明滅の直し): 反転のカット(inv の 2コマ)と 拍の版(ネガ = 9)が 数コマ ずれて重なる所を そろえる。カットの時刻・拍の時刻・明るさの山は そのまま
+        //   72.0秒: 切った先(網)は はじめから ネガの版。その上に 反転の 2コマを重ねると 打ち消し合い、銀河 → 黒い地 2コマ → 白い地 と、黒いコマが挟まった。ネガの版へ切る時は 反転を重ねない
+        //   39.5秒: 反転の 2コマ(白)の後、39.6秒の拍で ネガの版(白)になるまでの間(毎秒30コマで 1コマ、60コマで 4コマ)だけ 黒へ戻った(白・白・黒・白)。0.15秒 以内に ネガの版の拍が来る時は、その拍が来るまで 反転を保つ
+        //   17.5秒: 前も後も暗い版の間の 白い 2コマ(設計どおりの閃光)。どちらにも当たらないので、これまでのまま
+        if (cutAt >= 0) {
+          if (beatQ === 9) inv = 0;
+          else { const nb = plateAt(cutAt)[1]; if (nb - cutAt <= 0.15 && plateAt(nb + 1e-4)[0] === 9) { invHoldA = cutAt; invHoldB = nb + 0.1; } }
+        }
+        if (invHoldB > 0 && (!devOn || beatQ === 9 || dtl < invHoldA || dtl >= invHoldB)) invHoldB = -1;
         darkV = devOn && dtl >= 19.0 && dtl < 99.5 ? 1 : 0;
         glareV += ((devOn && dtl >= 19.5 && dtl < 99.0 && !(dtl >= 54.5 && dtl < 61.5) && !(dtl >= 71.0 && dtl < 84.5) && !(KLEIN_PAT && dtl >= 84.0) ? 1 : 0) - glareV) * (1 - Math.exp(-dt / 0.6)); // 管の間は、きらめきを止める(白い面がすべて光ってしまう)
       }
@@ -3006,7 +3026,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform1f(pu.glare, carOn ? 0 : lnPost && CAR_DIM ? glareV * (beatQ === 9 ? 0 : CLP.glare) : glareV); // 2026-11-30 夜(本人「ノイズ混じりグレア表現は全体的なトンマナに近い」): 機材の にじみ・きらめきは、線の磨きの前の強さに戻した。控えた版は ?car=dim // 線の磨き: きらめきは控えめに。白い地の拍(反転の版)では止める(反転の後から白が足されて、黒い線が灰色に薄まっていた) // 機材(作り直し)の間は、きらめきを足さない(白黒の2値のまま)
     { const dpv = cv.width / Math.max(1, vw); gl!.uniform4f(pu.car, carOn ? 1 : 0, carCd, carDev, 0); gl!.uniform4f(pu.carL, carLX * dpv, (vh - carLY) * dpv, CARP.bgR * Math.max(vw, vh) * dpv, CARP.bgK); gl!.uniform4f(pu.carW, carWX * dpv, (vh - carWY) * dpv, carWR * dpv, carOn && carWR >= 0 ? 1 : 0); }
     { const dpv = cv.width / Math.max(1, vw); gl!.uniform3f(pu.sunG, sunX * dpv, (vh - sunY) * dpv, glareK); }
-    gl!.uniform1f(pu.inv, inv > 0 && lpN <= 0 ? 1 : 0);
+    gl!.uniform1f(pu.inv, (inv > 0 || invHoldB > 0) && lpN <= 0 ? 1 : 0);
     gl!.uniform1f(pu.lpn, lpN * lpN * (3 - 2 * lpN));
     if (inv > 0) inv--;
     gl!.uniform1f(pu.boost, boost * (1 - lpN));
