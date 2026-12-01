@@ -61,7 +61,11 @@ export function mountMorph(root: HTMLElement) {
   // 字を絵に組み込む版(試し ?type=mix)。この時だけ、頂点シェーダーに字の式を入れる(既定のシェーダーは 1文字も変わらない)。
   // 頂点シェーダーが読む絵は 16枚(字の距離の絵で 15 → 16)。足りない端末では 字を出さない(絵は既定のまま)
   const TYPE_FORM = root.dataset.set === '3d' && new URLSearchParams(location.search).get('type') === 'mix' && (gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) as number) >= 16;
-  const VS_FULL = TYPE_FORM ? VS.replace('precision highp int;\n', 'precision highp int;\n#define TY_FORM 1\n') : VS;
+  const VS_TY = TYPE_FORM ? VS.replace('precision highp int;\n', 'precision highp int;\n#define TY_FORM 1\n') : VS;
+  // 網の別の版(試し ?end=3d。2026-12-01): 網の場面(72〜84秒)を、120胞体の骨組みを中から見る絵に差し替える。この時だけ、シェーダーに その式を入れる(既定のシェーダーは 前処理の後 1文字も変わらない)
+  const END3D = root.dataset.set === '3d' && new URLSearchParams(location.search).get('end') === '3d';
+  const VS_FULL = END3D ? VS_TY.replace('precision highp int;\n', 'precision highp int;\n#define END3D 1\n') : VS_TY;
+  const FS_FULL = END3D ? FS.replace('precision highp float;\n', 'precision highp float;\n#define END3D 1\n') : FS;
   // 軽量化(2026-11-30): 頂点シェーダーを 2本に分ける仕組み(展開の流れ = /lab/morph-3d/ だけ)。**既定では使わない(前のとおり 1本)。?vs=split の時だけ**。
   // 既定にしていない理由: (1) 最初の場面用で描いている間、検証環境で 35画素ほどが 1/255 だけ違った(式は同じだが、コンパイラーの丸めが 1本の時と そろわない)。
   // (2) 実機で 最初の絵が どれだけ早くなるか、入れ替えの時に どれだけ止まるかを、まだ測っていない。実機で ?perf=1 と ?perf=1&vs=split の 3行目(longest)を比べてから決める。
@@ -70,8 +74,8 @@ export function mountMorph(root: HTMLElement) {
   // 全部入りが要る時(展開の 1.15秒から先、作品をひらく時)に まだなら、そこで できあがりを待つ(絵は同じ。待つ場所が 最初の絵の前から後へ移るだけ)。
   const vsQs = new URLSearchParams(location.search);
   const VS_SPLIT = root.dataset.set === '3d' && !(parseInt(vsQs.get('only') ?? '', 10) >= 0) && vsQs.get('flow') !== 'parts' && (vsQs.get('vs') === 'split' || vsQs.get('vs') === 'hold');
-  const progFirst = VS_SPLIT ? build(glslFirst(VS_FULL, TYPE_FORM ? ['VS_FIRST', 'TY_FORM'] : ['VS_FIRST']), FS) : null;
-  const prog0 = progFirst ?? build(VS_FULL, FS);
+  const progFirst = VS_SPLIT ? build(glslFirst(VS_FULL, TYPE_FORM ? ['VS_FIRST', 'TY_FORM'] : ['VS_FIRST']), FS_FULL) : null;
+  const prog0 = progFirst ?? build(VS_FULL, FS_FULL);
   const fade = build(FADE_VS, FADE_FS);
   const floor = build(FADE_VS, FLOOR_FS);
   const post = build(FADE_VS, POST_FS)!;
@@ -144,7 +148,7 @@ export function mountMorph(root: HTMLElement) {
     if (!vsNext) {
       if (!need && vsDrawn < 2) return; // 最初の絵を 2コマ描いてから、全部入りを作りはじめる
       const p = gl.createProgram()!;
-      for (const [type, src] of [[gl.VERTEX_SHADER, VS_FULL], [gl.FRAGMENT_SHADER, FS]] as const) { const sh = gl.createShader(type)!; gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh); vsNextSh.push(sh); }
+      for (const [type, src] of [[gl.VERTEX_SHADER, VS_FULL], [gl.FRAGMENT_SHADER, FS_FULL]] as const) { const sh = gl.createShader(type)!; gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh); vsNextSh.push(sh); }
       gl.linkProgram(p); // 結果は まだ聞かない(聞くと、できあがるまで止まる)
       vsNext = p;
       if (!need) return;
@@ -489,6 +493,166 @@ export function mountMorph(root: HTMLElement) {
   for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
   gl.activeTexture(gl.TEXTURE0);
   gl.uniform1i(U('uGask'), 6);
+  // ---- 網の別の版(試し ?end=3d。2026-12-01 本人「今の4次元の表現が 2D 的で、行き着く先として弱い」「感覚的に 4次元を 3次元に落とし込んだ図形に」「描き方は被らないように」)。
+  // 120胞体(正十二面体の小部屋 120個・600頂点・1200辺)を 3次元球面に置き、4次元で回して 立体射影で 3次元へ落とし、その中から見る。骨(辺)だけ・白地に黒・ピントのぼけ。
+  // 手本は Jenn3d の「blurred」(/home/claude/panel/refs_4d/refs.txt の S1、案 B-1)。**?end=3d の時だけ** 表を作って読み込む(既定では 下の if の中は 何も走らない)。
+  // 辺と頂点の表は、この場面の間 使われない 網の輪の表(gaskTex)に入れる(頂点シェーダーが読む絵は 増やさない)。
+  // 数値(window.__morph.e3): D = 視点の位置(落とした先で 原点からの距離。原点に近いほど 小部屋が細かい)/ fk = 焦点距離(画面の短辺に対して)/ r = 骨の半径(rad)/ ap = 絞り(大きいほど ぼける)/
+  //   flow・roll = 触らない時の 4次元の回り(rad/秒。奥から手前へ湧く向きと、画面の中の回り)/ zfA・zfB・zfT = 触らない時のピント(D に対する割合の 中心・振れ・周期 秒)/ zf > 0 で ピントを その深さに止める(確認用)/
+  //   ox・oy = 絵の中心の ずれ(画面に対する割合)/ wmax = 骨+ぼけの 半分の幅の上限(短辺に対して)/ seed = はじめの向き / node = 頂点の丸(骨の半径の何倍か)/ dD = D の変わる速さ(1秒あたり。寄っていく)/
+  //   sfar・sfarT = ピントより奥の ぼけの半径の上限(短辺に対して。触らない時・指を置いた時。奥の細かい網を 広く塗ると重い)/ pull = 置き続けた時に進む速さ(rad/秒)/ pick・tapK = 確認用の読み出し
+  const E3P = { D: 2.2, fk: 0.75, r: 0.0095, ap: 0.03, sfar: 0.012, sfarT: 0.035, flow: 0.24, roll: 0.085, ox: 0.04, oy: -0.03, wmax: 0.24, seed: 1, node: 1, dD: -0.04, zfA: 0.72, zfB: 0.16, zfT: 9, zfPh: 0, pull: 0.55, zf: -9, pick: [0, 0, 0], tapK: [-1, -1, 0, 0] };
+  let e3On = false; // この場面を描いているコマか(粒の重ね方を替える)
+  let e3Frame: ((dtl: number, dt: number, tracking: boolean) => void) | null = null, e3Tap: ((x: number, y: number) => void) | null = null;
+  if (END3D) {
+    const ph = (1 + Math.sqrt(5)) / 2, s5 = Math.sqrt(5);
+    const perms: number[][] = [];
+    for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) for (let c = 0; c < 4; c++) for (let d = 0; d < 4; d++) if (new Set([a, b, c, d]).size === 4) perms.push([a, b, c, d]);
+    const even = (p: number[]) => { let n = 0; for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) if (p[i] > p[j]) n++; return n % 2 === 0; };
+    const gen = (base: number[], par: number, out: number[][], seen: Set<string>) => { // par: 0 = 全部の並べ替え / 1 = 偶 / 2 = 奇
+      for (const p of perms) if (par === 0 || even(p) === (par === 1)) for (let m = 0; m < 16; m++) {
+        const v = p.map((i) => ((m >> i) & 1 ? -base[i] : base[i])), k = v.map((x) => x.toFixed(5)).join(',');
+        if (!seen.has(k)) { seen.add(k); out.push(v); }
+      }
+    };
+    const V: number[][] = [], vs = new Set<string>();
+    gen([0, 0, 2, 2], 0, V, vs); gen([1, 1, 1, s5], 0, V, vs); gen([1 / ph / ph, ph, ph, ph], 0, V, vs); gen([1 / ph, 1 / ph, 1 / ph, ph * ph], 0, V, vs);
+    gen([0, 1 / ph / ph, 1, ph * ph], 1, V, vs); gen([0, 1 / ph, ph, s5], 1, V, vs); gen([1 / ph, 1, ph, 2], 1, V, vs);
+    for (const v of V) for (let i = 0; i < 4; i++) v[i] /= Math.sqrt(8);
+    const d4 = (a: ArrayLike<number>, b: ArrayLike<number>) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    const CE = Math.cos(0.2709185204562205) - 1e-5, E: number[][] = [];
+    for (let i = 0; i < V.length; i++) for (let j = i + 1; j < V.length; j++) if (d4(V[i], V[j]) > CE) E.push([i, j]);
+    const C: number[][] = [], cs = new Set<string>(); // 小部屋の中心(600胞体の頂点。この向きの 120胞体では、96個は 奇の並べ替え)
+    gen([1, 0, 0, 0], 0, C, cs); gen([0.5, 0.5, 0.5, 0.5], 0, C, cs); gen([ph / 2, 0.5, 1 / ph / 2, 0], 2, C, cs);
+    if (V.length !== 600 || E.length !== 1200 || C.length !== 120) console.error('morph e3: 120-cell', V.length, E.length, C.length);
+    const buf = new Float32Array(1024 * 16 * 4);
+    E.forEach(([i, j], e) => { buf.set(V[i], e * 8); buf.set(V[j], e * 8 + 4); });
+    V.forEach((v, i) => buf.set(v, (4096 + i) * 4));
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, gaskTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, 16, gl.RGBA, gl.FLOAT, buf);
+    gl.activeTexture(gl.TEXTURE0);
+    const uR = U('uE3R'), uC = U('uE3C'), uP = U('uE3P'), uQ = U('uE3Q');
+    type M4 = Float64Array<ArrayBuffer>;
+    const I4 = () => { const m = new Float64Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; };
+    const mm = (a: M4, b: M4) => { const o = new Float64Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[i * 4 + k] * b[k * 4 + j]; o[i * 4 + j] = s; } return o; };
+    const tr = (a: M4) => { const o = new Float64Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) o[i * 4 + j] = a[j * 4 + i]; return o; };
+    const mv = (a: M4, v: ArrayLike<number>) => [0, 1, 2, 3].map((i) => a[i * 4] * v[0] + a[i * 4 + 1] * v[1] + a[i * 4 + 2] * v[2] + a[i * 4 + 3] * v[3]);
+    const rotP = (u: number[], v: number[], ang: number) => { // u と v の張る面の中で、u を v の向きへ ang だけ回す
+      const c = Math.cos(ang) - 1, sn = Math.sin(ang), m = I4();
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) m[i * 4 + j] += c * (u[i] * u[j] + v[i] * v[j]) + sn * (v[i] * u[j] - u[i] * v[j]);
+      return m;
+    };
+    const orth = (m: M4) => { // 行を 直交に戻す(少しずつ掛け足していく回りが、ゆがまないように)
+      for (let i = 0; i < 4; i++) {
+        for (let k = 0; k < i; k++) { let d = 0; for (let j = 0; j < 4; j++) d += m[i * 4 + j] * m[k * 4 + j]; for (let j = 0; j < 4; j++) m[i * 4 + j] -= d * m[k * 4 + j]; }
+        let n = 0; for (let j = 0; j < 4; j++) n += m[i * 4 + j] * m[i * 4 + j]; n = Math.sqrt(n) || 1; for (let j = 0; j < 4; j++) m[i * 4 + j] /= n;
+      }
+      return m;
+    };
+    const seedRot = (seed: number) => { let a = (seed * 2654435761) >>> 0; const rnd = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 - 0.5; }; const m = new Float64Array(16); for (let i = 0; i < 16; i++) m[i] = rnd(); return orth(m); };
+    let seed = NaN, R0 = I4(), Ru = I4(), Rw = I4(), Ri = I4(), dP = 0, dOn = false, holdT = 0, f = 300, Dc = 2;
+    let tap: { u: number[]; ang: number; t0: number; done: number } | null = null;
+    const r32 = new Float32Array(16), RV = new Float64Array(2400), lod = new Float32Array(2048 * 4);
+    const LW = [1, Math.sin(0.5 * 0.2709185204562205) / Math.sin(0.2709185204562205), 0]; // 弧の 始まり・真ん中・終わりでの、両端の重み
+    const xc = () => { const n = Dc * Dc + 1; return [0, 0, (2 * Dc) / n, (Dc * Dc - 1) / n]; };
+    const ray = (x: number, y: number) => { const d = [(x - (vw / 2 + E3P.ox * vw)) / f, -(y - (vh / 2 + E3P.oy * vh)) / f, -1], n = Math.hypot(d[0], d[1], d[2]); return [d[0] / n, d[1] / n, d[2] / n]; };
+    const cellOf = (X: number[]) => { const m = mv(tr(Rw), X); let b = 0, bd = -2; for (let k = 0; k < 120; k++) { const d = d4(C[k], m); if (d > bd) { bd = d; b = k; } } return b; };
+    const turn = (dl: M4) => { Ru = orth(mm(mm(mm(tr(Ri), dl), Ri), Ru)); Rw = mm(mm(Ri, Ru), R0); }; // いまの絵(世界)の中での回りを、指の分の回りに足す
+    e3Tap = (x, y) => {
+      // 指の下に見えている 隣の小部屋(視線を進めて、いまいる部屋の次に入る部屋)の中心を、視点へ運ぶ = その間の 五角形の窓をくぐる
+      const d = ray(x, y), k0 = cellOf(xc());
+      let s = 0, p = [0, 0, Dc];
+      for (let i = 0; i < 160; i++) {
+        const n = p[0] * p[0] + p[1] * p[1] + p[2] * p[2]; s += 0.03 * (1 + n) * 0.5; p = [d[0] * s, d[1] * s, Dc + d[2] * s];
+        const n2 = p[0] * p[0] + p[1] * p[1] + p[2] * p[2], X = [(2 * p[0]) / (n2 + 1), (2 * p[1]) / (n2 + 1), (2 * p[2]) / (n2 + 1), (n2 - 1) / (n2 + 1)], k = cellOf(X);
+        if (k !== k0) {
+          const Xt = mv(Rw, C[k]), c = xc(), dt2 = Math.max(-1, Math.min(1, d4(Xt, c))), u = Xt.map((v, j) => v - dt2 * c[j]), un = Math.hypot(u[0], u[1], u[2], u[3]);
+          if (un > 1e-6) tap = { u: u.map((v) => v / un), ang: Math.acos(dt2), t0: now, done: 0 };
+          E3P.tapK = [k0, k, Math.acos(dt2), i];
+          return;
+        }
+      }
+    };
+    e3Frame = (dtl, dt, tracking) => {
+      if (E3P.seed !== seed) { seed = E3P.seed; R0 = seedRot(seed); }
+      if (dtl < 72) { Ru = I4(); tap = null; dOn = false; holdT = 0; } // 周ごとに、指の分の回りを戻す
+      const tau = Math.max(0, dtl - 72);
+      Dc = E3P.D + E3P.dD * tau; f = E3P.fk * Math.min(vw, vh);
+      Ri = mm(rotP([0, 0, 0, -1], [0, 0, 1, 0], E3P.flow * tau), rotP([1, 0, 0, 0], [0, 1, 0, 0], E3P.roll * tau)); // 奥(原点)から 視点へ湧く回りと、画面の中の回り。時刻だけで決まる
+      Rw = mm(mm(Ri, Ru), R0);
+      const c = xc(), live = dtl >= 72 && dtl < 84;
+      // タップ: 0.9秒かけて、隣の部屋へ抜ける
+      if (tap) { const k = Math.min(1, (now - tap.t0) / 0.9), e = k * k * (3 - 2 * k); turn(rotP(tap.u, c, tap.ang * (e - tap.done))); tap.done = e; if (k >= 1) tap = null; }
+      // 置き続ける: 指の向きへ進む(指の下の小部屋が 膨らんで、視点を飲み込む)。0.25秒 置いてから、1秒かけて速くなる
+      holdT = drawing && live ? holdT + dt : 0;
+      if (holdT > 0.25 && !tap) {
+        const d = ray(ptX, ptY), n = Dc * Dc + 1, cd = Dc * d[2], T = [(2 * d[0] * n) / (n * n), (2 * d[1] * n) / (n * n), (2 * d[2] * n - 4 * Dc * cd) / (n * n), (4 * cd) / (n * n)], tn = Math.hypot(T[0], T[1], T[2], T[3]);
+        turn(rotP(T.map((v) => v / tn), c, E3P.pull * Math.min(1, (holdT - 0.25) / 1.0) * dt));
+      }
+      // ピント: 触らない時は 時刻で ゆっくり前後する。指・マウスを置くと、その下の骨の深さへ移る
+      const dI = 1 / (Dc * (E3P.zfA + E3P.zfB * Math.sin((6.2831853 * tau) / E3P.zfT + E3P.zfPh)));
+      if (tracking && live) {
+        for (let i = 0; i < 600; i++) { const v = V[i]; for (let k = 0; k < 4; k++) RV[i * 4 + k] = Rw[k * 4] * v[0] + Rw[k * 4 + 1] * v[1] + Rw[k * 4 + 2] * v[2] + Rw[k * 4 + 3] * v[3]; }
+        const cx = vw / 2 + E3P.ox * vw, cy = vh / 2 + E3P.oy * vh;
+        // 指の下の骨: 骨を 12 の線分に割って、指から線分までの距離 − 骨の半分の太さ を比べる。指が 骨の上にある(0 以下)なら、その中で いちばん手前の骨。どの骨の上でもなければ、いちばん近い骨
+        let best = 1e9, bz = 0, inZ = 1e9;
+        for (let e = 0; e < 1200; e++) {
+          const i = E[e][0] * 4, j = E[e][1] * 4;
+          let px = 0, py = 0, pz = 0, pw = 0, ok = false;
+          for (let q = 0; q <= 12; q++) {
+            const t = q / 12, wa = Math.sin((1 - t) * 0.2709185204562205), wb = Math.sin(t * 0.2709185204562205);
+            const X0 = wa * RV[i] + wb * RV[j], X1 = wa * RV[i + 1] + wb * RV[j + 1], X2 = wa * RV[i + 2] + wb * RV[j + 2], X3 = wa * RV[i + 3] + wb * RV[j + 3], nn = Math.hypot(X0, X1, X2, X3);
+            const wq = 1 - X3 / nn, z = wq > 3e-3 ? Dc - X2 / nn / wq : -1;
+            if (z < 0.08) { ok = false; continue; }
+            const x = cx + (f * X0) / nn / wq / z, y = cy - (f * X1) / nn / wq / z, w = (f * E3P.r) / wq / z;
+            if (ok) {
+              const ex = x - px, ey = y - py, l2 = ex * ex + ey * ey, u = l2 > 1e-6 ? Math.max(0, Math.min(1, ((ptX - px) * ex + (ptY - py) * ey) / l2)) : 0;
+              const sc = Math.hypot(px + ex * u - ptX, py + ey * u - ptY) - (pw + (w - pw) * u), zz = pz + (z - pz) * u;
+              if (sc <= 0) { if (zz < inZ) { inZ = zz; best = sc; bz = zz; } } else if (inZ > 1e8 && sc < best) { best = sc; bz = zz; }
+            }
+            px = x; py = y; pz = z; pw = w; ok = true;
+          }
+        }
+        if (!dOn) { dP = dI + (dP - dI) * fingOn; dOn = true; }
+        if (best < 80) { dP += (1 / Math.max(0.3, Math.min(1.4 * Dc, bz)) - dP) * (1 - Math.exp(-dt / 0.16)); E3P.pick = [best, bz, 1 / dP]; } // 0.3 より手前には ピントを合わせない(レンズの最短の距離。すぐ目の前の骨は いつも ぼけている)。奥は 原点の少し先まで(その先の 大きな骨に合わせると、網の全部が ぼける)
+      } else if (fingOn < 0.03) dOn = false;
+      if (!dOn && fingOn < 0.03) dP = dI;
+      const dd = E3P.zf > 0 ? 1 / E3P.zf : dI + (dP - dI) * Math.min(1, fingOn * 1.2);
+      // 軽くする: 骨ごとに、画面での長さから 割る数を決めて 表に書く(長い 64 / 中 32 / 短い 16 / ごく短い 8。画面の外・視点の後ろは 0 = 出さない)。頂点シェーダーは 使わない小片の式を通さない
+      {
+        for (let i = 0; i < 600; i++) { const v = V[i]; for (let k = 0; k < 4; k++) RV[i * 4 + k] = Rw[k * 4] * v[0] + Rw[k * 4 + 1] * v[1] + Rw[k * 4 + 2] * v[2] + Rw[k * 4 + 3] * v[3]; }
+        const cx = vw / 2 + E3P.ox * vw, cy = vh / 2 + E3P.oy * vh, wm = E3P.wmax * Math.min(vw, vh), sx = [0, 0, 0], sy = [0, 0, 0];
+        for (let e = 0; e < 1200; e++) {
+          const i = E[e][0] * 4, j = E[e][1] * 4;
+          let near = false, far = false, mrg = 0;
+          for (let q = 0; q < 3; q++) {
+            const wa = LW[q], wb = LW[2 - q];
+            const X0 = wa * RV[i] + wb * RV[j], X1 = wa * RV[i + 1] + wb * RV[j + 1], X2 = wa * RV[i + 2] + wb * RV[j + 2], X3 = wa * RV[i + 3] + wb * RV[j + 3];
+            const wq = 1 - X3; if (wq < 4e-4) { far = true; break; }
+            const z = Dc - X2 / wq; if (z < 0.2) { near = true; continue; }
+            sx[q] = cx + (f * X0) / wq / z; sy[q] = cy - (f * X1) / wq / z;
+            mrg = Math.max(mrg, Math.min(wm, (f * E3P.r) / wq / z + f * E3P.ap * Math.abs(1 / z - dd) + 1));
+          }
+          let st = 1;
+          if (far) st = 0;
+          else if (!near) {
+            const len = Math.hypot(sx[1] - sx[0], sy[1] - sy[0]) + Math.hypot(sx[2] - sx[1], sy[2] - sy[1]); mrg += 0.15 * len; // 弧の ふくらみの分
+            if (Math.max(sx[0], sx[1], sx[2]) < -mrg || Math.min(sx[0], sx[1], sx[2]) > vw + mrg || Math.max(sy[0], sy[1], sy[2]) < -mrg || Math.min(sy[0], sy[1], sy[2]) > vh + mrg) st = 0;
+            else st = len > 140 ? 1 : len > 56 ? 2 : len > 20 ? 4 : 8;
+          }
+          lod[e * 4] = st;
+        }
+        gl!.activeTexture(gl!.TEXTURE6); gl!.bindTexture(gl!.TEXTURE_2D, gaskTex);
+        gl!.texSubImage2D(gl!.TEXTURE_2D, 0, 0, 5, 1024, 2, gl!.RGBA, gl!.FLOAT, lod);
+        gl!.activeTexture(gl!.TEXTURE0);
+      }
+      for (let i = 0; i < 16; i++) r32[i] = Rw[i];
+      gl!.uniform4fv(uR, r32);
+      gl!.uniform4f(uC, Dc, f, 1 / dd, E3P.ap);
+      gl!.uniform4f(uP, E3P.r, E3P.ox * vw, E3P.oy * vh, E3P.wmax * Math.min(vw, vh));
+      gl!.uniform4f(uQ, E3P.node, (E3P.sfar + (E3P.sfarT - E3P.sfar) * Math.min(1, fingOn * 1.2)) * Math.min(vw, vh), 0, 0);
+    };
+  }
   // LP: 下の情報の面の枠線(線分の一覧)。送ると、粒がこの線に組み直る。
   const FR_W = 256, FR_H = 1, frBuf = new Float32Array(FR_W * FR_H * 4);
   const frmTex = gl.createTexture(), uFrmN = U('uFrmN');
@@ -2143,6 +2307,7 @@ export function mountMorph(root: HTMLElement) {
     drawing = false;
     // 機材の場面: 押してすぐ離した(タップ)なら、次の機材へ(長押しは分解図、なぞるは回す。押した瞬間に替えると、長押しでも替わってしまう)
     if (devOn && e?.type === 'pointerup' && strayed < 8 && now - downT < 0.35) { const dl = devLoop(devT)[0]; if (dl >= 34.5 && dl < 39.6) carGo(ptX, ptY); if (dl >= 43.0 && dl < 54.0) cutBT += Math.PI / 2; if (!GASK_OLD && !GASK_PREV && dl >= 72 && dl < 83.6) gkTapS = [ptX, ptY, gkD, now]; if (KLEIN_PAT && dl >= 84 && dl < 99.5) { kpTapX = ptX / Math.max(1, vw); kpTapY = ptY / Math.max(1, vh); kpFlip = 1 - kpFlip; } } // 4次元の輪: タップで、切る向きが 90度 跳ぶ
+    if (e3Tap && devOn && e?.type === 'pointerup' && strayed < 8 && now - downT < 0.35) { const dl = devLoop(devT)[0]; if (dl >= 72 && dl < 84) e3Tap(ptX, ptY); } // 網の別の版(?end=3d): タップで、指の下の窓をくぐって 隣の部屋へ
     stroke = false;
     idle = 0.9;
     // 描かずに押しただけなら、そこの作品をひらく。
@@ -2712,6 +2877,8 @@ export function mountMorph(root: HTMLElement) {
         if (key !== gkKey) { gkKey = key; gkRes = gaskFrame(tv, TILES - 4096); }
         gl!.uniform4f(uGaskN, gkRes[0], gkRes[1], 0, 0);
       } else { gkKey = ''; gl!.uniform4f(uGaskN, 0, 0, 0, 0); typeE = 0; }
+      if (e3Frame && devOn && dtl >= 71 && dtl < 84.5) e3Frame(dtl, dt, tracking); // 網の別の版(?end=3d)
+      e3On = !!e3Frame && devOn && dtl >= 72 && dtl < 84;
       // 機材の立体: 周ごとに替える(最初はカメラ α7 IV)。組み上がる少し前に入れ替える
       if (devOn && objReady && lastDevT < 33 && dtl >= 33 && subs.length) {
         // 決まった順(α7 IV から)に1つずつ。次の立体がまだ届いていなければ、いまの立体のまま(届いた周から替わる)
@@ -3040,7 +3207,9 @@ export function mountMorph(root: HTMLElement) {
     if (K > 0) {
       gl!.enable(gl!.DEPTH_TEST);
       gl!.enable(gl!.BLEND);
+      if (e3On) gl!.blendEquation(gl!.MAX); // 網の別の版(?end=3d)の間だけ: 重なった骨は 濃いほうを取る(既定では e3On は いつも false)
       gl!.drawArraysInstanced(gl!.TRIANGLE_STRIP, 0, 4, TILES);
+      if (e3On) gl!.blendEquation(gl!.FUNC_ADD);
       if (vsFirstOn) vsDrawn++;
       if (IMG_LATER && !imgLaterOn && ++imgDrawn >= 2 && (imgFirstLeft <= 0 || imgDrawn > 240)) imgLaterGo(); // 軽量化: 後回しにした画像を、ここから取りに行く(はじめの 10枚が届かなくても、240コマ後には始める)
     }
@@ -3192,6 +3361,7 @@ export function mountMorph(root: HTMLElement) {
 
   (window as unknown as Record<string, unknown>).__morph = {
     sfx, // 確認用: 音(?sfxrec で録れる)
+    e3: E3P, // 確認用: 網の別の版(?end=3d)の数値
     rot4, rv4, // 確認用: 4次元の向き(管が投影の極を通る所を、撮って確かめる)
     // 確認用: この先の並び(表現・区間・長さ)
     plan(n = 40) { seqAt(n); return seq.slice(0, n).map((c, i) => `${secOf[i]}:${c}:${lenOf[i].toFixed(2)}`); },

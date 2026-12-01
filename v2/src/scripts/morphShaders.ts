@@ -117,6 +117,16 @@ uniform vec4 uTyGk2;  // 網: (字の升の大きさ ÷ 穴の半径, 画面よ�
 uniform vec4 uTyGr;   // 芽: (下の行ほど 字へ行く根を減らす度合い, 字の根の毛の長さ px, 出すか(既定は出さない。確認用 window.__morph.typ.grOn = 1), -)
 uniform vec4 uTy4R;  // 4次元: (-, 残す割合(出で点線になって消える), 線の太さの倍率, 字画に沿う線の半分の長さ(字高に対する割合))
 #endif
+#ifdef END3D
+// 網の別の版(?end=3d。2026-12-01 本人「終盤が 2D 的で弱い」「感覚的に 4次元を 3次元に落とし込んだ図形に」): 120胞体の骨組みを 中から見る。ピントのぼけ。
+// **既定では この #ifdef の中は 1文字も使われない**(JS が ?end=3d の時だけ #define END3D を入れる。TY_FORM と同じやり方)。
+// 頂点シェーダーが読む絵は 増やしていない: 辺と頂点の表は、この場面の間 使っていない uGask(網の輪の表)に入れてある
+uniform vec4 uE3R[4]; // 4次元の回り(4×4 の行列の 行ごと)
+uniform vec4 uE3C;    // (視点の位置 D(立体射影した空間で、原点からの距離), 焦点距離 px, ピントの合う深さ, 絞りの半径)
+uniform vec4 uE3P;    // (骨の半径(3次元球面の上の角度 rad), 絵の中心の ずれ x, y(px), 骨+ぼけの 半分の幅の上限 px)
+uniform vec4 uE3Q;    // (頂点の丸の半径 ÷ 骨の半径(0 = 丸を出さない), ピントより奥の ぼけの半径の上限 px(奥の細かい網を 広く塗りすぎない), -, -)
+float gE3 = 0.0;      // この粒が この版の骨か(main で 奥行きを そろえる)
+#endif
 out vec2 vQ; out vec2 vUV; out vec2 vCell; out vec2 vShape; out vec2 vRib;
 out vec4 vMix;  // x: 丸さ / y: 不透明さ(1 = ふつうに重なる, 0 = 光として足す) / z: 線を引くか / w: 表(+) か 裏(-)
 out vec4 vLit;  // x: 明るさ / y: 艶 / z: 写真の色を使う割合 / w: 糸の膨らみ
@@ -3830,6 +3840,78 @@ O dPaper(float t, float first, int NG){
   o.trans = -1.0 - (1.0 - settle) * (1.0 - ex) * vis * dvp; // 負 = 砂嵐の印(紙の質感 pw は、この場面では使わない)。現像の度合い dvp で、砂嵐も黒から立ち上がる
   return o;
 }
+#ifdef END3D
+// ---- 網の別の版(?end=3d): 120胞体(正十二面体の小部屋 120個。600頂点・1200辺)を 3次元球面に置き、4次元で回し、立体射影で 3次元へ落として、その中から見る。
+// 手本: Jenn3d の「blurred」(F. Obermeyer)。白地に 黒い骨だけ。近い骨は太く、遠い骨は細い。ピントの合う深さは 1枚だけで、外れた骨は 幅が広がって薄くなる。
+// 粒 1200 × 64 = 76,800 枚が、辺の円弧を 64 に割った台形(となりと 角を共有するので、つなぎ目に すき間も重なりも出ない)。続く 600 枚が 頂点の丸。
+// 骨の太さ: 立体射影は 角度を保つので、3次元球面で半径 r の骨は、落とした先で r ÷ (1 − w)。画面では それを 奥行き z で割る。
+// ぼけ: 薄いレンズの式。錯乱円の半径 = 焦点距離 × 絞り × |1/z − 1/ピント|。骨の幅 w と ぼけ s から、台形の半分の幅 w + s と、芯の割合 f = w ÷ (w + s) を出し、
+// 丸さ(vMix.x)に 3 + 0.98 f(頂点の丸は 4 + 0.98 f)として入れて FS へ渡す。FS が 幅の向きに なめらかな山を作る。
+// 重ね方: この場面の間だけ、JS が 粒の重ね方を「濃いほうを取る」(gl.MAX)にする。半透明の ぼけた骨が 頂点や 折り重なりで 重なっても、黒い点・濃い継ぎ目にならない(ふつうの重ね方では、頂点が 分子模型の玉に見えた)。
+// 奥行きは どの骨も同じにそろえる(奥行きの比べで、ぼけの裾が 後から描く骨を消さないように)。
+const float E3OM = 0.2709185204562205; // 辺の長さ(3次元球面の上の角度。15.52°)
+vec4 e3R(vec4 v){ return vec4(dot(uE3R[0], v), dot(uE3R[1], v), dot(uE3R[2], v), dot(uE3R[3], v)); }
+// 弧の上の 1点: 画面の位置 S、奥行き z、1 − w(小さいほど 投影の極に近い = 遠い)、画面での向き dS(長さ = 弧の変数 1 あたりの px × z² ÷ 焦点距離 × 定数)
+void e3Pt(vec4 a, vec4 b, float t, out vec2 S, out float z, out float wq, out vec2 dS){
+  vec4 X = e3R(normalize(a * sin((1.0 - t) * E3OM) + b * sin(t * E3OM)));
+  vec4 dX = e3R(b * cos(t * E3OM) - a * cos((1.0 - t) * E3OM));
+  wq = 1.0 - X.w; float iw = 1.0 / max(wq, 1e-5);
+  vec3 p = X.xyz * iw; z = uE3C.x - p.z;
+  vec2 q = vec2(p.x, -p.y);
+  S = uView * 0.5 + uE3P.yz + uE3C.y * q / max(z, 1e-4);
+  vec3 dp = dX.xyz * iw + X.xyz * dX.w * iw * iw;
+  dS = vec2(dp.x, -dp.y) * z + q * dp.z;
+}
+O e3Cell(){
+  O o = base();
+  o.tex = 0.0; o.gate = 1.0; o.col = vec3(0.0); o.alpha = 1.0; o.shape = vec2(0.0); o.round = 3.0;
+  o.centre = vec3(uView * 0.5, 0.0); o.corner = o.centre;
+  gE3 = 1.0;
+  float F = uE3C.y;
+  const float ZN = 0.05;
+  if (gI < 76800) {
+    int e = gI / 64, sg = gI - e * 64;
+    // 軽くする: 画面で短い骨は、64 に割らず 32・16・8 に割る(JS が 毎コマ、骨ごとの刻み 1・2・4・8 を表に書く。0 = 画面の外・視点の後ろで、出さない)。使わない小片は ここで戻る(式を通さない)
+    int stp = int(gkT(5120 + e).x + 0.5);
+    if (stp < 1 || sg - (sg / stp) * stp != 0) return o;
+    vec4 a = gkT(e * 2), b = gkT(e * 2 + 1);
+    float t0 = float(sg) / 64.0, t1 = float(sg + stp) / 64.0;
+    vec2 S0, S1, d0, d1; float z0, z1, q0, q1;
+    e3Pt(a, b, t0, S0, z0, q0, d0); e3Pt(a, b, t1, S1, z1, q1, d1);
+    if (min(q0, q1) < 4e-4) return o;       // 投影の極の そば(無限に遠い)は 出さない
+    if (min(z0, z1) < ZN) return o;         // 視点の後ろ・すぐ前は 出さない(下で 手前ほど薄くしてあるので、切れ目は見えない)
+    bool hi = aQ.x > 0.0;
+    vec2 S = hi ? S1 : S0, dS = hi ? d1 : d0; float z = hi ? z1 : z0, wq = hi ? q1 : q0, t = hi ? t1 : t0;
+    float w = F * uE3P.x / wq / z;
+    float s = F * uE3C.w * abs(1.0 / z - 1.0 / uE3C.z); if (z > uE3C.z) s = min(s, uE3Q.y); s += 0.55;
+    float f = w / (w + s), W = min(w + s, uE3P.w);
+    float g = smoothstep(ZN, ZN * 6.0, z) * smoothstep(5e-4, 3e-3, wq);
+    float L0 = length(d0), L1 = length(d1), L = hi ? L1 : L0;
+    vec2 T0 = L0 > 1e-9 ? d0 / L0 : vec2(1.0, 0.0), T1 = L1 > 1e-9 ? d1 / L1 : vec2(1.0, 0.0), T = hi ? T1 : T0;
+    // 曲がりの きつい所(遠くの小さな弧、こちらを向いた骨)で、幅が 曲がりの半径を超えると、台形が 内側で折り重なって 黒い星形の点になった。内側の幅は 曲がりの半径までにする
+    float cr = T0.x * T1.y - T0.y * T1.x, dt = dot(T0, T1);
+    if (dt < 0.0) return o;
+    float Rc = length(S1 - S0) / max(abs(atan(cr, dt)), 1e-5);
+    float Wv = aQ.y * cr > 0.0 ? min(W, 0.95 * Rc) : W;
+    o.corner = vec3(S + vec2(-T.y, T.x) * Wv * aQ.y, 0.0); o.round = 3.0 + 0.98 * f;
+    o.centre = vec3(S, 0.0); o.shape = vec2(W);
+    o.col = D_PAPER * g; o.alpha = g;
+  } else if (gI < 77400 && uE3Q.x > 0.0) { // 頂点の丸(uE3Q.x = 丸の半径 ÷ 骨の半径。0 で出さない)
+    vec4 X = e3R(gkT(4096 + gI - 76800));
+    float wq = 1.0 - X.w; if (wq < 4e-4) return o;
+    vec3 p = X.xyz / wq; float z = uE3C.x - p.z; if (z < ZN) return o;
+    vec2 S = uView * 0.5 + uE3P.yz + F * vec2(p.x, -p.y) / z;
+    float w = F * uE3P.x / wq / z * uE3Q.x, s = F * uE3C.w * abs(1.0 / z - 1.0 / uE3C.z); if (z > uE3C.z) s = min(s, uE3Q.y); s += 0.55; float W = min(w + s, uE3P.w);
+    if (S.x < -W || S.y < -W || S.x > uView.x + W || S.y > uView.y + W) return o;
+    float f = w / (w + s);
+    float g = smoothstep(ZN, ZN * 6.0, z) * smoothstep(5e-4, 3e-3, wq); // 頂点の丸: 4本の骨の 四角い端を、骨と同じ太さ・同じ ぼけの丸で つなぐ(重なりは 濃いほうを取るので、玉には ならない)
+    o.corner = vec3(S + aQ * W, 0.0); o.round = 4.0 + 0.98 * f;
+    o.centre = vec3(S, 0.0); o.shape = vec2(W);
+    o.col = D_PAPER * g; o.alpha = g;
+  }
+  return o;
+}
+#endif
 O sDev(){
   float t = uDev.x;
   // 34.5〜42.5秒に、機材の立体の場面を差し込んだ。その先は、差し込む前の時刻(tt = t − 8)で動く。
@@ -3871,6 +3953,9 @@ O sDev(){
 #ifdef VS_FIRST
   return base(); // 最初の場面用の頂点シェーダー(軽量化 2026-11-30): 1.2秒から先の場面は入れない。その前に、全部入りのシェーダーへ切り替わる(JS の vsSwitch)
 #else
+#ifdef END3D
+  if (tt >= 64.0 && tt < 76.0) return e3Cell(); // 網の場面(72.0〜84.0秒)を、120胞体の骨組みに差し替える(?end=3d の時だけ。切りで入って 切りで出る)
+#endif
   DP A, B; float b = 0.0; float push = 0.35; float wk = 1.0; float wr = 60.0; dvHy = 0.0;
   dvWeb = dvA1 < 0.35; // 粒の35%が網の直線(約2.7万本)
   if (uGlyphN.w > 0.5 && t < 5.0) { // 描いた線 → 筆文字「林」(1.2〜2.1秒)→ 輪郭を結ぶ網(〜3.6秒)→ しずくへ
@@ -4181,6 +4266,9 @@ void main(){
   float depth = clamp(-(wp.z + (1.0 - gHd) * 3.0) / 1600.0, -0.99, 0.99);
   gl_Position = vec4(sp.x / uView.x * 2.0 - 1.0, 1.0 - sp.y / uView.y * 2.0, mix(0.6, depth, alpha), 1.0);
   if (gCarLow > 0.5) gl_Position.xy = (gl_Position.xy + 1.0) * uCarW.w - 1.0; // 機材(作り直し): 升1つ = 1画素の小さな絵として、左下の隅へ
+#ifdef END3D
+  if (gE3 > 0.5) gl_Position.z = 0.0; // 骨は どれも同じ奥行きに置く(半透明の ぼけが、後から描く骨を 奥行きの比べで消さないように。色は どれも同じ墨なので、重ねる順は絵を変えない)
+#endif
 
   // 写真の色: 帯の上で、その場所に見えていた写真。
   vec2 fp = mix(A.corner.xy, B.corner.xy, w);
@@ -4225,6 +4313,21 @@ float pnoise(vec2 p){
   return mix(mix(ph21(i), ph21(i + vec2(1.0, 0.0)), f.x), mix(ph21(i + vec2(0.0, 1.0)), ph21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 void main(){
+#ifdef END3D
+  // 網の別の版(?end=3d)の骨: 丸さ 3〜3.98 = ぼけた棒(幅の向きに なめらかな山)、4〜4.98 = ぼけた丸。小数 ÷ 0.98 = 芯の割合 f(芯の幅 ÷ 芯+ぼけ)。
+  // 山の形: 芯(幅の 2f−1 まで)は平ら、その外は 放物線で 縁の 0 へ落ちる。頂は min(1, 2.2f)。f が小さい(ピントから遠い)ほど 低く広い山になる(墨の量を保つ濃さ 1.5f より 少し濃くしてある: 手本の、ぼけても黒い棒)。
+  // 色は 墨 1色で、写真も光も使わないので、下の式(写真・紙の繊維・線・ガラス)は通さずに ここで出す(ぼけた骨は 広く塗るので、1画素の計算を軽くする。出る色は 下を通した時と同じ)
+  if (vMix.x > 2.5) {
+    bool nd = vMix.x >= 4.0;
+    float f3 = clamp((vMix.x - (nd ? 4.0 : 3.0)) / 0.98, 0.0, 1.0);
+    float lo3 = max(2.0 * f3 - 1.0, 0.0);
+    float x3 = clamp((1.0 - (nd ? length(vQ) : abs(vQ.y))) / (1.0 - lo3 + 1e-4), 0.0, 1.0);
+    float c3 = min(1.0, 2.2 * f3) * x3 * (2.0 - x3);
+    if (c3 <= 0.002) discard;
+    o = vec4(vAlt.rgb * c3, vMix.y * c3);
+    return;
+  }
+#endif
   // 形: 四角から、丸や棒へ。丸や棒の ふちは、なめらかに。
   vec2 p = vQ * vShape;
   float r = min(vShape.x, vShape.y);
