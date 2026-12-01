@@ -2094,6 +2094,7 @@ vec3 dWhorl(vec3 P, vec2 N, float Rc, float sgn, float hj, float t, out float s,
 //   粒は、毛が消えた時から 自分の株の根を出て、育つ株の中の位置へ上がる(29.25秒までに全部。その後は dPlant だけ)。
 //   27.6秒で毛の描かれ方が 1コマで替わるのは、拍の版(ソラリゼーション。morph.ts の BEATS / PLATE_FAM)の切り替え。ここでは触っていない。
 const float JN_T0 = 27.0, JN_D = 0.5, JN_A = 2.1;
+const float JG_E = 0.9; // 茎の伸びる時計を 先へ進める量(秒。dPlant の gs)
 float dvJnY = 0.0, dvJnP = 1.2; // つなぎの間の、植物の側の見る位置(sDev で決める)
 // 株の根のすぐ近くの毛を、根へ小さく巻き込む(画面の上で。内側が先に回る)
 vec3 dWhorlN(vec3 C, vec3 Nc, float Rn, float T0, float sgn, float hj, float t, out float s, out float te){
@@ -2322,7 +2323,10 @@ DP dPlant(float t, float kt){
   float fall = dsm(39.5, 42.5, t);
   float tm = burn ? uPrint.z : uTime;
   if (burn) t = 34.4;
-  float gs = dsm(27.3 + hk * 0.9, 30.6 + hk * 0.9, t); // 早回しで伸びる
+  // 2026-12-01(毛 → 花の空白の直し): 毛が早く消えるようになって、28.3〜29.1秒に 茎が まだ芽のままの ほぼ空の画面ができた。伸びる時計だけを JG_E 秒 先へ進めておき、30.5秒までに もとの時計へ戻す
+  // (毛が引っ込む 27.0〜28.6秒と、茎が立つのが重なる。伸び方の式・株の位置・30.5秒から先の絵は そのまま。?join=prev と ?join=old は もとの時計)
+  float tg = uJoinOld < 0.5 && uJoinPrev < 0.5 ? t + JG_E * (1.0 - dsm(28.0, 30.5, t)) : t;
+  float gs = dsm(27.3 + hk * 0.9, 30.6 + hk * 0.9, tg); // 早回しで伸びる
   vec3 L = burn ? dSunAt(uPrint.xy + vec2(0.0, dvCamY * kt), kt) : dSunP(kt); // 焼きつく影の太陽は、見る位置を動かしても床の上で動かない
   vec2 dL = L.xz - R.xz; if (por4) dL.y *= 0.5; // 縦長: 光へ向かう曲がりは 横を主に(奥・手前へ倒れると、背丈が大きく伸び縮みして頭が見出しにかかった)
   float dlen = length(dL);
