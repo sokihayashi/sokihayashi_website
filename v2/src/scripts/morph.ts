@@ -503,7 +503,7 @@ export function mountMorph(root: HTMLElement) {
   //   ox・oy = 絵の中心の ずれ(画面に対する割合)/ wmax = 骨+ぼけの 半分の幅の上限(短辺に対して)/ seed = はじめの向き / node = 頂点の丸(骨の半径の何倍か)/ dD = D の変わる速さ(1秒あたり。寄っていく)/
   //   sfar・sfarT = ピントより奥の ぼけの半径の上限(短辺に対して。触らない時・指を置いた時。奥の細かい網を 広く塗ると重い)/ pull = 置き続けた時に進む速さ(rad/秒)/ pick・tapK = 確認用の読み出し
   const E3P = { D: 2.2, fk: 0.75, r: 0.0095, ap: 0.03, sfar: 0.012, sfarT: 0.035, flow: 0.24, roll: 0.085, ox: 0.04, oy: -0.03, wmax: 0.24, seed: 1, node: 1, dD: -0.04, zfA: 0.72, zfB: 0.16, zfT: 9, zfPh: 0, pull: 0.55, zf: -9, pick: [0, 0, 0], tapK: [-1, -1, 0, 0] };
-  const E3Q = { D: 3.0, fk: 0.68, ox: 0.16, oy: -0.14, off: 0.19, offA: 0.6, T: 1.8, acc: 0.35, rollK: 0.35, rollPh: 0.3, ph0: 0, r: 0.008, band: 1.0, nk0: 0.9, nk1: 1.4, w0: 0.45, wmin: 0.3, wmaxL: 0.9, wmax: 0.24, ap: 0.02, zfK: 1.0, fogA: 1.15, fogB: 1.75, ga: 0.7, gs0: 1.5, gs1: 7, gk: 0.6, dens: 2.0, tex: 0.04, smooth: 0, shA: 0, shB: 0, shC: 0, spill: 0, lt: 0, prof: 0, pmin: 0.3, lx: -0.621, ly: 0.701, lz: 0.351, kx: -0.66, ky: 0.72, kz: 0.1, cell: 3.2, rho: 0.9, gmin: 2.2, shZ0: 0.2, shZ1: 0.75, out: 0, wl: 0.5, nodeK: 0, ext: 0.75, joint: 1, zn: 0.3, wcap: 0.06, clip: 0, tfade: 0.22, fsm: 1, zcB: 0.1, znB: 0.12, wcapB: 9, fogAB: 1.15, bigC: 400, tfN: 0.1, hide: 0, ring: 0, ringW: 5, ringN: 3, grain: 0, gd: 0.5, steer: 1.4, boost: 1.6, stat: [0, 0, 0, 0, 0, 0] }; // 第2版の数値(説明は 下の「第2版」の所)
+  const E3Q = { D: 3.0, fk: 0.68, ox: 0.16, oy: -0.14, off: 0.19, offA: 0.6, T: 1.8, acc: 0.35, rollK: 0.35, rollPh: 0.3, ph0: 0, r: 0.008, band: 1.0, nk0: 0.9, nk1: 1.4, w0: 0.45, wmin: 0.3, wmaxL: 0.9, wmax: 0.24, ap: 0.02, zfK: 1.0, fogA: 1.15, fogB: 1.75, ga: 0.7, gs0: 1.5, gs1: 7, gk: 0.6, dens: 2.0, tex: 0.04, smooth: 0, shA: 0, shB: 0, shC: 0, spill: 0, lt: 0, prof: 0, pmin: 0.3, lx: -0.621, ly: 0.701, lz: 0.351, kx: -0.66, ky: 0.72, kz: 0.1, cell: 3.2, rho: 0.9, gmin: 2.2, shZ0: 0.2, shZ1: 0.75, out: 0, wl: 0.5, nodeK: 0, ext: 0.75, joint: 1, zn: 0.3, wcap: 0.06, clip: 0, tfade: 0.22, fsm: 1, zcB: 0.1, znB: 0.12, wcapB: 9, fogAB: 1.15, bigC: 400, tfN: 0.1, hide: 0, ring: 0, ringW: 5, ringN: 3, grain: 0, gd: 0.5, steer: 1.4, boost: 1.6, path: 0, offP: 0.07, lkG: 1, stat: [0, 0, 0, 0, 0, 0] }; // 第2版の数値(説明は 下の「第2版」の所)
   let e3On = false; // この場面を描いているコマか(粒の重ね方を替える)
   let e3Hide = false; // 第3版の 隠線の版を描いているコマか(重ね方は ふつうのまま、奥行きの比べで隠す)
   let e3Frame: ((dtl: number, dt: number, tracking: boolean) => void) | null = null, e3Tap: ((x: number, y: number) => void) | null = null;
@@ -685,6 +685,11 @@ export function mountMorph(root: HTMLElement) {
         //   a・b・c は どれも 1コマの消え方より 目立つ破綻(手前の太い骨の 途中の丸い頭・宙の短い棒・画面を覆う太い帯)が出たので、既定にしていない。見比べ用。
         // 陰の段の直し(2026-12-02): &grad=0 = 直す前(継ぎ目の玉の中が 球の薄い陰のまま・縮みの度合いが 小片ごとに一定)
         E3Q.clip = ({ a: 1, b: 2, c: 3 } as Record<string, number>)[qs3.get('clip') ?? ''] ?? 0; E3Q.fsm = qs3.get('grad') === '0' ? 0 : 1;
+        // 視点の道(2026-12-02 本人「カメラというか画面というかに ぶつかった柱が パッと消えちゃうから、ぶつからないようにした方がいいかも?」。記録は /home/claude/panel/out_end3d_v7.txt):
+        //   &path=0 = 直す前(視点を 軸から off = 0.19 rad 横へ ずらしていた。五角形の窓の 内接円の半径 ≈ 0.19 rad と ほぼ同じなので、窓を抜けるたびに 縁の骨を かすめ、近い骨の決まり zn・wcap で 1コマで消していた)
+        //   無し・1 = 部屋の中心と 窓(五角形)の中心を結ぶ 軸から offP だけ ずらした道を通る(縁の骨まで 0.12 rad 以上 空く)。骨は 視点に近づかないので、近い骨の決まり(zn・wcap)で 骨を消さない(手前で切れる所は 画面の外)。
+        //   指・マウスは 向きだけを変え(置いた所の方を 見る。離すと 道の向きへ戻る)、押し続ける・タップは 道に沿って 速く・1部屋 進む。位置は 道の上のまま
+        E3Q.path = qs3.get('path') === '0' ? 0 : 1;
         Object.assign(E3Q, { out: 1, r: 0.014, wl: 0.5, nodeK: hd ? 0 : 1, hide: hd ? 1 : 0, wcap: hd ? 0.11 : 0.06, ring: 0, grain: 0, ga: 0.6, shA: k3[0], shB: k3[1], shC: k3[2], lt: k3[3], prof: k3[4] }); // wcap: 隠線の版は 手前の太い骨も 帯として読めるので 広めに出す。透ける版は 対に読める太さまで
       }
 
@@ -705,19 +710,31 @@ export function mountMorph(root: HTMLElement) {
       const tang = (d: number[]) => { const n = Dc * Dc + 1, cd = Dc * d[2], T = [(2 * d[0]) / n, (2 * d[1]) / n, (2 * d[2] * n - 4 * Dc * cd) / (n * n), (4 * cd) / (n * n)], tn = Math.hypot(T[0], T[1], T[2], T[3]); return T.map((v) => v / tn); };
       const ray2 = (x: number, y: number) => { const d = [(x - (vw / 2 + Q.ox * vw)) / f, -(y - (vh / 2 + Q.oy * vh)) / f, -1], n = Math.hypot(d[0], d[1], d[2]); return [d[0] / n, d[1] / n, d[2] / n]; };
       const toward = (T: number[], Tf: number[]) => { const c = Math.max(-1, Math.min(1, d4(T, Tf))), v = Tf.map((x, i) => x - c * T[i]), vn = Math.hypot(v[0], v[1], v[2], v[3]); return { ang: Math.acos(c), v: vn > 1e-9 ? v.map((x) => x / vn) : null }; };
-      e3Tap = (x, y) => { const T = tang(ray2(x, y)), r = toward(T, tang([0, 0, -1])); tap2 = { T, v: r.v ?? T, ang: r.v ? r.ang : 0, t0: now, done: 0 }; free = true; };
+      let lkx = 0, lky = 0, adv = 0, tapP: { x: number; y: number; t0: number; done: number } | null = null; // 道の版: 見る向き(画面の右・上へ rad)・道に沿って 余分に進んだ角
+      const lean = (x: number, y: number) => { const d = ray2(x, y), h = Math.hypot(d[0], d[1]) || 1, a = Math.atan2(Math.hypot(d[0], d[1]), -d[2]) * Q.lkG; return [(d[0] / h) * a, (d[1] / h) * a]; }; // 画面の その点の方を 見る向き
+      e3Tap = (x, y) => { if (Q.path) { const l = lean(x, y); tapP = { x: l[0], y: l[1], t0: now, done: 0 }; return; } const T = tang(ray2(x, y)), r = toward(T, tang([0, 0, -1])); tap2 = { T, v: r.v ?? T, ang: r.v ? r.ang : 0, t0: now, done: 0 }; free = true; };
       e3Frame = (dtl, dt, tracking) => {
-        if (dtl < 72) { Ru = I4(); tap2 = null; free = false; hold2 = 0; extra = 0; }
-        const tau = Math.max(0, dtl - 72), live = dtl >= 72 && dtl < 84;
+        if (dtl < 72) { Ru = I4(); tap2 = null; free = false; hold2 = 0; extra = 0; lkx = lky = adv = 0; tapP = null; }
+        const tau = Math.max(0, dtl - 72), live = dtl >= 72 && dtl < 84, PT = Q.path > 0;
+        if (PT) { // 道の版の 指・マウス: 向きだけ(上限なしの回しではなく、置いた点の方へ 傾ける)。進むのは 道に沿って
+          let tx = 0, ty = 0, rate = 1.6;
+          if (tapP) { const k = Math.min(1, (now - tapP.t0) / 0.8), e = k * k * (3 - 2 * k); adv += CA * (e - tapP.done); tapP.done = e; tx = tapP.x; ty = tapP.y; rate = Q.steer; if (k >= 1) tapP = null; }
+          else if (tracking && live) { const l = lean(ptX, ptY); tx = l[0]; ty = l[1]; rate = Q.steer; }
+          const kk = 1 - Math.exp(-dt * rate); lkx += (tx - lkx) * kk; lky += (ty - lky) * kk;
+          hold2 = drawing && live ? hold2 + dt : 0;
+          extra += ((hold2 > 0.2 ? Q.boost : 0) - extra) * (1 - Math.exp(-dt / 0.35));
+          adv += (CA / Q.T) * extra * dt;
+        }
         Dc = Q.D; f = Q.fk * Math.min(vw, vh);
         const L0 = Math.hypot(Dc, 1), thc = 2 * Math.atan(Dc);
         const u = tau / Q.T, uc = (((thc - CA / 2) / CA) % 1 + 1) % 1;
-        const phi = CA * (u + (Q.acc * Math.sin(6.2831853 * (u - uc))) / 6.2831853) + Q.ph0;
+        const phi = CA * (u + (Q.acc * Math.sin(6.2831853 * (u - uc))) / 6.2831853) + Q.ph0 + (PT ? adv : 0);
         Ri = mm(rotP([0, 0, 0, -1], [0, 0, 1, 0], phi), rotP([1, 0, 0, 0], [0, 1, 0, 0], Q.rollK * phi + Q.rollPh));
         const Tf = tang([0, 0, -1]), c = xc();
-        Ko = rotP(c, tang([Math.cos(Q.offA), Math.sin(Q.offA), 0]), Q.off); // 視点を 軸から 横へ ずらす(軸の真上を進むと、左右対称の 花の図になる。ずらすと、窓の 片側の骨が すぐそばを通る)
+        Ko = rotP(c, tang([Math.cos(Q.offA), Math.sin(Q.offA), 0]), PT ? Q.offP : Q.off); // 視点を 軸から 横へ ずらす(軸の真上を進むと、左右対称の 花の図になる。ずらすと、窓の 片側の骨が すぐそばを通る)
         Rw = mm(mm(mm(Ko, Ri), Ru), R0);
-        if (tap2) { // タップ: 0.8秒で、その向きへ 向きを変えながら 1部屋ぶん 余分に進む
+        if (PT) { const a = Math.hypot(lkx, lky); if (a > 1e-6) Rw = mm(mm(mm(rotP(tang([lkx / a, lky / a, 0]), Tf, a), Ko), Ri), R0); } // 見る向き: 視点の位置(c)を 動かさない回り
+        else if (tap2) { // タップ: 0.8秒で、その向きへ 向きを変えながら 1部屋ぶん 余分に進む
           const k = Math.min(1, (now - tap2.t0) / 0.8), e = k * k * (3 - 2 * k), de = e - tap2.done; tap2.done = e;
           if (tap2.ang > 1e-4) turn2(rotP(tap2.T, tap2.v, tap2.ang * de));
           turn2(rotP([0, 0, 0, -1], [0, 0, 1, 0], CA * de));
@@ -730,9 +747,9 @@ export function mountMorph(root: HTMLElement) {
           for (let k = 0; k < 120; k++) { const X = mv(Rw, C[k]), d = d4(X, c); if (d > 0.9435 || d < 0.5) continue; const T = X.map((v, i) => v - d * c[i]), tn = Math.hypot(T[0], T[1], T[2], T[3]), sc = d4(T, Tf) / tn; if (sc > bs) { bs = sc; bT = T.map((v) => v / tn); } }
           if (bT) { const r = toward(bT, Tf); if (r.v && r.ang > 1e-4) turn2(rotP(bT, r.v, r.ang * (1 - Math.exp(-dt * 1.6)))); }
         }
-        hold2 = drawing && live ? hold2 + dt : 0; // 押し続ける: 速く進む
-        extra += ((hold2 > 0.2 ? Q.boost : 0) - extra) * (1 - Math.exp(-dt / 0.35));
-        if (extra > 1e-3) { turn2(rotP([0, 0, 0, -1], [0, 0, 1, 0], (CA / Q.T) * extra * dt)); free = true; }
+        if (!PT) hold2 = drawing && live ? hold2 + dt : 0; // 押し続ける: 速く進む
+        if (!PT) extra += ((hold2 > 0.2 ? Q.boost : 0) - extra) * (1 - Math.exp(-dt / 0.35));
+        if (!PT && extra > 1e-3) { turn2(rotP([0, 0, 0, -1], [0, 0, 1, 0], (CA / Q.T) * extra * dt)); free = true; }
         // 骨ごとの表: 線に使う枚数(画面での長さで 8〜64)と、砂の粒の数(墨の量 × ピントからの外れ)。16枚の組を 骨に配る
         const zf = Q.zfK * L0, fogA = Q.fogA * L0, fogB = Q.fogB * L0, mn = Math.min(vw, vh), wm = Q.wmax * mn;
         for (let i = 0; i < 600; i++) { const v = V[i]; for (let k = 0; k < 4; k++) RV[i * 4 + k] = Rw[k * 4] * v[0] + Rw[k * 4 + 1] * v[1] + Rw[k * 4 + 2] * v[2] + Rw[k * 4 + 3] * v[3]; }
@@ -798,7 +815,7 @@ export function mountMorph(root: HTMLElement) {
             // 第3版: 骨は 1本まるごと 出すか 出さないか(2026-12-01 本人「透けるやつは 結構な箇所で うまくつながってないな」: 骨の途中で切ると、縁の線が 宙で終わる・切れ端が浮く)。
             // 出さない骨: 視点に近すぎる(zn)・縁の 2本が 離れすぎて 対に読めない(半分の幅が wcap より大きい)・芯より奥(fogA。その先は また大きくなる側)。
             // 出す骨が 1本でも つながる頂点には 印を付け、そこに 節の丸を置く(となりの骨が出ない端も、丸で閉じる)
-            if (near || zmin < Q.zn || zmaxB > fogA || Math.max(ww[0], ww[1], ww[2]) > Q.wcap * mn) continue;
+            if (PT ? zmaxB > fogA : near || zmin < Q.zn || zmaxB > fogA || Math.max(ww[0], ww[1], ww[2]) > Q.wcap * mn) continue; // 道の版: 視点に近い骨も 出す(手前の切れ目は 画面の外。シェーダーの ZN で切る)
             vfl[E[e][0]] = 1; vfl[E[e][1]] = 1;
           }
           }
