@@ -138,6 +138,9 @@ uniform vec4 uE3S;    // (筒の丸みの陰の効き, 奥行きの効き(正 = 
 uniform vec4 uE3T;    // (粒の升の大きさ px, 粒の半径 px, 粒を置く骨の 半分の幅の下限 px, 骨の長さ(骨の半径の何倍か))
 uniform vec4 uE3U;    // 光と陰の付け方: (2 = 視線ごとに決まった向きの光(uE3L = 右・上・手前の成分)/ 1 = 入れ子の芯に置いた点の光 / 0 = 視点の座標で決まった向きの平行の光(uE3L), 0 = 前の全面の粒 / 1 = 影の側だけ・明暗の境目が いちばん濃い / 2 = 影の側だけ・輪郭の縁が いちばん濃い, 影の中の いちばん薄い所の濃さ, 1 = 陰の段の直し(継ぎ目の玉の中を 骨が通り抜ける・縮みの度合いを 端ごとに))
 uniform vec4 uE3L;    // 平行の光の来る向き(視点の座標。x 右・y 上・z 手前)
+// 奥(2026-12-02。?end=3d の道の版。&deep=0 で 使わない = uE3J.w が 0): uE3K = (芯の点 x, y px, 写しの縮み, 写す輪の内側の半径 ÷ 穴の半径 A)/ uE3J = (穴の半径 px, 筒が細りはじめる 見かけの倍率, 線 1本になる倍率, 線が消える倍率)(倍率 = e3Gr。芯より奥の側で、同じ視線の上の いちばん小さい見かけの 何倍か)
+uniform vec4 uE3K;
+uniform vec4 uE3J;
 #endif
 out vec2 vQ; out vec2 vUV; out vec2 vCell; out vec2 vShape; out vec2 vRib;
 out vec4 vMix;  // x: 丸さ / y: 不透明さ(1 = ふつうに重なる, 0 = 光として足す) / z: 線を引くか / w: 表(+) か 裏(-)
@@ -4014,6 +4017,9 @@ void e3P3(vec4 a, vec4 b, float t, out vec3 p, out vec3 dp, out float wq){
 }
 vec2 e3S(vec3 p){ return uView * 0.5 + uE3P.yz + uE3C.y * vec2(p.x, -p.y) / max(uE3C.x - p.z, 1e-4); }
 float e3Z(float z){ return -0.9 + 0.8 * z / (z + 1.5); }
+// 奥(deep): 芯より奥の側で、その点が 見かけの いちばん小さくなる所(同じ視線の上で 視点から √(D²+1) の所)の 何倍に見えているか。手前の側(視点から √(D²+1) より近い)は 1
+//   見かけの大きさ g = (1 + |p|²) ÷ (2 × 奥行き)、同じ視線の上の いちばん小さい g = (√(D²+1) − D cos) ÷ cos(cos = 奥行き ÷ 視点からの距離)
+float e3Gr(vec3 p){ float D = uE3C.x, L = sqrt(D * D + 1.0), z = D - p.z, sd = length(p - vec3(0.0, 0.0, D)); if (sd <= L || z <= 1e-4) return 1.0; float c = z / sd; return (1.0 + dot(p, p)) / (2.0 * z) * c / max(L - D * c, 1e-4); }
 float gJt, gJf;
 // 継ぎ目の玉の陰に使う 骨の端の値(2026-12-02): 骨 de の 端 tj での、画面の上の 骨の向きに直角な向き(xy)・半分の幅 px(z)・光と 筒の横の向きの内積(w)。
 //   gJt = 光と 筒の手前の向きの内積 / gJf = 骨に沿う 1 単位が 画面で何 px か ÷ 半分の幅(縮んで見える度合い)。筒の小片と 同じ式
@@ -4055,6 +4061,7 @@ O e3Cell3(){
     // B.y: 0 = 節の丸(骨より大きい玉の輪郭)/ 1・2 = 隠線の時の 継ぎ目の始末(玉は 骨と同じ半径)。
     //   1 = 骨より少し奥に置く 輪郭つきの丸: 骨の中で隠れ、骨と骨の間の 外側の角だけに 弧が残る(曲がり角の丸み)。 2 = 骨より少し手前に置く 地の色だけの丸: 継ぎ目の中に残る 骨の端の線を消す
     float ty = B.y, rr = uE3P.x / wq, R = F * rr * (ty > 0.5 ? 1.0 : uE3O.y) / z, wl = uE3O.x * (1.0 - 0.5 * fg), H = R + wl + 0.5;
+    if (uE3J.w > 0.0) { float sdv = e3Gr(p); if (sdv > uE3J.z) return o; R *= 1.0 - smoothstep(uE3J.y, uE3J.z, sdv); H = R + wl + 0.5; } // 奥(deep): 骨と同じだけ 継ぎ目の玉も細らせる(線 1本になった先には 置かない)
     if (S.x < -H || S.y < -H || S.x > uView.x + H || S.y > uView.y + H) return o;
     o.centre = vec3(S, 0.0); o.col = D_PAPER;
     if (ty > 1.5) { H = R - wl; if (H < 0.4) return o; o.shape = vec2(H, H); o.round = 9.0; gE3z = e3Z(z - 1.5 * rr); vec3 LL = uE3U.x > 1.5 ? uE3L.xyz : uE3U.x > 0.5 ? normalize(-p) : uE3L.xyz; o.uv = vec2(0.0, 2000.0 + float(vi)); o.tint = vec3(H, LL.xy); o.lineCol = vec3(clamp((z - uE3W.z) / max(uE3W.w - uE3W.z, 1e-4), 0.0, 1.0), LL.z, 0.0);
@@ -4073,7 +4080,7 @@ O e3Cell3(){
     o.corner = vec3(S + aQ * H, 0.0);
     return o;
   }
-  int e = int(B.x + 0.5), q = int(B.y + 0.5) * 16 + (gI - blk * 16);
+  int ex = int(B.x + 0.5), lv = ex / 2048, e = ex - lv * 2048, q = int(B.y + 0.5) * 16 + (gI - blk * 16); // lv > 0: 芯の穴に入れる 入れ子の写し(lv 段め)
   int nz = int(B.z + 0.5), ncap = nz / 100000 * 8; nz -= (nz / 100000) * 100000; // ncap: 途中で切る骨の、切り口の丸い頭の枚数(切り口 4つまで × 2枚)
   int nrq = nz / 1000, nseg = nz - nrq * 1000;
   if (q >= nq) return o;
@@ -4094,16 +4101,24 @@ O e3Cell3(){
     if (min(q0, q1) < 4e-4 || min(z0, z1) < ZN) return o;
     float zm = 0.5 * (z0 + z1), fgm = smoothstep(uE3F.x, uE3F.y, zm);
     if (fgm > 0.98) return o;
+    float sd0 = e3Gr(p0), sd1 = e3Gr(p1);
+    if (uE3J.w > 0.0 && min(sd0, sd1) > uE3J.w) return o; // 奥(deep): 線が消えきった先の小片は 出さない
     if (uE3O.w > 0.5 && hsh(uint(e) * 131U + uint(q) * 17U + 3U) < smoothstep(uE3M.z, uE3M.w, F * uE3C.w * abs(1.0 / zm - 1.0 / uE3C.z))) return o; // ピントの外で ほどける(比べる用)
     bool hi = aQ.x > 0.0;
     vec2 S0 = e3S(p0), S1 = e3S(p1);
     vec2 d0 = vec2(e0.x, -e0.y) * z0 + vec2(p0.x, -p0.y) * e0.z, d1 = vec2(e1.x, -e1.y) * z1 + vec2(p1.x, -p1.y) * e1.z;
+    float kc = 1.0;
+    if (lv > 0) { // 入れ子の写し: 芯の点のまわりの 輪(半径 A×R〜A×R/縮み)を、芯の点を中心に 縮み^lv ÷ A 倍にして 穴の中へ(lv 段めは 半径 R×縮み^lv〜R×縮み^(lv−1))。小片の真ん中で決める
+      float rs = length(0.5 * (S0 + S1) - uE3K.xy); if (rs < uE3J.x * uE3K.w || rs > uE3J.x * uE3K.w / uE3K.z) return o; // 写すのは 半径 A×R 〜 A×R/縮み の輪の中の小片だけ
+      kc = pow(uE3K.z, float(lv)) / uE3K.w; S0 = uE3K.xy + (S0 - uE3K.xy) * kc; S1 = uE3K.xy + (S1 - uE3K.xy) * kc;
+    }
     float L0 = length(d0), L1 = length(d1);
     vec2 T0 = L0 > 1e-9 ? d0 / L0 : vec2(1.0, 0.0), T1 = L1 > 1e-9 ? d1 / L1 : vec2(1.0, 0.0), T = hi ? T1 : T0;
     float cr = T0.x * T1.y - T0.y * T1.x, dt = dot(T0, T1);
     if (dt < 0.0) return o;
     vec2 S = hi ? S1 : S0; float z = hi ? z1 : z0, wq = hi ? q1 : q0;
     float wt = F * uE3P.x / wq / z, wl = uE3O.x * (1.0 - 0.5 * smoothstep(uE3F.x, uE3F.y, z));
+    if (uE3J.w > 0.0) { float sd = hi ? sd1 : sd0; wt *= kc * (1.0 - smoothstep(uE3J.y, uE3J.z, sd)); wl *= max(1.0 - smoothstep(uE3J.z, uE3J.w, sd), 0.04); } // 奥(deep): 芯より奥は 筒が細って 線 1本に、線も細って消える。写しは 縮めた幅(線 1本)
     float H = (wt < wl ? wl + wt * wt / wl : wt + wl) + 0.5; // 2本の縁が寄って 1本になった奥の骨は、線 1本ぶんの太さへ(太さの段は 2つ: 縁の線と、2本が重なった線)
     if (hide && uE3S.x + abs(uE3S.y) + uE3S.z > 0.0) {
       // 陰影(第4版): 画素シェーダーへ、筒の上の座標(骨に沿う位置 = 骨の半径の何倍か・骨の番号)、半分の幅、光の向きと 筒の 横・手前の向きの内積、奥行きを渡す。光は 左上の手前から 1つ
@@ -4130,7 +4145,7 @@ O e3Cell3(){
     float Hv = aQ.y * cr > 0.0 ? min(H, 0.95 * Rc) : H;
     o.corner = vec3(S + vec2(-T.y, T.x) * Hv * aQ.y, 0.0); o.centre = vec3(S, 0.0);
     o.shape = vec2(H, wt - wl); o.round = hide ? 7.0 : 5.0;
-    o.col = D_PAPER; gE3z = hide ? e3Z(z) : 0.0;
+    o.col = D_PAPER; gE3z = hide ? e3Z(z + 3.0 * float(lv)) : 0.0; // 写しは 本当の骨より 奥に置く
   } else if (q < nseg + nrq) { // 筒の輪切りの輪(手前の骨だけ。見える側の半分)
     int ri = (q - nseg) / 8, sg = (q - nseg) - ri * 8;
     vec3 p, dp; float wq;
