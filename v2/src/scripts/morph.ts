@@ -503,7 +503,7 @@ export function mountMorph(root: HTMLElement) {
   //   ox・oy = 絵の中心の ずれ(画面に対する割合)/ wmax = 骨+ぼけの 半分の幅の上限(短辺に対して)/ seed = はじめの向き / node = 頂点の丸(骨の半径の何倍か)/ dD = D の変わる速さ(1秒あたり。寄っていく)/
   //   sfar・sfarT = ピントより奥の ぼけの半径の上限(短辺に対して。触らない時・指を置いた時。奥の細かい網を 広く塗ると重い)/ pull = 置き続けた時に進む速さ(rad/秒)/ pick・tapK = 確認用の読み出し
   const E3P = { D: 2.2, fk: 0.75, r: 0.0095, ap: 0.03, sfar: 0.012, sfarT: 0.035, flow: 0.24, roll: 0.085, ox: 0.04, oy: -0.03, wmax: 0.24, seed: 1, node: 1, dD: -0.04, zfA: 0.72, zfB: 0.16, zfT: 9, zfPh: 0, pull: 0.55, zf: -9, pick: [0, 0, 0], tapK: [-1, -1, 0, 0] };
-  const E3Q = { D: 3.0, fk: 0.68, ox: 0.16, oy: -0.14, off: 0.19, offA: 0.6, T: 1.8, acc: 0.35, rollK: 0.35, rollPh: 0.3, ph0: 0, r: 0.008, band: 1.0, nk0: 0.9, nk1: 1.4, w0: 0.45, wmin: 0.3, wmaxL: 0.9, wmax: 0.24, ap: 0.02, zfK: 1.0, fogA: 1.15, fogB: 1.75, ga: 0.7, gs0: 1.5, gs1: 7, gk: 0.6, dens: 2.0, tex: 0.04, smooth: 0, out: 0, wl: 0.5, nodeK: 0, ext: 0.75, joint: 1, zn: 0.3, wcap: 0.06, hide: 0, ring: 0, ringW: 5, ringN: 3, grain: 0, gd: 0.5, steer: 1.4, boost: 1.6, stat: [0, 0, 0, 0, 0, 0] }; // 第2版の数値(説明は 下の「第2版」の所)
+  const E3Q = { D: 3.0, fk: 0.68, ox: 0.16, oy: -0.14, off: 0.19, offA: 0.6, T: 1.8, acc: 0.35, rollK: 0.35, rollPh: 0.3, ph0: 0, r: 0.008, band: 1.0, nk0: 0.9, nk1: 1.4, w0: 0.45, wmin: 0.3, wmaxL: 0.9, wmax: 0.24, ap: 0.02, zfK: 1.0, fogA: 1.15, fogB: 1.75, ga: 0.7, gs0: 1.5, gs1: 7, gk: 0.6, dens: 2.0, tex: 0.04, smooth: 0, shA: 0, shB: 0, shC: 0, spill: 0, lt: 0, prof: 0, pmin: 0.3, lx: -0.621, ly: 0.701, lz: 0.351, kx: -0.66, ky: 0.72, kz: 0.1, cell: 3.2, rho: 0.9, gmin: 2.2, shZ0: 0.2, shZ1: 0.75, out: 0, wl: 0.5, nodeK: 0, ext: 0.75, joint: 1, zn: 0.3, wcap: 0.06, hide: 0, ring: 0, ringW: 5, ringN: 3, grain: 0, gd: 0.5, steer: 1.4, boost: 1.6, stat: [0, 0, 0, 0, 0, 0] }; // 第2版の数値(説明は 下の「第2版」の所)
   let e3On = false; // この場面を描いているコマか(粒の重ね方を替える)
   let e3Hide = false; // 第3版の 隠線の版を描いているコマか(重ね方は ふつうのまま、奥行きの比べで隠す)
   let e3Frame: ((dtl: number, dt: number, tracking: boolean) => void) | null = null, e3Tap: ((x: number, y: number) => void) | null = null;
@@ -671,9 +671,19 @@ export function mountMorph(root: HTMLElement) {
       //   ring = 1: 手前の骨(半分の幅が ringW px より大きい)に 輪切りの輪を ringN 本 / grain = 1: ピントの外で 線がほどけて粒が散る(gd = 粒の数)。r は 骨の半径(輪郭が 2本に読める太さにした)
       //   nodeK = 1: 骨と同じ太さの丸で 継ぎ目を閉じる(透ける版の既定)/ joint = 1: 隠線の時の 継ぎ目の始末 / ext = 丸も始末も無い時に 骨を頂点の先へ伸ばす長さ(骨の半径の何倍か)/
       //   zn・wcap・fogA = 出さない骨の決まり(視点に近い・幅が画面の短辺の wcap 倍より太い・芯より奥)。骨は 1本まるごと 出すか出さないか
-      if (E3V === 3) { const hd = new URLSearchParams(location.search).get('hide') === '1'; Object.assign(E3Q, { out: 1, r: 0.014, wl: 0.5, nodeK: hd ? 0 : 1, hide: hd ? 1 : 0, wcap: hd ? 0.11 : 0.06, ring: 0, grain: 0, ga: 0.6 }); } // wcap: 隠線の版は 手前の太い骨も 帯として読めるので 広めに出す。透ける版は 対に読める太さまで
+      // 第4版(2026-12-01 本人「隠す版かなぁ?これの陰影に 粒子というか Particle 系の表現使うとか?」): ?end=3d = 隠す版 + 粒の陰影。透ける版は ?end=3d&hide=0。
+      //   &shade=0 = 陰影なし(第3版の隠す版と同じ絵)。何も付けない時は SHADE_DEF。lt・prof・pmin・lx/ly/lz = 光の種類・陰の付け方・影の中の いちばん薄い所の濃さ・平行の光の向き / kx/ky/kz = 視線ごとに決まった光の向き(右・上・手前)
+      //   shA・shB・shC = 丸み・奥行き(正 = 手前が濃い)・継ぎ目の効き / spill = 1: 粒が 輪郭の外へ こぼれる / cell = 粒の升 px / rho = 粒の半径 px / gmin = 粒を置く骨の 半分の幅の下限 px / shZ0・shZ1 = 奥行きの陰の 始まりと終わり(芯までの距離に対して)
+      if (E3V === 3) {
+        const qs3 = new URLSearchParams(location.search), hd = qs3.get('hide') !== '0', SHADE_DEF = 'e';
+        // 陰の付け方(?end=3d&shade=…): e = 影の側の 輪郭の縁が濃い・光は 視線ごとに決まった向き(左上・真横寄り。採用)/ e0 = e の直す前(光が 視点の座標に固定)/ q = 境目が濃い粒・平行の光 / p = 境目が濃い粒・入れ子の芯に置いた点の光 / ab・a・b・c = 前の 全面の粒(見比べ用)/ 0 = 陰影なし
+        // 値: [丸みの効き, 奥行きの効き, 継ぎ目の効き, 光(2 = 視線ごと / 1 = 点 / 0 = 平行), 付け方(0 全面 / 1 境目が濃い / 2 縁が濃い)]
+        const pre: Record<string, number[]> = { p: [1, 0, 0, 1, 1], q: [1, 0, 0, 0, 1], e: [1, 0, 0, 2, 2], e0: [1, 0, 0, 0, 2], ab: [0.75, 0.45, 0, 0, 0], a: [1, 0, 0, 0, 0], b: [0, 0.8, 0, 0, 0], c: [0, 0, 1, 0, 0] };
+        const k3 = (hd ? pre[qs3.get('shade') ?? SHADE_DEF] : null) ?? [0, 0, 0, 0, 0];
+        Object.assign(E3Q, { out: 1, r: 0.014, wl: 0.5, nodeK: hd ? 0 : 1, hide: hd ? 1 : 0, wcap: hd ? 0.11 : 0.06, ring: 0, grain: 0, ga: 0.6, shA: k3[0], shB: k3[1], shC: k3[2], lt: k3[3], prof: k3[4] }); // wcap: 隠線の版は 手前の太い骨も 帯として読めるので 広めに出す。透ける版は 対に読める太さまで
+      }
 
-      const Q = E3Q, CA = 0.6283185307179586, uO = U('uE3O'), nrg = new Int32Array(1200), vfl = new Uint8Array(600);
+      const Q = E3Q, CA = 0.6283185307179586, uO = U('uE3O'), uS = U('uE3S'), uT = U('uE3T'), uU = U('uE3U'), uL = U('uE3L'), nrg = new Int32Array(1200), vfl = new Uint8Array(600);
       const uM = U('uE3M'), uW = U('uE3W'), uF = U('uE3F');
       // 軸: 小部屋の中心 C[0] を 原点(南極)に、隣の中心を その手前(+z)に置く
       { const a = C[0]; let b: number[] = C[1], bd = -2; for (let k = 1; k < 120; k++) { const d = d4(a, C[k]); if (d < 0.9999 && d > bd) { bd = d; b = C[k]; } }
@@ -785,7 +795,8 @@ export function mountMorph(root: HTMLElement) {
         gl!.uniform4f(uM, Q.out ? 3 : 2, Q.ga, Q.gs0, Q.gs1);
         if (Q.out) gl!.uniform4f(uO, Q.wl, Q.nodeK >= 1 ? Q.nodeK : 0, Q.hide ? 1 : 0, Q.grain ? 1 : 0);
         e3Hide = !!Q.out && !!Q.hide;
-        if (Q.out) gl!.uniform4f(uW, 0.05, Q.nodeK >= 1 || (Q.hide && Q.joint) ? 0 : Q.ext, 0, 0); else gl!.uniform4f(uW, Q.band, Q.w0, Q.wmin, Q.wmaxL);
+        if (Q.out) { const on = Q.hide ? 1 : 0; gl!.uniform4f(uS, Q.shA * on, Q.shB * on, Q.shC * on, Q.spill); gl!.uniform4f(uT, Q.cell, Q.rho, Q.gmin, 0.2709185204562205 / Q.r); const lv3 = Q.lt > 1.5 ? [Q.kx, Q.ky, Q.kz] : [Q.lx, Q.ly, Q.lz], ln = Math.hypot(lv3[0], lv3[1], lv3[2]) || 1; gl!.uniform4f(uU, Q.lt, Q.prof, Q.pmin, 0); gl!.uniform4f(uL, lv3[0] / ln, lv3[1] / ln, lv3[2] / ln, 0); }
+        if (Q.out) gl!.uniform4f(uW, 0.05, Q.nodeK >= 1 || (Q.hide && Q.joint) ? 0 : Q.ext, Q.shZ0 * L0, Q.shZ1 * L0); else gl!.uniform4f(uW, Q.band, Q.w0, Q.wmin, Q.wmaxL);
         gl!.uniform4f(uF, Q.out ? 1e4 : fogA, Q.out ? 1e5 : fogB, Q.smooth ? 1 : 0, Q.gk);
       };
     }

@@ -133,6 +133,11 @@ uniform vec4 uE3F;    // (霧の始まる奥行き, 霧で消えきる奥行き,
 // 第3版(?end=3d。第2版は ?end=3d2): 骨 = 筒の輪郭(両側の縁の 2本の硬い細い線)。中は塗らない。uE3M.x > 2.5 の時だけ
 uniform vec4 uE3O;    // (線の半分の幅 px, 節の丸の半径 ÷ 骨の半径(1 以上の時。1 = 骨と同じ太さの丸で 継ぎ目を閉じる)。0 = 丸を置かない, 1 = 隠線(骨の中を 地の色で抜いて 奥の線を隠す)/ 0 = 透ける, 1 = ピントの外で 線がほどけて粒が散る)
 float gE3z = 0.0;     // この粒の奥行き(隠線の時だけ使う。ほかは 0 = どの骨も同じ奥行き)
+// 第4版(2026-12-01 本人「隠す版かなぁ?これの陰影に 粒子というか Particle 系の表現使うとか?」): 隠す版の筒に、粒(点描)で陰影を付ける。粒は 画素シェーダーが 筒の上の座標から出す(枚数は増やさない)
+uniform vec4 uE3S;    // (筒の丸みの陰の効き, 奥行きの効き(正 = 手前が濃い / 負 = 奥が濃い), 継ぎ目の近くの効き, 1 = 粒が 輪郭の外へ こぼれる)。全部 0 = 陰影なし(第3版の隠す版と同じ絵)
+uniform vec4 uE3T;    // (粒の升の大きさ px, 粒の半径 px, 粒を置く骨の 半分の幅の下限 px, 骨の長さ(骨の半径の何倍か))
+uniform vec4 uE3U;    // 光と陰の付け方: (2 = 視線ごとに決まった向きの光(uE3L = 右・上・手前の成分)/ 1 = 入れ子の芯に置いた点の光 / 0 = 視点の座標で決まった向きの平行の光(uE3L), 0 = 前の全面の粒 / 1 = 影の側だけ・明暗の境目が いちばん濃い / 2 = 影の側だけ・輪郭の縁が いちばん濃い, 影の中の いちばん薄い所の濃さ, -)
+uniform vec4 uE3L;    // 平行の光の来る向き(視点の座標。x 右・y 上・z 手前)
 #endif
 out vec2 vQ; out vec2 vUV; out vec2 vCell; out vec2 vShape; out vec2 vRib;
 out vec4 vMix;  // x: 丸さ / y: 不透明さ(1 = ふつうに重なる, 0 = 光として足す) / z: 線を引くか / w: 表(+) か 裏(-)
@@ -4033,7 +4038,7 @@ O e3Cell3(){
     float ty = B.y, rr = uE3P.x / wq, R = F * rr * (ty > 0.5 ? 1.0 : uE3O.y) / z, wl = uE3O.x * (1.0 - 0.5 * fg), H = R + wl + 0.5;
     if (S.x < -H || S.y < -H || S.x > uView.x + H || S.y > uView.y + H) return o;
     o.centre = vec3(S, 0.0); o.col = D_PAPER;
-    if (ty > 1.5) { H = R - wl; if (H < 0.4) return o; o.shape = vec2(H, H); o.round = 9.0; gE3z = e3Z(z - 1.5 * rr); }
+    if (ty > 1.5) { H = R - wl; if (H < 0.4) return o; o.shape = vec2(H, H); o.round = 9.0; gE3z = e3Z(z - 1.5 * rr); vec3 LL = uE3U.x > 1.5 ? uE3L.xyz : uE3U.x > 0.5 ? normalize(-p) : uE3L.xyz; o.uv = vec2(0.0, 2000.0 + float(vi)); o.tint = vec3(H, LL.xy); o.lineCol = vec3(clamp((z - uE3W.z) / max(uE3W.w - uE3W.z, 1e-4), 0.0, 1.0), LL.z, 0.0); } // 継ぎ目の玉にも 同じ粒の陰(uv・tint・lineCol は 陰影の時だけ 画素シェーダーが読む)
     else if (ty > 0.5) { if (R < 2.0 * wl) return o; o.shape = vec2(H, R - wl); o.round = 8.0; gE3z = e3Z(z + 1.5 * rr); }
     else { if (R < 2.0 * wl) return o; o.shape = vec2(H, R - wl); o.round = hide ? 8.0 : 6.0; gE3z = hide ? e3Z(z - 1.5 * rr) : 0.0; }
     o.corner = vec3(S + aQ * H, 0.0);
@@ -4063,6 +4068,22 @@ O e3Cell3(){
     vec2 S = hi ? S1 : S0; float z = hi ? z1 : z0, wq = hi ? q1 : q0;
     float wt = F * uE3P.x / wq / z, wl = uE3O.x * (1.0 - 0.5 * smoothstep(uE3F.x, uE3F.y, z));
     float H = (wt < wl ? wl + wt * wt / wl : wt + wl) + 0.5; // 2本の縁が寄って 1本になった奥の骨は、線 1本ぶんの太さへ(太さの段は 2つ: 縁の線と、2本が重なった線)
+    if (hide && uE3S.x + abs(uE3S.y) + uE3S.z > 0.0) {
+      // 陰影(第4版): 画素シェーダーへ、筒の上の座標(骨に沿う位置 = 骨の半径の何倍か・骨の番号)、半分の幅、光の向きと 筒の 横・手前の向きの内積、奥行きを渡す。光は 左上の手前から 1つ
+      vec3 pp = hi ? p1 : p0, ax = normalize(hi ? e1 : e0), dv = normalize(pp - vec3(0.0, 0.0, D)), cx = cross(ax, dv);
+      vec3 u3 = cx / max(length(cx), 1e-5), v3 = cross(ax, u3);
+      if (dot(v3, dv) > 0.0) v3 = -v3;
+      if (dot(vec2(u3.x, -u3.y), vec2(-T.y, T.x)) < 0.0) u3 = -u3;
+      o.uv = vec2((hi ? t1 : t0) * E3OM / uE3P.x, float(e));
+      // 光の来る向き。2 = 視線ごとに決まった向き(2026-12-01 本人「光の位置関係の問題で 右半分に影がないの 妙」): 視点が 骨組みの中にあって 画角が広いので、空間に固定した 左からの光では、
+      //   画面の右側の骨は 光の当たる側を こちらへ向け、影の側が 裏へ回って見えなかった。光の向きを「その骨を見る視線」に対して決める(右・上・手前の成分)と、画面のどこの骨でも 同じ側(右下)に 影が見える。
+      //   1 = 入れ子の芯(落とした先の空間の原点)に置いた点の光 / 0 = 視点の座標で決まった向きの 平行の光
+      vec3 fz3 = -dv, rx3 = normalize(cross(vec3(0.0, 1.0, 0.0), fz3)), uy3 = cross(fz3, rx3);
+      vec3 LL = uE3U.x > 1.5 ? normalize(uE3L.x * rx3 + uE3L.y * uy3 + uE3L.z * fz3) : uE3U.x > 0.5 ? normalize(-pp) : uE3L.xyz;
+      o.tint = vec3(wt, dot(u3, LL), dot(v3, LL));
+      o.lineCol = vec3(clamp((z - uE3W.z) / max(uE3W.w - uE3W.z, 1e-4), 0.0, 1.0), H - 0.5, 0.0);
+      if (uE3S.w > 0.5 && wt > uE3T.z) H += 0.5 * wt; // こぼす時は、台形を 骨の半径の半分だけ 外へ広げる
+    }
     float Rc = length(S1 - S0) / max(abs(atan(cr, dt)), 1e-5);
     float Hv = aQ.y * cr > 0.0 ? min(H, 0.95 * Rc) : H;
     o.corner = vec3(S + vec2(-T.y, T.x) * Hv * aQ.y, 0.0); o.centre = vec3(S, 0.0);
@@ -4503,6 +4524,29 @@ float pnoise(vec2 p){
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(ph21(i), ph21(i + vec2(1.0, 0.0)), f.x), mix(ph21(i + vec2(0.0, 1.0)), ph21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
+#ifdef END3D
+uniform vec4 uE3S; // 陰影(第4版): (筒の丸みの陰の効き, 奥行きの効き(正 = 手前が濃い / 負 = 奥が濃い), 継ぎ目の近くの効き, 1 = 粒が 輪郭の外へ こぼれる)
+uniform vec4 uE3T; // (粒の升の大きさ px, 粒の半径 px, 粒を置く骨の 半分の幅の下限 px, 骨の長さ(骨の半径の何倍か))
+uniform vec4 uE3U; // (光の種類, 陰の付け方 0 = 前の全面の粒 / 1 = 影の側だけ・明暗の境目が濃い / 2 = 影の側だけ・輪郭の縁が濃い, 影の中の いちばん薄い所の濃さ, -)
+float e3H(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+// 筒に貼りついた粒: 筒の上の座標(骨の半径を 1 とした、骨に沿う長さ と 筒を巻く角度)を 升に切り、升ごとに 粒 1つ(濃さ p の割合で 置く)。墨か地かの 2値。暗さは 粒の数で出す。
+// 骨が近づいて太くなると、升を 半分に切った 次の段の粒が 1つずつ 現れ、前の段の粒が 1つずつ 消える(画面の上の 粒の大きさと 数が、近くても遠くても ほぼ同じ)。粒の大きさは px で決める
+float e3Dots(vec2 uvt, float wt, float id, float p, float k5, float rs){
+  float lvl = log2(max(wt, 1e-3) / uE3T.x), k = floor(lvl), fr = lvl - k, acc = 0.0;
+  for (int i = 0; i < 4; i++) { // 2段 × 半升ずらした 2組(1組だけだと 粒が 升目の列に そろって、網点に見えた)
+    float kk = k + float(i / 2), sc = exp2(kk), of = float(i - (i / 2) * 2) * 0.5;
+    vec2 g = uvt * sc + of * vec2(1.0, 0.618), ci = floor(g);
+    vec3 hp = vec3(ci, id * 3.0 + kk * 0.37 + of * 1.3);
+    float pr = i < 2 ? p * (1.0 - fr) : p * (pow(4.0, fr) - (1.0 - fr)) * 0.25;
+    if (e3H(hp) < pr) {
+      float cell = wt / sc, rr = uE3T.y * (0.8 + 0.4 * e3H(hp + 11.3)) * rs; // rs: 濃い所では 粒を太らせて つなげる(升からは はみ出さないので、いちばん濃い所は ほぼ べた)
+      vec2 c = 0.5 + (vec2(e3H(hp + 3.1), e3H(hp + 7.7)) - 0.5) * clamp(1.0 - 2.0 * rr / cell, 0.0, 1.0);
+      acc = max(acc, clamp((rr - length(g - ci - c) * cell) * k5 + 0.5, 0.0, 1.0));
+    }
+  }
+  return acc;
+}
+#endif
 void main(){
 #ifdef END3D
   // 網の別の版(?end=3d)の骨: 丸さ 3〜3.98 = ぼけた棒(幅の向きに なめらかな山)、4〜4.98 = ぼけた丸。小数 ÷ 0.98 = 芯の割合 f(芯の幅 ÷ 芯+ぼけ)。
@@ -4512,9 +4556,42 @@ void main(){
   if (vMix.x > 4.5) {
     bool nd3 = (vMix.x > 5.5 && vMix.x < 6.5) || vMix.x > 7.5;
     float d5 = (nd3 ? length(vQ) : abs(vQ.y)) * vShape.x, k5 = 1.0 / max(fwidth(d5), 1e-4);
-    float cl = clamp((d5 - vShape.y) * k5 + 0.5, 0.0, 1.0) * clamp((vShape.x - 0.5 - d5) * k5 + 0.5, 0.0, 1.0);
+    bool sh3 = vMix.x > 6.5 && uE3S.x + abs(uE3S.y) + uE3S.z > 0.0; // 陰影(第4版。隠す版だけ)
+    float dr5 = vQ.y * vShape.x / max(vTint.x, 1e-3), dn5 = clamp(dr5, -1.0, 1.0), rn5 = min(length(vQ), 1.0);
+    float lam5 = vMix.x > 8.5 ? dot(vec3(vQ.x, -vQ.y, sqrt(1.0 - rn5 * rn5)), vec3(vTint.yz, vLine.y)) : dn5 * vTint.y + sqrt(1.0 - dn5 * dn5) * vTint.z, kl5 = 1.0 / max(fwidth(lam5), 1e-5); // 面の向き・光の向き(筒は 横切る位置から、継ぎ目の玉は 球として)
+    float fs5 = clamp(1.0 / max(length(vec2(dFdx(vUV.x), dFdy(vUV.x))) * vTint.x * k5, 1e-4), 0.0, 1.0); // 筒が こちらを向いて 縮んで見える度合い(1 = 真横)。縮んだ所で 粒が詰まりすぎないよう、粒の数を これに合わせて減らす
+    float oe5 = vShape.x - 0.5;
+    if (sh3 && vMix.x < 7.5) oe5 = vLine.y; // こぼす時は 台形が 線の外まで広いので、線の外の縁を 別に受け取る
+    float cl = clamp((d5 - vShape.y) * k5 + 0.5, 0.0, 1.0) * clamp((oe5 - d5) * k5 + 0.5, 0.0, 1.0);
     float al = vMix.x > 6.5 ? max(cl, clamp((vShape.y - d5) * k5 + 0.5, 0.0, 1.0)) : cl;
     if (vMix.x > 8.5) { cl = 0.0; al = clamp((vShape.x - d5) * k5 + 0.5, 0.0, 1.0); } // 9 = 地の色だけの丸
+    if (sh3 && (vMix.x < 7.5 || vMix.x > 8.5) && vTint.x > uE3T.z) {
+      bool tb = vMix.x < 7.5; // 筒か、継ぎ目の玉か
+      float p3, gr3, ov = tb ? abs(dr5) - 1.0 : -1.0, gm3 = smoothstep(uE3T.z, 2.0 * uE3T.z, vTint.x), id3 = floor(vUV.y + 0.5);
+      vec2 uvt = tb ? vec2(vUV.x, asin(dn5) + sign(dr5) * max(ov, 0.0)) : vQ * 1.3;
+      if (uE3U.y > 0.5) {
+        // 2026-12-01 本人「いま出てる粒子は 陰影っぽくないな。全面にありすぎる。光源の位置決めて 影側だけに置くとか(稜線部分強めにしたり)」:
+        // 粒は 影の側だけ。光の当たる側は 粒なし(地のまま)。明暗の境目は 硬い線で切る。濃さは 境目が いちばん濃く(ほぼ べた)、影の奥(輪郭の側)へ向かって 抜ける(デッサンの円筒の陰)。
+        float m3 = tb ? (vTint.z < 0.0 ? length(vTint.yz) : abs(vTint.y)) : (vLine.y < 0.0 ? 1.0 : length(vTint.yz)); // 見えている面の中で、いちばん深い影の深さ
+        float t3 = clamp(-lam5 / max(m3, 0.05), 0.0, 1.0);
+        float dens = uE3U.y < 1.5 ? mix(1.0, uE3U.z, smoothstep(0.14, 0.6, t3)) : mix(uE3U.z, 1.0, pow(t3, 1.5)); // 1 = 境目から 影の深さの 1割強までは べた、6割で いちばん薄い所へ落ちて、その先(輪郭の側)は 薄いまま(反射光の分)/ 2 = 輪郭の縁が いちばん濃い(見比べ用)
+        if (tb) dens *= uE3U.y < 1.5 ? fs5 * smoothstep(0.25, 0.6, fs5) : smoothstep(0.08, 0.3, fs5); // こちらを向いて 縮んだ筒: 粒の版は 数を減らす。縁が濃い版は ほぼ真正面を向いた筒だけ外す(手前へ伸びる太い骨にも 影を残す)
+        if (tb && uE3U.y < 1.5) dens *= 1.0 - smoothstep(0.93, 0.97, abs(dr5)); // 輪郭の すぐ内側には 置かない(粒が 細い筋に つぶれる)
+        dens *= gm3 * step(ov, 0.0);
+        gr3 = e3Dots(uvt, vTint.x, id3, min(1.0, dens * 1.5), k5, 1.0 + 1.3 * smoothstep(0.55, 1.0, dens)) * clamp(-lam5 * kl5 + 0.5, 0.0, 1.0);
+      } else { // 前の全面の粒(shade=ab / a / b / c。見比べ用に残す)
+        float sa = 1.0 - smoothstep(-0.4, 0.25, lam5), sb = abs(uE3S.y) * (uE3S.y > 0.0 ? 1.0 - vLine.x : vLine.x);
+        if (tb) {
+          p3 = uE3S.x * sa + sb + uE3S.z * (1.0 - smoothstep(0.3, 3.5, min(vUV.x, uE3T.w - vUV.x)));
+          p3 *= fs5 * smoothstep(0.25, 0.6, fs5); // こちらを向いて 大きく縮んだ筒には 置かない(粒が 細い筋に つぶれて、別の描き方(線の陰)に見えた)
+          if (ov <= 0.0) p3 *= 1.0 - smoothstep(0.93, 0.97, abs(dr5)); // 輪郭の すぐ内側も 同じ理由で 置かない
+          else p3 *= uE3S.w * pow(max(1.0 - ov / 0.5, 0.0), 2.0); // 輪郭の外(こぼす時だけ)
+        } else p3 = uE3S.x * sa + sb + uE3S.z;
+        gr3 = e3Dots(uvt, vTint.x, id3, clamp(p3, 0.0, 1.0) * gm3, k5, 1.0);
+      }
+      if (!tb) gr3 *= al; // 継ぎ目の玉: 丸の外には出さない(四角い台の隅に 黒い角が出ていた)
+      cl = max(cl, gr3); al = max(al, gr3);
+    }
     if (al <= 0.002) discard;
     o = vec4(vAlt.rgb * cl, al);
     return;
