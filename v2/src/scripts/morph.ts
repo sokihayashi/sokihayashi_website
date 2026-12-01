@@ -1496,6 +1496,48 @@ export function mountMorph(root: HTMLElement) {
   const TUBE_OLD = new URLSearchParams(location.search).get('tube') === 'old'; // 確認用: 管の 指への反応を 以前のまま(指の跡で粒が押される)
   const uTubeFL = U('uTubeF');
   let tbTw = 0, tbLo = 0;
+  // 2026-12-01(4次元の輪 → 管のつなぎの直し): 管は いつも 管の頭(管の上の位置 0)から伸びていた。頭の位置は 4次元の向き(時間と指で変わる)しだいで、
+  // 輪と関係のない所(1周めは 右の辺)に出て、輪が消えた後の 約0.5秒、画面の大半が空の黒になり、管が辺から運び込まれるように入った。
+  // 切り替わりのコマで、輪が最後に見えていた所(画面の上の重心)に いちばん近い 管の芯の位置を求め、そこから伸ばす(伸びる速さ・向き・伸びきった後の絵は そのまま)
+  let tbU0 = 0;
+  const tubeStart = (tPrev: number): number => {
+    const port = vw < vh, ms = Math.min(vw, vh);
+    let gx = vw / 2, gy = vh / 2;
+    if (!RING_OLD && !RING4 && !LAB4) {
+      // 輪の重心: シェーダーの d4DCut と同じ切り口(cutW・cutA・cutB・cutC は 前のコマ = 輪の最後のコマの値)と 同じ見る向き。切り口の空間を粗い格子で調べ、物の中の点を平均する
+      const rot = (v: number[], a: number, i: number, j: number) => { const c = Math.cos(a), sn = Math.sin(a), vi = v[i], vj = v[j]; v[i] = c * vi - sn * vj; v[j] = sn * vi + c * vj; };
+      const E = [0, 1, 2, 3].map((k) => { const v = [0, 0, 0, 0]; v[k] = 1; rot(v, cutC, 2, 3); rot(v, cutB, 1, 3); rot(v, cutA, 0, 3); return v; });
+      const O4 = E[3].map((x) => x * cutW);
+      const vp4 = port ? RGP.pitchP : RGP.pitchL, vy4 = RGP.yaw, rl4 = port ? RGP.rollP : RGP.rollL, cr = Math.cos(rl4), sr = Math.sin(rl4);
+      const xv = [Math.cos(vy4), 0, Math.sin(vy4)], yv = [Math.sin(vy4) * Math.sin(vp4), Math.cos(vp4), -Math.cos(vy4) * Math.sin(vp4)];
+      const sx = [0, 1, 2].map((i) => cr * xv[i] - sr * yv[i]), sy = [0, 1, 2].map((i) => sr * xv[i] + cr * yv[i]);
+      const c01 = (x: number) => Math.min(1, Math.max(0, x)), eo = c01((tPrev - 53.2) / 0.8), eOut = eo * eo * (3 - 2 * eo), ex = port ? RGP.exP : RGP.exL;
+      const Sg = ms * (port ? RGP.kP : RGP.kL) * (1 - (1 - RGP.exK) * eOut);
+      let n = 0, ax = 0, ay = 0;
+      for (let a = -2.6; a <= 2.61; a += 0.26) for (let b = -2.6; b <= 2.61; b += 0.26) for (let c = -2.6; c <= 2.61; c += 0.26) {
+        const x = [0, 1, 2, 3].map((i) => O4[i] + a * E[0][i] + b * E[1][i] + c * E[2][i]);
+        if (Math.hypot(Math.hypot(x[0], x[1]) - 1, Math.hypot(x[2], x[3]) - 1) < 0.42) { ax += a * sx[0] + b * sx[1] + c * sx[2]; ay += a * sy[0] + b * sy[1] + c * sy[2]; n++; }
+      }
+      const ox = ((port ? RGP.oxP : RGP.oxL) + (ex[0] - 0.5) * eOut) * vw, oy = ((port ? RGP.oyP : RGP.oyL) + (ex[1] - 0.5) * eOut) * vh;
+      gx = vw / 2 + ox + (n ? (ax / n) * Sg : 0); gy = vh / 2 + oy - (n ? (ay / n) * Sg : 0);
+    }
+    // 管の芯(シェーダーの dKnotP(dKnot4(u)) と同じ式)の、画面の上で いちばん近い所
+    const S4 = ms * 0.42, ra = 0.3 * Math.sin(rot4[0] * 0.8), rb = rot4[1], rg = rot4[2], N = 720;
+    let best = 1e18, bu = 0;
+    for (let i = 0; i < N; i++) {
+      const u = (i / N) * 2 * Math.PI;
+      let x = Math.cos(2 * u) * 0.70710678, y = Math.sin(2 * u) * 0.70710678, z = Math.cos(3 * u) * 0.70710678, w = Math.sin(3 * u) * 0.70710678;
+      { const x1 = x * Math.cos(ra) - w * Math.sin(ra), w1 = x * Math.sin(ra) + w * Math.cos(ra); x = x1; w = w1; }
+      { const z1 = z * Math.cos(rb) - w * Math.sin(rb), w1 = z * Math.sin(rb) + w * Math.cos(rb); z = z1; w = w1; }
+      { const x1 = x * Math.cos(rg) - y * Math.sin(rg), y1 = x * Math.sin(rg) + y * Math.cos(rg); x = x1; y = y1; }
+      const dn = Math.max(1 - w, 0.004); let px = x / dn, py = y / dn, pz = z / dn;
+      const sq = Math.sqrt(Math.sqrt(1 + Math.pow(Math.hypot(px, py, pz) / 2.8, 4))); px /= sq; py /= sq; pz /= sq;
+      const zz = Math.min(600, Math.max(-900, pz * S4 * 0.8)), pk = 1500 / (1500 - zz);
+      const dx = px * S4 * pk + vw / 2 - gx, dy = py * S4 * pk + vh / 2 - gy, d = dx * dx + dy * dy;
+      if (d < best) { best = d; bu = i / N; }
+    }
+    return bu;
+  };
   const GASK_PREV = new URLSearchParams(location.search).get('gask') === 'prev'; // 確認用: 網の 指への反応を 2026-11-30 の入れ替えの前に(指の跡で輪が曲がる)。?gask=old は それより前の 流れ込む網
   const uGkFL = U('uGkF');
   let gkCrk = 0, gkTapS: [number, number, number, number] | null = null;
@@ -2683,7 +2725,8 @@ export function mountMorph(root: HTMLElement) {
       { // 管: 指・マウスの横の位置 = よりの位相(左右の端で ±半回り)、縦の位置 = よりの ゆるさ(上で ゆるみ、下で締まる)。離すと もとの縄へ戻る
         const on = !TUBE_OLD && devOn && dtl >= 54 && dtl < 61.6 ? fingOn : 0, kt = 1 - Math.exp(-dt / 0.18);
         tbTw += ((fingX / Math.max(1, vw) - 0.5) * 2 * Math.PI * on - tbTw) * kt; tbLo += ((0.5 - fingY / Math.max(1, vh)) * 0.95 * on - tbLo) * kt;
-        gl!.uniform4f(uTubeFL, tbTw, Math.exp(tbLo), TUBE_OLD ? 1 : 0, 0);
+        if (devOn && Math.fround(lastDevT) < 54.0 && Math.fround(dtl) >= 54.0) tbU0 = tubeStart(lastDevT); // 輪 → 管の切り替わりのコマで、管が伸びはじめる所を決める(輪が最後に見えていた所の近く)。シェーダーは時刻を単精度で受け取るので、同じ丸めで比べる(54.0 の ごく手前のコマで、シェーダーだけ先に管へ切り替わることがある)
+        gl!.uniform4f(uTubeFL, tbTw, Math.exp(tbLo), TUBE_OLD ? 1 : 0, tbU0);
       }
       { const port = vw < vh; gl!.uniform1f(uGalOldL, GAL_OLD ? 1 : 0); gl!.uniform4f(uGalVL, port ? GLP.rollP : GLP.rollL, port ? Math.min(vw, vh * 0.462) * 0.95 * GLP.kP : vw * GLP.kL, (port ? GLP.oxP : GLP.oxL) * vw, (port ? GLP.oyP : GLP.oyL) * vh); }
       // クライン(模様の版): 群の生成元 t = ta + i·tb と、渦の中心・寄り・帯の深さ。触らない間は 時刻だけで決まる(止めても同じ絵)。
