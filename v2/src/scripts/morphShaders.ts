@@ -130,6 +130,9 @@ float gE3 = 0.0;      // この粒が この版の骨か(main で 奥行きを �
 uniform vec4 uE3M;    // (版 1 / 2, 粒の半径 px, 線が消えはじめる ぼけの半径 px, 線が消えきる ぼけの半径 px)
 uniform vec4 uE3W;    // (砂の帯の幅 ÷ 骨の本当の幅, 線の半分の幅の基準 px, 最小, 最大)。線の幅 = 基準 × √(本当の幅 ÷ 基準) を 最小〜最大に収める(線は いつも細い。太さは 砂の帯で出す)
 uniform vec4 uE3F;    // (霧の始まる奥行き, 霧で消えきる奥行き, 1 = なめらかな ぼけ(見比べ用)/ 0 = 粒が散る ぼけ, 粒の散る半径の倍率)
+// 第3版(?end=3d。第2版は ?end=3d2): 骨 = 筒の輪郭(両側の縁の 2本の硬い細い線)。中は塗らない。uE3M.x > 2.5 の時だけ
+uniform vec4 uE3O;    // (線の半分の幅 px, 節の丸の半径 ÷ 骨の半径(1 以上の時。1 = 骨と同じ太さの丸で 継ぎ目を閉じる)。0 = 丸を置かない, 1 = 隠線(骨の中を 地の色で抜いて 奥の線を隠す)/ 0 = 透ける, 1 = ピントの外で 線がほどけて粒が散る)
+float gE3z = 0.0;     // この粒の奥行き(隠線の時だけ使う。ほかは 0 = どの骨も同じ奥行き)
 #endif
 out vec2 vQ; out vec2 vUV; out vec2 vCell; out vec2 vShape; out vec2 vRib;
 out vec4 vMix;  // x: 丸さ / y: 不透明さ(1 = ふつうに重なる, 0 = 光として足す) / z: 線を引くか / w: 表(+) か 裏(-)
@@ -3993,6 +3996,112 @@ O e3Cell2(){
   }
   return o;
 }
+// ---- 第3版(2026-12-01 本人「粒子じゃなくて 線のアウトラインも使えばいいんじゃない?」「3D の部分は 透けてていいんじゃないか?」)。
+// 骨 = 筒。台形 1枚が、筒の幅いっぱい(本当の半分の幅 wt + 線)を覆い、FS が 両側の縁だけを 線として出す(縁から内側は 捨てる = 透ける。隠線の時は 地の色で埋める)。
+// 手前の骨は 2本の縁が大きく離れ、奥の骨は 2本が寄って 1本の細い線になる(wt が 線の半分の幅より小さくなると、中が無くなる)。線の太さは どこでも同じ(霧の中だけ細る)。
+// 節: 丸を置く時は、骨を 節の球の手前で止め、球の輪郭(丸)を 1枚で出す。置かない時は、骨の輪郭が 頂点まで伸びて 交差する。
+// 隠線: 骨ごとに 奥行きを書き、奥行きの比べで 手前の骨の中が 奥の線を消す(重ね方は ふつう。透ける時は 第2版と同じ「濃いほうを取る」)。
+void e3P3(vec4 a, vec4 b, float t, out vec3 p, out vec3 dp, out float wq){
+  vec4 X = e3R(normalize(a * sin((1.0 - t) * E3OM) + b * sin(t * E3OM)));
+  vec4 dX = e3R(b * cos(t * E3OM) - a * cos((1.0 - t) * E3OM));
+  wq = 1.0 - X.w; float iw = 1.0 / max(wq, 1e-5);
+  p = X.xyz * iw; dp = dX.xyz * iw + X.xyz * dX.w * iw * iw;
+}
+vec2 e3S(vec3 p){ return uView * 0.5 + uE3P.yz + uE3C.y * vec2(p.x, -p.y) / max(uE3C.x - p.z, 1e-4); }
+float e3Z(float z){ return -0.9 + 0.8 * z / (z + 1.5); }
+O e3Cell3(){
+  O o = base();
+  o.tex = 0.0; o.gate = 1.0; o.col = vec3(0.0); o.alpha = 1.0; o.shape = vec2(0.0); o.round = 3.0;
+  o.centre = vec3(uView * 0.5, 0.0); o.corner = o.centre;
+  gE3 = 1.0;
+  float F = uE3C.y, D = uE3C.x;
+  float ZN = uE3W.x; // 念のための手前の限り(第3版では uE3W.x)。どの骨を出すかは JS が 骨 1本ごとに決めている(途中では切らない)
+  bool hide = uE3O.z > 0.5;
+  int blk = gI / 16;
+  if (blk >= 4864) return o;
+  vec4 B = gkT(8192 + blk);
+  int nq = int(B.w + 0.5); if (nq < 1) return o;
+  if (B.x < -0.5) { // 節の丸
+    int vi = int(-B.x - 0.5) + (gI - blk * 16); if (vi >= 600 || gkT(6320 + vi).x < 0.5) return o; // 出す骨が つながっていない頂点には 置かない(JS が 毎コマ 印を書く)
+    vec4 X = e3R(gkT(4096 + vi));
+    float wq = 1.0 - X.w; if (wq < 4e-4) return o;
+    vec3 p = X.xyz / wq; float z = D - p.z; if (z < ZN) return o;
+    float fg = smoothstep(uE3F.x, uE3F.y, z); if (fg > 0.98) return o;
+    vec2 S = e3S(p);
+    // B.y: 0 = 節の丸(骨より大きい玉の輪郭)/ 1・2 = 隠線の時の 継ぎ目の始末(玉は 骨と同じ半径)。
+    //   1 = 骨より少し奥に置く 輪郭つきの丸: 骨の中で隠れ、骨と骨の間の 外側の角だけに 弧が残る(曲がり角の丸み)。 2 = 骨より少し手前に置く 地の色だけの丸: 継ぎ目の中に残る 骨の端の線を消す
+    float ty = B.y, rr = uE3P.x / wq, R = F * rr * (ty > 0.5 ? 1.0 : uE3O.y) / z, wl = uE3O.x * (1.0 - 0.5 * fg), H = R + wl + 0.5;
+    if (S.x < -H || S.y < -H || S.x > uView.x + H || S.y > uView.y + H) return o;
+    o.centre = vec3(S, 0.0); o.col = D_PAPER;
+    if (ty > 1.5) { H = R - wl; if (H < 0.4) return o; o.shape = vec2(H, H); o.round = 9.0; gE3z = e3Z(z - 1.5 * rr); }
+    else if (ty > 0.5) { if (R < 2.0 * wl) return o; o.shape = vec2(H, R - wl); o.round = 8.0; gE3z = e3Z(z + 1.5 * rr); }
+    else { if (R < 2.0 * wl) return o; o.shape = vec2(H, R - wl); o.round = hide ? 8.0 : 6.0; gE3z = hide ? e3Z(z - 1.5 * rr) : 0.0; }
+    o.corner = vec3(S + aQ * H, 0.0);
+    return o;
+  }
+  int e = int(B.x + 0.5), q = int(B.y + 0.5) * 16 + (gI - blk * 16);
+  int nrq = int(B.z + 0.5) / 1000, nseg = int(B.z + 0.5) - nrq * 1000;
+  if (q >= nq) return o;
+  vec4 a = gkT(e * 2), b = gkT(e * 2 + 1);
+  float tc = uE3O.y > 0.999 ? uE3P.x * sqrt(max(uE3O.y * uE3O.y - 1.0, 0.0)) / E3OM : -uE3W.y * uE3P.x / E3OM; // 節の丸がある時は 丸の縁で 骨を止める(丸が 骨と同じ半径なら 頂点で止まり、縁の線は 丸に接して終わる)。無い時は 頂点の少し先まで伸ばせる(uE3W.y)
+  if (q < nseg) {
+    float t0 = tc + (1.0 - 2.0 * tc) * float(q) / float(nseg), t1 = tc + (1.0 - 2.0 * tc) * float(q + 1) / float(nseg);
+    vec3 p0, p1, e0, e1; float q0, q1;
+    e3P3(a, b, t0, p0, e0, q0); e3P3(a, b, t1, p1, e1, q1);
+    float z0 = D - p0.z, z1 = D - p1.z;
+    if (min(q0, q1) < 4e-4 || min(z0, z1) < ZN) return o;
+    float zm = 0.5 * (z0 + z1), fgm = smoothstep(uE3F.x, uE3F.y, zm);
+    if (fgm > 0.98) return o;
+    if (uE3O.w > 0.5 && hsh(uint(e) * 131U + uint(q) * 17U + 3U) < smoothstep(uE3M.z, uE3M.w, F * uE3C.w * abs(1.0 / zm - 1.0 / uE3C.z))) return o; // ピントの外で ほどける(比べる用)
+    bool hi = aQ.x > 0.0;
+    vec2 S0 = e3S(p0), S1 = e3S(p1);
+    vec2 d0 = vec2(e0.x, -e0.y) * z0 + vec2(p0.x, -p0.y) * e0.z, d1 = vec2(e1.x, -e1.y) * z1 + vec2(p1.x, -p1.y) * e1.z;
+    float L0 = length(d0), L1 = length(d1);
+    vec2 T0 = L0 > 1e-9 ? d0 / L0 : vec2(1.0, 0.0), T1 = L1 > 1e-9 ? d1 / L1 : vec2(1.0, 0.0), T = hi ? T1 : T0;
+    float cr = T0.x * T1.y - T0.y * T1.x, dt = dot(T0, T1);
+    if (dt < 0.0) return o;
+    vec2 S = hi ? S1 : S0; float z = hi ? z1 : z0, wq = hi ? q1 : q0;
+    float wt = F * uE3P.x / wq / z, wl = uE3O.x * (1.0 - 0.5 * smoothstep(uE3F.x, uE3F.y, z));
+    float H = (wt < wl ? wl + wt * wt / wl : wt + wl) + 0.5; // 2本の縁が寄って 1本になった奥の骨は、線 1本ぶんの太さへ(太さの段は 2つ: 縁の線と、2本が重なった線)
+    float Rc = length(S1 - S0) / max(abs(atan(cr, dt)), 1e-5);
+    float Hv = aQ.y * cr > 0.0 ? min(H, 0.95 * Rc) : H;
+    o.corner = vec3(S + vec2(-T.y, T.x) * Hv * aQ.y, 0.0); o.centre = vec3(S, 0.0);
+    o.shape = vec2(H, wt - wl); o.round = hide ? 7.0 : 5.0;
+    o.col = D_PAPER; gE3z = hide ? e3Z(z) : 0.0;
+  } else if (q < nseg + nrq) { // 筒の輪切りの輪(手前の骨だけ。見える側の半分)
+    int ri = (q - nseg) / 8, sg = (q - nseg) - ri * 8;
+    vec3 p, dp; float wq;
+    e3P3(a, b, tc + (1.0 - 2.0 * tc) * (float(ri) + 0.5) / float(nrq / 8), p, dp, wq);
+    if (wq < 4e-4 || D - p.z < ZN * 2.0) return o;
+    vec3 A = normalize(dp), dv = normalize(p - vec3(0.0, 0.0, D)), u3 = normalize(cross(A, dv)), v3 = cross(A, u3);
+    if (dot(v3, dv) > 0.0) v3 = -v3;
+    float rho = uE3P.x / wq, th0 = 3.14159265 * float(sg) / 8.0, th1 = 3.14159265 * float(sg + 1) / 8.0;
+    vec3 P0 = p + rho * (cos(th0) * u3 + sin(th0) * v3), P1 = p + rho * (cos(th1) * u3 + sin(th1) * v3);
+    vec2 S0 = e3S(P0), S1 = e3S(P1), dd = S1 - S0; float L = length(dd); vec2 T = L > 1e-6 ? dd / L : vec2(1.0, 0.0);
+    bool hi = aQ.x > 0.0;
+    float H = uE3O.x + 0.5;
+    o.corner = vec3((hi ? S1 + T * 0.3 : S0 - T * 0.3) + vec2(-T.y, T.x) * H * aQ.y, 0.0); o.centre = vec3(hi ? S1 : S0, 0.0);
+    o.shape = vec2(H, -1.0); o.round = 5.0;
+    o.col = D_PAPER; gE3z = hide ? e3Z(D - (hi ? P1.z : P0.z)) - 0.003 : 0.0;
+  } else { // ピントの外で 縁から散る粒(比べる用)
+    if (uE3O.w < 0.5) return o; // 粒を使わない時、組の余りの枚数が 粒になって 宙に点が出ていた
+    int gi = q - nseg - nrq, ng = nq - nseg - nrq;
+    uint hb = uint(e) * 7919U + uint(gi) * 31U;
+    vec3 p, dp; float wq;
+    e3P3(a, b, (float(gi) + hsh(hb + 1U)) / float(ng), p, dp, wq);
+    float z = D - p.z;
+    if (wq < 4e-4 || z < ZN || hsh(hb + 6U) < smoothstep(uE3F.x, uE3F.y, z)) return o;
+    vec2 S = e3S(p), dS = vec2(dp.x, -dp.y) * z + vec2(p.x, -p.y) * dp.z; float L = length(dS); vec2 T = L > 1e-9 ? dS / L : vec2(1.0, 0.0);
+    float wt = F * uE3P.x / wq / z, sb = F * uE3C.w * abs(1.0 / z - 1.0 / uE3C.z);
+    float r1 = hsh(hb + 2U), r2 = hsh(hb + 3U) * 6.2831853, r3 = hsh(hb + 4U), r4 = hsh(hb + 5U);
+    vec2 P = S + vec2(-T.y, T.x) * wt * (r3 < 0.5 ? -1.0 : 1.0) + vec2(cos(r2), sin(r2)) * min(sb * uE3F.w, uE3P.w) * pow(r1, 0.75);
+    float ga = uE3M.y * (0.8 + 0.4 * r4);
+    if (P.x < -3.0 || P.y < -3.0 || P.x > uView.x + 3.0 || P.y > uView.y + 3.0) return o;
+    o.corner = vec3(P + aQ * ga, 0.0); o.centre = vec3(P, 0.0); o.shape = vec2(ga); o.round = 1.0;
+    o.col = D_PAPER; gE3z = hide ? e3Z(z) : 0.0;
+  }
+  return o;
+}
 #endif
 O sDev(){
   float t = uDev.x;
@@ -4036,7 +4145,7 @@ O sDev(){
   return base(); // 最初の場面用の頂点シェーダー(軽量化 2026-11-30): 1.2秒から先の場面は入れない。その前に、全部入りのシェーダーへ切り替わる(JS の vsSwitch)
 #else
 #ifdef END3D
-  if (tt >= 64.0 && tt < 76.0) { if (uE3M.x > 1.5) return e3Cell2(); return e3Cell(); } // 網の場面(72.0〜84.0秒)を、120胞体の骨組みに差し替える(?end=3d の時だけ。切りで入って 切りで出る)
+  if (tt >= 64.0 && tt < 76.0) { if (uE3M.x > 2.5) return e3Cell3(); if (uE3M.x > 1.5) return e3Cell2(); return e3Cell(); } // 網の場面(72.0〜84.0秒)を、120胞体の骨組みに差し替える(?end=3d の時だけ。切りで入って 切りで出る)
 #endif
   DP A, B; float b = 0.0; float push = 0.35; float wk = 1.0; float wr = 60.0; dvHy = 0.0;
   dvWeb = dvA1 < 0.35; // 粒の35%が網の直線(約2.7万本)
@@ -4349,7 +4458,7 @@ void main(){
   gl_Position = vec4(sp.x / uView.x * 2.0 - 1.0, 1.0 - sp.y / uView.y * 2.0, mix(0.6, depth, alpha), 1.0);
   if (gCarLow > 0.5) gl_Position.xy = (gl_Position.xy + 1.0) * uCarW.w - 1.0; // 機材(作り直し): 升1つ = 1画素の小さな絵として、左下の隅へ
 #ifdef END3D
-  if (gE3 > 0.5) gl_Position.z = 0.0; // 骨は どれも同じ奥行きに置く(半透明の ぼけが、後から描く骨を 奥行きの比べで消さないように。色は どれも同じ墨なので、重ねる順は絵を変えない)
+  if (gE3 > 0.5) gl_Position.z = gE3z; // 骨は どれも同じ奥行きに置く(半透明の ぼけが、後から描く骨を 奥行きの比べで消さないように。色は どれも同じ墨なので、重ねる順は絵を変えない)
 #endif
 
   // 写真の色: 帯の上で、その場所に見えていた写真。
@@ -4399,6 +4508,17 @@ void main(){
   // 網の別の版(?end=3d)の骨: 丸さ 3〜3.98 = ぼけた棒(幅の向きに なめらかな山)、4〜4.98 = ぼけた丸。小数 ÷ 0.98 = 芯の割合 f(芯の幅 ÷ 芯+ぼけ)。
   // 山の形: 芯(幅の 2f−1 まで)は平ら、その外は 放物線で 縁の 0 へ落ちる。頂は min(1, 2.2f)。f が小さい(ピントから遠い)ほど 低く広い山になる(墨の量を保つ濃さ 1.5f より 少し濃くしてある: 手本の、ぼけても黒い棒)。
   // 色は 墨 1色で、写真も光も使わないので、下の式(写真・紙の繊維・線・ガラス)は通さずに ここで出す(ぼけた骨は 広く塗るので、1画素の計算を軽くする。出る色は 下を通した時と同じ)
+  // 第3版の骨: 丸さ 5 = 筒(両側の縁だけが線)/ 6 = 節の丸(輪郭だけ)/ 7・8 = 同じ物の 隠線の版(中を 地の色で埋める)。vShape = (台形の半分の幅 px, 線の内側の縁までの距離 px)。縁は硬い(1画素で切り替わる)
+  if (vMix.x > 4.5) {
+    bool nd3 = (vMix.x > 5.5 && vMix.x < 6.5) || vMix.x > 7.5;
+    float d5 = (nd3 ? length(vQ) : abs(vQ.y)) * vShape.x, k5 = 1.0 / max(fwidth(d5), 1e-4);
+    float cl = clamp((d5 - vShape.y) * k5 + 0.5, 0.0, 1.0) * clamp((vShape.x - 0.5 - d5) * k5 + 0.5, 0.0, 1.0);
+    float al = vMix.x > 6.5 ? max(cl, clamp((vShape.y - d5) * k5 + 0.5, 0.0, 1.0)) : cl;
+    if (vMix.x > 8.5) { cl = 0.0; al = clamp((vShape.x - d5) * k5 + 0.5, 0.0, 1.0); } // 9 = 地の色だけの丸
+    if (al <= 0.002) discard;
+    o = vec4(vAlt.rgb * cl, al);
+    return;
+  }
   if (vMix.x > 2.5) {
     bool nd = vMix.x >= 4.0;
     float f3 = clamp((vMix.x - (nd ? 4.0 : 3.0)) / 0.98, 0.0, 1.0);
