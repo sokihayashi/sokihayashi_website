@@ -5894,50 +5894,128 @@ uniform vec4 uQ;  // B: c(四元数)
 uniform vec4 uKZ; // (種類 1 = B / 2 = C, 描き方, コマの番号, -)
 uniform vec3 uCo, uCf, uCr, uCu, uL;
 uniform vec4 uCam; // (焦点距離(実画素), 中心 x, y(実画素), 筋の入れ替え 0/1)
+uniform vec4 uR;  // 2026-12-02 案: (案の番号 0 = 前の版, a, b, c)
+uniform vec4 uR2; // 案ごとの数値
 out vec4 o;
 float hs(vec2 p, float f){ vec3 q = fract(vec3(p.xyx) * 0.1031 + f * 0.0137); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 vec4 qsq(vec4 a){ return vec4(a.x * a.x - dot(a.yzw, a.yzw), 2.0 * a.x * a.yzw); }
+float deQ4(vec4 z){
+  vec4 c = uQ; float md2 = 1.0, mz2 = dot(z, z);
+  for (int i = 0; i < 10; i++) { md2 *= 4.0 * mz2; z = qsq(z) + c; mz2 = dot(z, z); if (mz2 > 16.0) break; }
+  return 0.25 * sqrt(mz2 / md2) * log(mz2);
+}
 float deQ(vec3 p){
   vec4 z = vec4(p, uS.x), c = uQ; float md2 = 1.0, mz2 = dot(z, z);
   for (int i = 0; i < 10; i++) { md2 *= 4.0 * mz2; z = qsq(z) + c; mz2 = dot(z, z); if (mz2 > 16.0) break; }
   return 0.25 * sqrt(mz2 / md2) * log(mz2);
 }
+float aSc; // C: 当たった面の 縮みの度合い(大きい = 小さい球)
 float deA(vec3 p){
   float sc = 1.0, s = uS.x;
   for (int i = 0; i < 8; i++) { p = -1.0 + 2.0 * fract(0.5 * p + 0.5); float r2 = dot(p, p); float k = s / r2; p *= k; sc *= k; }
+  aSc = sc;
   return 0.25 * abs(p.y) / sc;
 }
-float de(vec3 p){ return uKZ.x < 1.5 ? deQ(p) : deA(p); }
+// 案 刃: 前の版の形のまま、切る位置 w だけが 平らな前線(向き uR2.xyz、位置 uR.y)を境に 新しい値 uR.w へ替わる。前線の通った側から順に 形が割れ・育つ
+float deQw(vec3 p){
+  float s = dot(p, uR2.xyz) - uR.y, w = mix(uR.z, uR.w, smoothstep(0.06, -0.06, s));
+  vec4 z = vec4(p, w), c = uQ; float md2 = 1.0, mz2 = dot(z, z);
+  for (int i = 0; i < 10; i++) { md2 *= 4.0 * mz2; z = qsq(z) + c; mz2 = dot(z, z); if (mz2 > 16.0) break; }
+  return 0.25 * sqrt(mz2 / md2) * log(mz2);
+}
+float smn(float a, float b, float k){ float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0); return mix(b, a, h) - k * h * (1.0 - h); }
+// 案1 切る面: x の向きに 一定の間隔 uR.z で並ぶ板。板 j は 刃(x = 0)を 通った時に切られ、そのまま −x へ流れる。板 j の切り口は 4次元の形を (x_j, y, z, 一定) で切った物(x_j は 板の番号で進む = 刃が形を順に輪切りにしていく)
+float deB1(vec3 p){
+  float F = uR.y, D = uR.z, th = uR.w;
+  float j0 = floor((p.x + F) / D + 0.5), jl = floor(F / D), d = 1e9;
+  for (int k = -1; k <= 1; k++) {
+    float j = min(j0 + float(k), jl); if (j < 0.0) continue;
+    float sx = j * D - F, ds = abs(p.x - sx) - th * 0.5 * (j < jl ? 1.0 : clamp((F - jl * D) / (D * 0.5), 0.0, 1.0));
+    float dq = deQ4(vec4(uR2.x + uR2.y * j * D, p.y, p.z, uR2.z));
+    d = min(d, max(ds, dq));
+  }
+  return d;
+}
+// 案2 入れ子: 同じ形の塊(blob)の中に、同じ向き・同じ比率 r の 同じ形が2つ。外の段から順に 塊 → 輪の籠 へ開いて 中を見せる
+float blob(vec3 q){ return smn(smn(length(q) - 1.0, length(q - vec3(0.78, 0.42, 0.12)) - 0.5, 0.35), length(q - vec3(-0.3, -0.82, 0.28)) - 0.42, 0.3); }
+const vec3 NC1 = vec3(-0.42, -0.12, -0.05), NC2 = vec3(0.45, 0.2, 0.05);
+const float NR = 0.36;
+float nLev; // 当たった段
+float deB2(vec3 p){
+  vec3 q = p; float sc = 1.0, d = 1e9, DL = uR2.x;
+  for (int k = 0; k < 7; k++) {
+    float op = clamp(uR.y - float(k), 0.0, 1.0);
+    float th = mix(DL * 1.02, DL * uR2.y, op), tR = mix(4.0, uR2.z, op);
+    float bl = blob(q), sh = max(bl, -bl - tR), pl = (abs(fract(q.y / DL) - 0.5) * DL - th * 0.5);
+    float dk = max(sh, pl) * sc;
+    if (dk < d) { d = dk; nLev = float(k); }
+    if (op <= 0.0) break;
+    vec3 cc = dot(q - 0.5 * (NC1 + NC2), NC2 - NC1) < 0.0 ? NC1 : NC2;
+    q = (q - cc) / NR; sc *= NR;
+  }
+  return d;
+}
+// 案3 分裂: 1つの塊が 拍ごとに x → y → z の順に2つへ割れる。数 = 2^n
+float cellAx(float x, float N, float u, float s, out float o2){
+  // N 個(割れる途中なら、対の中心の間隔 s(1+u)、対の中の ずれ ±s·u/2)
+  float S = s * (1.0 + u), i = clamp(floor(x / S + N * 0.5), 0.0, N - 1.0);
+  float l = x - (i - (N - 1.0) * 0.5) * S; o2 = s * u * 0.5; return l;
+}
+float cellSh(vec3 l){ if (uR.z > 0.5) { float k = 1.15 / uR2.y; return deQ(l * k) / k; } return length(l * vec3(1.0, 1.0, 1.08)) - uR2.y; }
+float deB3(vec3 p){
+  float n = uR.y, s = uR2.x; int a = int(mod(floor(n), 3.0));
+  float fn = floor(n), u = smoothstep(0.0, 0.62, n - fn);
+  vec3 N = vec3(exp2(floor((fn + 2.0) / 3.0)), exp2(floor((fn + 1.0) / 3.0)), exp2(floor(fn / 3.0)));
+  vec3 U = vec3(a == 0 ? u : 0.0, a == 1 ? u : 0.0, a == 2 ? u : 0.0);
+  float ox, oy, oz;
+  vec3 l = vec3(cellAx(p.x, N.x, U.x, s, ox), cellAx(p.y, N.y, U.y, s, oy), cellAx(p.z, N.z, U.z, s, oz));
+  vec3 o3 = vec3(ox, oy, oz);
+  float k = uR2.y * 0.9 * (1.0 - u) + 0.02;
+  return smn(cellSh(l - o3), cellSh(l + o3), k);
+}
+float de(vec3 p){
+  if (uKZ.x < 1.5) { if (uR.x < 0.5 || (uR.x > 3.5 && uR.x < 4.5)) return deQ(p); if (uR.x > 4.5) return deQw(p); if (uR.x < 1.5) return deB1(p); if (uR.x < 2.5) return deB2(p); return deB3(p); }
+  return deA(p);
+}
 void main(){
   vec3 ro = uCo, rd = normalize(uCf * uCam.x + uCr * (gl_FragCoord.x - uCam.y) + uCu * (gl_FragCoord.y - uCam.z));
   float fr = uKZ.z, t = 0.0, px = 1.0 / uCam.x, tmax = uKZ.x < 1.5 ? 6.0 : 4.0; bool hit = false;
-  if (uKZ.x < 1.5) { // B: 半径 1.6 の球の外は飛ばす
+  bool bOld = uKZ.x < 1.5 && (uR.x < 0.5 || uR.x > 3.5); // B の 前の版と、前の版に手がかりを1つ足した案(拍子 4 / 刃 5)
+  if (bOld) { // B: 半径 1.6 の球の外は飛ばす
     float b = dot(ro, rd), h = b * b - dot(ro, ro) + 2.56; if (h < 0.0) { o = vec4(0.0, 0.0, 0.0, 1.0); return; }
     t = max(0.0, -b - sqrt(h)); tmax = -b + sqrt(h);
   }
-  for (int i = 0; i < 96; i++) {
+  if (uKZ.x < 1.5 && uR.x > 0.5 && !bOld) tmax = uR2.w;
+  int NS = uR.x > 0.5 && !bOld ? 140 : 96;
+  for (int i = 0; i < 140; i++) {
+    if (i >= NS) break;
     float d = de(ro + t * rd);
-    if (d < max(px * t * 0.7, 1e-5)) { hit = true; break; }
-    t += d; if (t > tmax) break;
+    if (d < max(px * t * 0.7, 1e-5)) {
+      // C の案1(組み上がる): 縮みの度合いが 閾 uR.y より大きい面(小さい球)は まだ無い = 素通り。閾の近くは 粒で現れる
+      if (uKZ.x < 1.5 || uR.x < 0.5 || hs(gl_FragCoord.xy, fr + 5.0) < smoothstep(uR.y, uR.y - 1.2, log2(aSc))) { hit = true; break; }
+      d = max(d, px * t * 2.0 + 0.002);
+    }
+    t += d * (uR.x > 1.5 && uKZ.x < 1.5 && uR.x < 3.5 ? 0.8 : uR.x > 4.5 && uKZ.x < 1.5 ? 0.85 : 1.0); if (t > tmax) break;
   }
   float v = 0.0;
   if (hit) {
     vec3 P = ro + t * rd; float e = max(px * t, 1e-5);
     vec3 N = normalize(vec3(de(P + vec3(e, 0, 0)) - de(P - vec3(e, 0, 0)), de(P + vec3(0, e, 0)) - de(P - vec3(0, e, 0)), de(P + vec3(0, 0, e)) - de(P - vec3(0, 0, e))));
     float ndl = dot(N, uL);
-    // 自分の影(光の向きへ 短く歩く): 硬い影
     float sh = 1.0, ts = 4.0 * e;
-    for (int i = 0; i < 24; i++) { if (uKZ.x > 1.5) break; float d = de(P + N * 2.0 * e + uL * ts); if (d < 0.5 * e) { sh = 0.0; break; } ts += max(d, 2.0 * e); if (ts > 1.5) break; }
+    for (int i = 0; i < 24; i++) { if (uKZ.x > 1.5 || (uR.x > 0.5 && !bOld)) break; float d = de(P + N * 2.0 * e + uL * ts); if (d < 0.5 * e) { sh = 0.0; break; } ts += max(d, 2.0 * e); if (ts > 1.5) break; }
     float lit = clamp(ndl, 0.0, 1.0) * sh;
-    if (uKZ.y < 0.5) { // 明暗の境で切る(境の近くだけ 粒)
+    if (uKZ.x < 1.5 && uR.x > 0.5 && uR.x < 2.5) { // 案1・案2: 板(輪)そのものが縞。面は 明暗の境で切る
+      v = step(hs(gl_FragCoord.xy, fr), smoothstep(0.08, 0.2, lit));
+    } else if (uKZ.y < 0.5) { // 明暗の境で切る(境の近くだけ 粒)
       v = step(hs(gl_FragCoord.xy, fr), smoothstep(0.12, 0.22, lit));
     } else { // 等高の筋: 高さ(B)/ 奥行き(C)の等しい線。陰の側ほど 太る
-      float hgt = (uKZ.x < 1.5 ? P.z : dot(P - ro, uCf)) * (uKZ.x < 1.5 ? 26.0 : 60.0);
+      float hgt = (uKZ.x < 1.5 ? (uR.x > 2.5 && uR.x < 3.5 ? dot(P, normalize(vec3(0.55, 0.25, 0.8))) : P.z) : dot(P - ro, uCf)) * (uKZ.x < 1.5 ? (uR.x > 2.5 && uR.x < 3.5 ? uR2.z : 26.0) : 60.0);
       float g = fract(hgt + uCam.w * 0.5), gw = fwidth(hgt), ln = min(g, 1.0 - g);
       float wd = 0.07 + 0.86 * (1.0 - smoothstep(0.0, 0.6, lit));
       v = gw < 0.45 ? step(wd * 0.5, ln) : step(hs(gl_FragCoord.xy, fr), 1.0 - wd);
     }
-    if (uKZ.x > 1.5) v *= step(hs(gl_FragCoord.xy, fr + 3.0), smoothstep(3.2, 1.4, t)); // C: 手前は白のまま、奥だけ 粒で闇へ
+    if (uKZ.x > 1.5) v *= step(hs(gl_FragCoord.xy, fr + 3.0), uR.x > 0.5 ? smoothstep(uR.z, uR.w, t) : smoothstep(3.2, 1.4, t)); // C: 手前は白のまま、奥だけ 粒で闇へ(案1 は 闇へ溶ける距離を uR.z → uR.w に)
   }
   v *= step(uS.w, hs(gl_FragCoord.xy, fr + 11.0) * 0.999); // 終わり: 粒で黒へ
   o = vec4(vec3(0.985, 0.98, 0.962) * v, 1.0);
