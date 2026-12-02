@@ -24,7 +24,7 @@ import type { TypeForm } from './typeForm';
 
 import {
   M, SEG, NV, NU, TILES, HOLD, RAMP, SPREAD, STATE_LEN, ACOLS, AROWS, CELL, NAMES,
-  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, TYPE_FS, TYPE3_FS, TYPEP_FS,
+  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS,
 } from './morphShaders';
 
 export function mountMorph(root: HTMLElement) {
@@ -1954,8 +1954,33 @@ export function mountMorph(root: HTMLElement) {
   const KLEIN_Q = new URLSearchParams(location.search).get('klein');
   // 2026-11-30 夜(本人「クラインの絵柄を大きく変えることを指示したつもりはない」「クラインのグレアや滲みを消すのも特に指示してなくて」): 既定を、模様の版の前(粒で潜る版。グレア・にじみ・虹のにじみ・周辺の落ち・終わり方・なぞって潜る速さ も前のとおり)に戻した。
   // 白黒の模様の版は ?klein=tile の時だけ。?klein=old は 既定と同じ。?klein=sphere は そのまま
-  const kpProg = three && KLEIN_Q === 'tile' ? build(FADE_VS, KP_FS) : null;
+  // 2026-12-01 立体の試作(?klein=3d): 模様の版と同じ群・同じ時刻の道のり・同じ指の働きで、円板をドームに立ち上げる(K3_FS)。
+  // 浮動小数の表へ描けない端末(EXT_color_buffer_float なし)では、模様の版のまま。陰の描き方は &k3s=0(粒)/ 1(縁)/ 2(筋)
+  const K3D = three && KLEIN_Q === '3d' && !!gl.getExtension('EXT_color_buffer_float');
+  const K4 = three && (KLEIN_Q === 'qj' || KLEIN_Q === 'ap') ? (KLEIN_Q === 'qj' ? 1 : 2) : 0; // 候補 B(四元数のジュリア集合の断面)/ C(アポロニウスの球の詰め込み)
+  const kpProg = three && (KLEIN_Q === 'tile' || KLEIN_Q === '3d' || K4) ? build(FADE_VS, K4 ? K4_FS : K3D ? K3_FS : KP_FS) : null;
+  const k4U = K4 && kpProg ? Object.fromEntries(['uS', 'uQ', 'uKZ', 'uCo', 'uCf', 'uCr', 'uCu', 'uL', 'uCam'].map((n) => [n, gl.getUniformLocation(kpProg, n)])) : null;
+  // 確認用(window.__morph.k4): mode = 描き方(0 明暗の境 / 1 等高の筋。&k4s=)
+  const K4P = { mode: Number(new URLSearchParams(location.search).get('k4s') ?? (KLEIN_Q === 'qj' ? 1 : 0)) ? 1 : 0, wa: -0.55, wb: 0.5, s: 1.16 }; // 既定の描き方: B は 等高の筋、C は 明暗の境
+  const k4V = new Float32Array(32);
   const KLEIN_PAT = !!kpProg;
+  const K3N = [2048, 96];
+  const k3pProg = K3D && kpProg ? build(FADE_VS, K3P_FS) : null;
+  const k3Tex = k3pProg ? gl.createTexture() : null, k3Fbo = k3pProg ? gl.createFramebuffer() : null;
+  if (k3pProg) {
+    gl.bindTexture(gl.TEXTURE_2D, k3Tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, K3N[0], K3N[1], 0, gl.RGBA, gl.FLOAT, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, k3Fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, k3Tex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+  const k3pU = k3pProg ? { a: gl.getUniformLocation(k3pProg, 'uKA'), c: gl.getUniformLocation(k3pProg, 'uKC'), n: gl.getUniformLocation(k3pProg, 'uN') } : null;
+  const k3U = K3D && kpProg ? Object.fromEntries(['uP', 'uN', 'uKA', 'uKC', 'uKB', 'uKZ', 'uCo', 'uCf', 'uCr', 'uCu', 'uL', 'uCam'].map((n) => [n, gl.getUniformLocation(kpProg, n)])) : null;
+  // 確認用(window.__morph.k3): el = 見下ろす角度(rad)、D = 視点の遠さ(w の平面の単位)、fk = 焦点距離(画面の高さに対して)、spiral = 1 で 螺旋の変換に沿って回る、dens = 地面の帯の粒の濃さ
+  const K3P = { mode: Math.max(0, Math.min(2, Number(new URLSearchParams(location.search).get('k3s') ?? 2) || 0)), el: 0.82, D: 4.2, fk: 1.0, spiral: 1, dens: 0.08, lx: -0.85, ly: 0.15, lz: 0.5 };
+  const k3V = new Float32Array(24);
   const kpU = kpProg ? { a: gl.getUniformLocation(kpProg, 'uKA'), b: gl.getUniformLocation(kpProg, 'uKB'), c: gl.getUniformLocation(kpProg, 'uKC'), d: gl.getUniformLocation(kpProg, 'uKD'), e: gl.getUniformLocation(kpProg, 'uKE') } : null;
   const puKPat = gl.getUniformLocation(post, 'uKPat');
   // 確認用(window.__morph.kpp): −8 より大きい値を入れると、その値で止める。rim = 円板の縁の線(CSS px)、zoom = 寄る速さ(1秒あたりの対数)、R0 = w = 1 の円の半径(画面の短辺に対して)
@@ -3171,6 +3196,47 @@ export function mountMorph(root: HTMLElement) {
         const cap = KPP.cap > -90 ? KPP.cap : 15 + 40 * Math.max(0, tau - 13.6);
         const rim = KPP.rim * dpv * Math.exp(3.6 * Math.max(0, tau - 13.9));
         kpV.set([ta, tb, zr, za, (KPP.cx > -8 ? KPP.cx : kpCx) * vw * dpv, (1 - (KPP.cy > -8 ? KPP.cy : kpCy)) * vh * dpv, band, cap, pp[0], pp[1], qq[0], qq[1], Lr, La, rim, kpFlip, Math.min(vw, vh) * KPP.R0 * dpv, 1, 0, 0]);
+        if (K4) {
+          // 指: 模様の版と同じく、ねじれ(横)と境への近さ(縦)の 時刻の道のりからの ずれ を、形の揺れにする(離すと戻る)
+          const dx = kpLt - ltA, dy = (kpOff - ofA) * 12, end = Math.min(1, Math.max(0, (tau - 13.9) / 1.3));
+          const e = Math.exp(zr), port = vw < vh;
+          let Co: number[], F: number[], L: number[];
+          const u01 = sm(tau / 15.5);
+          if (K4 === 1) {
+            // B: 切る位置 w を 時刻でゆっくり動かす(形が割れ・つながる)。視点は少しずつ寄りながら 斜め上から ゆっくり回り込む
+            const az = 0.6 + 0.12 * tau, el = 0.55 - 0.15 * u01, D = (port ? 3.1 : 2.7) * Math.pow(e, 0.3);
+            Co = [D * Math.cos(el) * Math.cos(az), D * Math.cos(el) * Math.sin(az), D * Math.sin(el)];
+            F = Co.map((x) => -x / D);
+            k4V.set([K4P.wa + (K4P.wb - K4P.wa) * u01, 0, 0, end, -0.291 + 0.25 * dx, -0.399 + 0.25 * dy, 0.339, 0.437], 0);
+          } else {
+            // C: 構造の中を 抜けていく(視点と見る先が 別々の周期で巡る。y が上の式を z が上へ入れ替え)。寄る速さが速まると 進みも速まる
+            const tt = 3 + tau * 0.55 - zr * 1.2;
+            Co = [2.8 * Math.cos(0.1 + 0.33 * tt), 2.8 * Math.cos(0.5 + 0.35 * tt), 0.4 + 0.3 * Math.cos(0.37 * tt)];
+            const ta3 = [1.9 * Math.cos(1.2 + 0.41 * tt), 1.9 * Math.cos(2.0 + 0.38 * tt), 0.4 + 0.1 * Math.cos(0.27 * tt)];
+            F = [ta3[0] - Co[0], ta3[1] - Co[1], ta3[2] - Co[2]];
+            const fl = Math.hypot(F[0], F[1], F[2]); F = F.map((x) => x / fl);
+            k4V.set([K4P.s + 0.08 * dx + 0.06 * dy, 0, 0, end, 0, 0, 0, 0], 0);
+          }
+          const Rv0 = [F[1], -F[0], 0], rl = Math.hypot(Rv0[0], Rv0[1]) || 1, Rv = [Rv0[0] / rl, Rv0[1] / rl, 0];
+          const Uv = [Rv[1] * F[2] - Rv[2] * F[1], Rv[2] * F[0] - Rv[0] * F[2], Rv[0] * F[1] - Rv[1] * F[0]];
+          L = [0, 1, 2].map((i) => K4 === 1 ? -0.75 * Rv[i] + 0.35 * Uv[i] - 0.3 * F[i] : -0.8 * Rv[i] + 0.45 * Uv[i] - 0.4 * F[i]); const ll = Math.hypot(L[0], L[1], L[2]); // C は 視点の側から(閉じた空間なので、横からの光は ほぼ全部 影になる)
+          k4V.set([...Co, ...F, ...Rv, ...Uv, L[0] / ll, L[1] / ll, L[2] / ll, vh * dpv * (K4 === 1 ? 1.0 : 0.55), Math.floor(dtl * 24)], 8);
+        }
+        if (K3D) {
+          // 立体の試作: 視点は 渦の中心(地面の原点 = 吸い込む不動点)を斜め上から見下ろし、寄った分 e^zr だけ 原点へ近づく。
+          // 回りは 時刻の道のりの群の λ に合わせる(|λ| 倍 寄ると arg λ 回る = 螺旋の変換そのもの。寄りきると同じ絵に戻る)。指で群が変わっても 回りは跳ばない
+          const tbA = Math.exp(ltA), taA = Math.min(1.994, 2 - 0.52 * Math.pow(tbA, 0.51) + ofA);
+          const TA: Cx = [taA, tbA], sqA = cQ(cS([4, 0], cM(TA, TA))), iTA: Cx = [-tbA, taA];
+          const a1 = cK(0.5, cA(iTA, sqA)), a2 = cK(0.5, cS(iTA, sqA)), n1 = cD([-1, 0], cM(a1, a1)), n2 = cD([-1, 0], cM(a2, a2));
+          const lmA = Math.hypot(n1[0], n1[1]) < 1 ? n1 : n2, LrA = Math.min(-0.01, Math.log(Math.hypot(lmA[0], lmA[1]))), LaA = Math.atan2(lmA[1], lmA[0]);
+          const e = Math.exp(zr), az = 2.2 + (K3P.spiral ? (zr * LaA) / LrA : za), ce = Math.cos(K3P.el), se = Math.sin(K3P.el);
+          const Co = [e * K3P.D * ce * Math.cos(az), e * K3P.D * ce * Math.sin(az), e * K3P.D * se];
+          const F = [-ce * Math.cos(az), -ce * Math.sin(az), -se], Rv0 = [F[1], -F[0], 0], rl = Math.hypot(Rv0[0], Rv0[1]) || 1, Rv = [Rv0[0] / rl, Rv0[1] / rl, 0];
+          const Uv = [Rv[1] * F[2] - Rv[2] * F[1], Rv[2] * F[0] - Rv[0] * F[2], Rv[0] * F[1] - Rv[1] * F[0]];
+          const Fh = [-Math.cos(az), -Math.sin(az), 0], L = [0, 1, 2].map((i) => K3P.lx * Rv[i] + K3P.ly * Fh[i] + (i === 2 ? K3P.lz : 0)), ll = Math.hypot(L[0], L[1], L[2]);
+          const rimEnd = 4 * Math.max(0, rim - KPP.rim * dpv); // 近いドームは 模様の版の円板より画面で大きいので、4倍の速さで縮める(99.2秒で 模様の版と同じく 黒)
+          k3V.set([...Co, ...F, ...Rv, ...Uv, L[0] / ll, L[1] / ll, L[2] / ll, K3P.fk * vh * dpv, rimEnd, Math.floor(dtl * 24), 0, 0, 0, 0, 0, 0]);
+        }
       }
       gl!.uniform1f(u.lab4, LAB4 ? 1 : 0);
       // 4次元の輪(切り口): 切る面の位置と向き。触らない間は ひとりでに進む。指・マウスがある間は、その位置が 切る位置(横)と傾き(縦)
@@ -3434,7 +3500,38 @@ export function mountMorph(root: HTMLElement) {
       gl!.useProgram(prog);
     }
     // 1.6) クライン(模様の版): 画面いっぱいの白黒の模様を、粒より先に刷る(84〜99.5秒)
-    if (kpOn && kpProg && kpU) {
+    if (kpOn && kpProg && k4U) {
+      gl!.useProgram(kpProg);
+      gl!.uniform4f(k4U.uS, k4V[0], k4V[1], k4V[2], k4V[3]); gl!.uniform4f(k4U.uQ, k4V[4], k4V[5], k4V[6], k4V[7]);
+      gl!.uniform4f(k4U.uKZ, K4, K4P.mode, k4V[24], 0);
+      gl!.uniform3f(k4U.uCo, k4V[8], k4V[9], k4V[10]); gl!.uniform3f(k4U.uCf, k4V[11], k4V[12], k4V[13]); gl!.uniform3f(k4U.uCr, k4V[14], k4V[15], k4V[16]); gl!.uniform3f(k4U.uCu, k4V[17], k4V[18], k4V[19]);
+      gl!.uniform3f(k4U.uL, k4V[20], k4V[21], k4V[22]); gl!.uniform4f(k4U.uCam, k4V[23], kpV[4], kpV[5], kpFlip);
+      gl!.depthMask(false);
+      gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+      gl!.depthMask(true);
+      gl!.useProgram(prog);
+    } else if (kpOn && kpProg && k3pProg && k3pU && k3U) {
+      // 立体の試作: 1) 群の円板の表(1周期分)を描く 2) 画面いっぱいに、視線とドームの交わりを解く
+      gl!.bindFramebuffer(gl!.FRAMEBUFFER, k3Fbo);
+      gl!.viewport(0, 0, K3N[0], K3N[1]);
+      gl!.useProgram(k3pProg);
+      gl!.uniform4f(k3pU.a, kpV[0], kpV[1], kpV[12], kpV[13]); gl!.uniform4f(k3pU.c, kpV[8], kpV[9], kpV[10], kpV[11]); gl!.uniform2f(k3pU.n, K3N[0], K3N[1]);
+      gl!.depthMask(false);
+      gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+      gl!.bindFramebuffer(gl!.FRAMEBUFFER, drawFbo);
+      gl!.viewport(0, 0, cv.width, cv.height);
+      gl!.useProgram(kpProg);
+      gl!.activeTexture(gl!.TEXTURE26); gl!.bindTexture(gl!.TEXTURE_2D, k3Tex);
+      gl!.uniform1i(k3U.uP, 26); gl!.uniform2f(k3U.uN, K3N[0], K3N[1]);
+      gl!.uniform4f(k3U.uKA, kpV[0], kpV[1], kpV[12], kpV[13]); gl!.uniform4f(k3U.uKC, kpV[8], kpV[9], kpV[10], kpV[11]);
+      gl!.uniform4f(k3U.uKB, kpV[6], kpV[7], kpV[15], k3V[16]); gl!.uniform4f(k3U.uKZ, kpV[2], K3P.mode, k3V[17], 1);
+      gl!.uniform3f(k3U.uCo, k3V[0], k3V[1], k3V[2]); gl!.uniform3f(k3U.uCf, k3V[3], k3V[4], k3V[5]); gl!.uniform3f(k3U.uCr, k3V[6], k3V[7], k3V[8]); gl!.uniform3f(k3U.uCu, k3V[9], k3V[10], k3V[11]);
+      gl!.uniform3f(k3U.uL, k3V[12], k3V[13], k3V[14]); gl!.uniform4f(k3U.uCam, k3V[15], kpV[4], kpV[5], K3P.dens);
+      gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+      gl!.depthMask(true);
+      gl!.bindTexture(gl!.TEXTURE_2D, null); gl!.activeTexture(gl!.TEXTURE2);
+      gl!.useProgram(prog);
+    } else if (kpOn && kpProg && kpU) {
       gl!.useProgram(kpProg);
       gl!.uniform4f(kpU.a, kpV[0], kpV[1], kpV[2], kpV[3]); gl!.uniform4f(kpU.b, kpV[4], kpV[5], kpV[6], kpV[7]); gl!.uniform4f(kpU.c, kpV[8], kpV[9], kpV[10], kpV[11]);
       gl!.uniform4f(kpU.d, kpV[12], kpV[13], kpV[14], kpV[15]); gl!.uniform4f(kpU.e, kpV[16], kpV[17], kpV[18], kpV[19]);
@@ -3656,6 +3753,8 @@ export function mountMorph(root: HTMLElement) {
     },
     glp: GLP, // 確認用: 銀河(線の版)の置き方
     kpp: KPP, // 確認用: クライン(模様の版)の数値
+    k4: K4P, // 確認用: クライン(候補 B・C)
+    k3: K3P, // 確認用: クライン(立体の試作 ?klein=3d)の数値
     rgp: RGP, // 確認用: 4次元の輪(切り口)の数値
     typ: TYP, // 確認用: 字(?type=mix)の数値
     clp: CLP, // 確認用: 機材(線の磨き)の置き方と線の数値

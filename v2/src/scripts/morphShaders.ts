@@ -5725,3 +5725,220 @@ void main(){
   }
   o = vec4(vec3(a * uK), 1.0);
 }`;
+
+// ---- クライン(立体の試作 ?klein=3d。2026-12-01 本人「結局自己相似が2Dで弱いな」→ 螺旋状の場面)
+// 模様の版(KP_FS)と同じ群・同じ円板を、3次元の双曲空間(上半空間)の境界の上に立つ半球(ドーム)として立ち上げる。
+// 円板どうしは重ならないので、ドームの集まりは「高さの場」: 地面の点 u の上の高さ = その点を含む円板 (c, R) の √(R² − |u − c|²)。
+// 生成元 a は w の平面で w → λw。上半空間では (w, h) → (λw, |λ|h) の相似なので、ドームの群れも λ 倍で元に戻る。
+// 1) K3P_FS: 1周期分(|w| ∈ (|λ|, 1])の対数極座標の表に、各点を含む円板の中心と半径(w の平面)を求めて書く(毎コマ。群の形は時刻と指で変わる)。
+//    円板 = 引き戻しの合成 M(w の平面 → 帯)で、帯の外の半平面を戻した円。中心は M(∞) の鏡像を M⁻¹ で戻した点(円の中心は ∞ の鏡像)。
+// 2) K3_FS: 画素ごとに視線を地面へ下ろし、視線の真下の点を歩いて、そこを含む円板のドームと視線の交わりを解く(円板の中なら 出口まで一気に進む)。
+//    ドームに当たらなければ地面。地面は 模様の版と同じ引き戻しで、円板(小さすぎて歩きで拾えなかった物)は白、帯は 粒の白。
+export const K3P_FS = `#version 300 es
+precision highp float;
+uniform vec4 uKA; // (ta, tb, log|λ|, arg λ)
+uniform vec4 uKC; // 吸い込む不動点 p(xy)、湧き出す不動点 q(zw)
+uniform vec2 uN;  // 表の大きさ(角度, 対数半径)
+out vec4 o;
+vec2 cmul(vec2 a, vec2 b){ return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+vec2 cdiv(vec2 a, vec2 b){ return vec2(a.x * b.x + a.y * b.y, a.y * b.x - a.x * b.y) / max(dot(b, b), 1e-30); }
+void main(){
+  float ta = uKA.x, tb = uKA.y, Lr = uKA.z;
+  float th = 6.2831853 * gl_FragCoord.x / uN.x, l = Lr * gl_FragCoord.y / uN.y;
+  vec2 w = exp(l) * vec2(cos(th), sin(th));
+  vec2 it = vec2(-tb, ta);
+  // M: w → z。はじめは z = (p − q w)/(1 − w)
+  vec2 A = -uKC.zw, B = uKC.xy, C = vec2(-1.0, 0.0), D = vec2(1.0, 0.0);
+  vec2 z = cdiv(cmul(A, w) + B, cmul(C, w) + D);
+  int fl = 0;
+  if (z.y < 0.0 || z.y > ta) fl = 1;
+  else {
+    vec2 lz = z + 1.0, llz = z - 1.0;
+    float sl = tb / ta, kk = 7.2 - (1.95 - ta) * 15.0, kq = (2.0 * ta - 1.95) / 4.0;
+    for (int i = 0; i < 40; i++) {
+      float x0 = z.x;
+      z.x += sl * z.y; z.x = mod(z.x + 1.0, 2.0) - 1.0; z.x -= sl * z.y;
+      float dl = 2.0 * floor((z.x - x0) * 0.5 + 0.5); z.x = x0 + dl;
+      A += dl * C; B += dl * D;
+      float sx = z.x + tb * 0.5;
+      if (z.y >= ta * 0.5 + kq * sign(sx) * (1.0 - exp(-kk * abs(sx)))) { z = it - z; A = -A + cmul(it, C); B = -B + cmul(it, D); }
+      z = it + cdiv(vec2(1.0, 0.0), z);
+      vec2 A2 = cmul(it, A) + C, B2 = cmul(it, B) + D; C = A; D = B; A = A2; B = B2;
+      float s = max(max(length(A), length(B)), max(length(C), length(D))); A /= s; B /= s; C /= s; D /= s;
+      if (z.y < 0.0 || z.y > ta) { fl = 1; break; }
+      vec2 dd = z - llz; if (dot(dd, dd) < 1e-6) { fl = 2; break; }
+      llz = lz; lz = z;
+    }
+  }
+  if (fl != 1) { o = vec4(0.0, 0.0, 0.0, float(fl) * 2.0); return; }
+  bool lo = z.y < 0.0;
+  vec2 zi = cdiv(A, C); // M(∞)
+  vec2 zr = lo ? vec2(zi.x, -zi.y) : vec2(zi.x, 2.0 * ta - zi.y);
+  vec2 cw = cdiv(cmul(D, zr) - B, A - cmul(C, zr));
+  vec2 zl = vec2(z.x, lo ? 0.0 : ta);
+  vec2 pw = cdiv(cmul(D, zl) - B, A - cmul(C, zl));
+  float R = length(pw - cw);
+  // 念のため: この点が本当に円の中か(数値の崩れで外れた時は、円板なし)
+  o = length(w - cw) < R * 1.02 + 1e-4 && R < 4.0 ? vec4(cw, R, 1.0) : vec4(0.0, 0.0, 0.0, 3.0);
+}`;
+export const K3_FS = `#version 300 es
+precision highp float;
+uniform highp sampler2D uP; // K3P_FS の表
+uniform vec2 uN;
+uniform vec4 uKA; // (ta, tb, log|λ|, arg λ)
+uniform vec4 uKC; // p, q
+uniform vec4 uKB; // (帯を出す深さ, 白く埋める深さ, 帯の白黒の入れ替え, 縁の黒(実画素。終わりにドームを縮める))
+uniform vec4 uKZ; // (寄った分(対数), 陰の描き方 0 粒 / 1 縁 / 2 筋, コマの番号, 白の明るさ)
+uniform vec3 uCo, uCf, uCr, uCu, uL; // 視点、前・右・上、光の向き(地面の x, y と 上 z)
+uniform vec4 uCam; // (焦点距離(実画素), 渦の中心 x, y(実画素。下が原点), 地面の帯の粒の濃さ)
+out vec4 o;
+vec2 cmul(vec2 a, vec2 b){ return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+vec2 cdiv(vec2 a, vec2 b){ return vec2(a.x * b.x + a.y * b.y, a.y * b.x - a.x * b.y) / max(dot(b, b), 1e-30); }
+float hs(vec2 p, float f){ vec3 q = fract(vec3(p.xyx) * 0.1031 + f * 0.0137); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+// 地面の点 u を含む円板(地面の座標)。無ければ false
+bool disk(vec2 u, out vec2 c, out float R){
+  float Lr = uKA.z, La = uKA.w;
+  float l = log(max(length(u), 1e-30)), k = floor(l / Lr), lr = l - k * Lr;
+  float th = mod(atan(u.y, u.x) - k * La, 6.2831853);
+  ivec2 ip = ivec2(clamp(int(th / 6.2831853 * uN.x), 0, int(uN.x) - 1), clamp(int(lr / Lr * uN.y), 0, int(uN.y) - 1));
+  vec4 t = texelFetch(uP, ip, 0);
+  if (t.w < 0.5 || t.w > 1.5) return false;
+  float s = exp(k * Lr), a = k * La;
+  c = s * cmul(t.xy, vec2(cos(a), sin(a))); R = s * t.z;
+  return dot(u - c, u - c) < R * R;
+}
+void main(){
+  float ta = uKA.x, tb = uKA.y, Lr = uKA.z, La = uKA.w, f = uCam.x;
+  vec3 ro = uCo, rd = normalize(uCf * f + uCr * (gl_FragCoord.x - uCam.y) + uCu * (gl_FragCoord.y - uCam.z));
+  float fr = uKZ.z, W = uKZ.w;
+  if (rd.z > -1e-4) { o = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  float tg = -ro.z / rd.z, hxy = length(rd.xy), t = 0.0;
+  bool hit = false; vec2 hc = vec2(0.0); float hR = 0.0, th = 0.0;
+  for (int i = 0; i < 72; i++) {
+    if (t >= tg) break;
+    vec3 X = ro + t * rd;
+    vec2 c; float R;
+    if (disk(X.xy, c, R)) {
+      float Re = R - uKB.w * length(vec3(c, 0.0) - ro) / f; // 終わり: 縁の黒が太るぶん、ドームが縮む(小さい物から消える)
+      if (Re > 0.0) {
+        vec3 oc = ro - vec3(c, 0.0);
+        float b = dot(oc, rd), h = b * b - (dot(oc, oc) - Re * Re);
+        if (h > 0.0) { float t0 = -b - sqrt(h); if (t0 > 0.0 && t0 < tg) { hit = true; hc = c; hR = Re; th = t0; break; } }
+      }
+      vec2 q = X.xy - c; float a2 = hxy * hxy, b2 = dot(q, rd.xy), c2 = dot(q, q) - R * R;
+      t += max((-b2 + sqrt(max(b2 * b2 - a2 * c2, 0.0))) / max(a2, 1e-12), 0.0) + 1e-4 * length(X.xy) / max(hxy, 1e-3);
+      continue;
+    }
+    t += max(0.4 * X.z / (hxy + abs(rd.z)), 0.003 * length(X.xy) / max(hxy, 1e-3));
+  }
+  float v = 0.0;
+  if (hit) {
+    vec3 P = ro + th * rd, N = (P - vec3(hc, 0.0)) / hR;
+    float ndl = dot(N, uL), ndv = -dot(N, rd);
+    int md = int(uKZ.y + 0.5);
+    float fw = max(fwidth(ndv), 1e-4);
+    float sil = smoothstep(1.2 * fw, 2.2 * fw, ndv); // 輪郭(重なりの境)の細い黒
+    if (md == 0) { // 粒: 光の当たり方を 白の粒の濃さに
+      float lit = clamp(ndl * 1.15 + 0.08, 0.0, 1.0);
+      v = step(hs(gl_FragCoord.xy, fr), lit * lit * (3.0 - 2.0 * lit));
+    } else if (md == 1) { // 縁: 面は白のまま。陰の側ほど 輪郭の黒が太る
+      float wd = 0.05 + 0.85 * smoothstep(0.45, -0.35, ndl);
+      v = step(wd, ndv);
+    } else { // 筋: 緯線(同じ高さの輪)。陰の側ほど 筋が太る
+      float phi = asin(clamp(P.z / hR, 0.0, 1.0)) / 1.5707963 * 11.0;
+      float g = fract(phi), gw = fwidth(phi);
+      float wd = 0.06 + 0.86 * pow(clamp(0.5 - 0.5 * ndl, 0.0, 1.0), 1.3);
+      float ln = min(g, 1.0 - g);
+      float on = gw < 0.45 ? step(wd * 0.5, ln) : 1.0 - wd; // 筋が細かすぎる所は、濃さを粒で
+      v = gw < 0.45 ? on : step(hs(gl_FragCoord.xy, fr), on);
+    }
+    v *= sil;
+  } else {
+    // 地面: 模様の版と同じ引き戻し
+    vec2 u = (ro + tg * rd).xy;
+    float l = log(max(length(u), 1e-30)), k = floor(l / Lr), lr = l - k * Lr, an = atan(u.y, u.x) - k * La;
+    vec2 w = exp(lr) * vec2(cos(an), sin(an)), om = vec2(1.0, 0.0) - w;
+    vec2 z = cdiv(uKC.xy - cmul(uKC.zw, w), om);
+    float n = 0.0; int fl = 0;
+    if (z.y < 0.0 || z.y > ta) fl = 1;
+    else {
+      vec2 lz = z + 1.0, llz = z - 1.0;
+      float sl = tb / ta, kk = 7.2 - (1.95 - ta) * 15.0, kq = (2.0 * ta - 1.95) / 4.0;
+      for (int i = 0; i < 36; i++) {
+        z.x += sl * z.y; z.x = mod(z.x + 1.0, 2.0) - 1.0; z.x -= sl * z.y;
+        float sx = z.x + tb * 0.5;
+        if (z.y >= ta * 0.5 + kq * sign(sx) * (1.0 - exp(-kk * abs(sx)))) z = vec2(-tb, ta) - z;
+        float ir = 1.0 / max(dot(z, z), 1e-20);
+        z = vec2(-tb + z.x * ir, ta - z.y * ir); n += 1.0;
+        if (z.y < 0.0 || z.y > ta) { fl = 1; break; }
+        vec2 dd = z - llz; if (dot(dd, dd) < 1e-6) { fl = 2; break; }
+        llz = lz; lz = z;
+      }
+    }
+    float Dr = n + k - uKZ.x / Lr;
+    float dens = uCam.w;
+    if (fl == 1) v = uKB.w > 0.5 ? 0.0 : 1.0; // 小さすぎて ドームを拾えなかった円板: 白い点(終わりは 消す)
+    else if (fl == 2 && Dr <= uKB.x) v = mod(n + k + uKB.z, 2.0) >= 1.0 ? step(hs(gl_FragCoord.xy, fr + 7.0), dens) : 0.0;
+  }
+  o = vec4(vec3(0.985, 0.98, 0.962) * W * v, 1.0);
+}`;
+
+// ---- クライン(候補 B ?klein=qj・C ?klein=ap。2026-12-01 本人「4次元立方体を標本図のようにならない…、超球面や立体のフラクタル、…別のフラクタルの立体でも」)
+// B: 四元数のジュリア集合 q → q² + c(4次元)を、4つ目の座標 = uS.x の 3次元で切った断面。切る位置が時刻で動くと、形が 割れ・つながり・裏返る。
+// C: 球の反転と折り返しを重ねた アポロニウスの球の詰め込み(球の隙間に球。空間に周期的に続くので、寄って進んでも 同じ構造が続く)。
+// どちらも 距離の見積もりで歩くレイマーチ。描き方は 2値: 0 = 明暗の境で切る(陰は黒、境だけ粒)/ 1 = 等高の筋(陰の側ほど太る)。
+export const K4_FS = `#version 300 es
+precision highp float;
+uniform vec4 uS;  // (切る位置 w(B)/ 折りの強さ s(C), 形の揺れ x, y, 終わりの消え 0〜1)
+uniform vec4 uQ;  // B: c(四元数)
+uniform vec4 uKZ; // (種類 1 = B / 2 = C, 描き方, コマの番号, -)
+uniform vec3 uCo, uCf, uCr, uCu, uL;
+uniform vec4 uCam; // (焦点距離(実画素), 中心 x, y(実画素), 筋の入れ替え 0/1)
+out vec4 o;
+float hs(vec2 p, float f){ vec3 q = fract(vec3(p.xyx) * 0.1031 + f * 0.0137); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+vec4 qsq(vec4 a){ return vec4(a.x * a.x - dot(a.yzw, a.yzw), 2.0 * a.x * a.yzw); }
+float deQ(vec3 p){
+  vec4 z = vec4(p, uS.x), c = uQ; float md2 = 1.0, mz2 = dot(z, z);
+  for (int i = 0; i < 10; i++) { md2 *= 4.0 * mz2; z = qsq(z) + c; mz2 = dot(z, z); if (mz2 > 16.0) break; }
+  return 0.25 * sqrt(mz2 / md2) * log(mz2);
+}
+float deA(vec3 p){
+  float sc = 1.0, s = uS.x;
+  for (int i = 0; i < 8; i++) { p = -1.0 + 2.0 * fract(0.5 * p + 0.5); float r2 = dot(p, p); float k = s / r2; p *= k; sc *= k; }
+  return 0.25 * abs(p.y) / sc;
+}
+float de(vec3 p){ return uKZ.x < 1.5 ? deQ(p) : deA(p); }
+void main(){
+  vec3 ro = uCo, rd = normalize(uCf * uCam.x + uCr * (gl_FragCoord.x - uCam.y) + uCu * (gl_FragCoord.y - uCam.z));
+  float fr = uKZ.z, t = 0.0, px = 1.0 / uCam.x, tmax = uKZ.x < 1.5 ? 6.0 : 4.0; bool hit = false;
+  if (uKZ.x < 1.5) { // B: 半径 1.6 の球の外は飛ばす
+    float b = dot(ro, rd), h = b * b - dot(ro, ro) + 2.56; if (h < 0.0) { o = vec4(0.0, 0.0, 0.0, 1.0); return; }
+    t = max(0.0, -b - sqrt(h)); tmax = -b + sqrt(h);
+  }
+  for (int i = 0; i < 96; i++) {
+    float d = de(ro + t * rd);
+    if (d < max(px * t * 0.7, 1e-5)) { hit = true; break; }
+    t += d; if (t > tmax) break;
+  }
+  float v = 0.0;
+  if (hit) {
+    vec3 P = ro + t * rd; float e = max(px * t, 1e-5);
+    vec3 N = normalize(vec3(de(P + vec3(e, 0, 0)) - de(P - vec3(e, 0, 0)), de(P + vec3(0, e, 0)) - de(P - vec3(0, e, 0)), de(P + vec3(0, 0, e)) - de(P - vec3(0, 0, e))));
+    float ndl = dot(N, uL);
+    // 自分の影(光の向きへ 短く歩く): 硬い影
+    float sh = 1.0, ts = 4.0 * e;
+    for (int i = 0; i < 24; i++) { if (uKZ.x > 1.5) break; float d = de(P + N * 2.0 * e + uL * ts); if (d < 0.5 * e) { sh = 0.0; break; } ts += max(d, 2.0 * e); if (ts > 1.5) break; }
+    float lit = clamp(ndl, 0.0, 1.0) * sh;
+    if (uKZ.y < 0.5) { // 明暗の境で切る(境の近くだけ 粒)
+      v = step(hs(gl_FragCoord.xy, fr), smoothstep(0.12, 0.22, lit));
+    } else { // 等高の筋: 高さ(B)/ 奥行き(C)の等しい線。陰の側ほど 太る
+      float hgt = (uKZ.x < 1.5 ? P.z : dot(P - ro, uCf)) * (uKZ.x < 1.5 ? 26.0 : 60.0);
+      float g = fract(hgt + uCam.w * 0.5), gw = fwidth(hgt), ln = min(g, 1.0 - g);
+      float wd = 0.07 + 0.86 * (1.0 - smoothstep(0.0, 0.6, lit));
+      v = gw < 0.45 ? step(wd * 0.5, ln) : step(hs(gl_FragCoord.xy, fr), 1.0 - wd);
+    }
+    if (uKZ.x > 1.5) v *= step(hs(gl_FragCoord.xy, fr + 3.0), smoothstep(3.2, 1.4, t)); // C: 手前は白のまま、奥だけ 粒で闇へ
+  }
+  v *= step(uS.w, hs(gl_FragCoord.xy, fr + 11.0) * 0.999); // 終わり: 粒で黒へ
+  o = vec4(vec3(0.985, 0.98, 0.962) * v, 1.0);
+}`;
