@@ -5923,6 +5923,20 @@ float deQw(vec3 p){
   for (int i = 0; i < 10; i++) { md2 *= 4.0 * mz2; z = qsq(z) + c; mz2 = dot(z, z); if (mz2 > 16.0) break; }
   return 0.25 * sqrt(mz2 / md2) * log(mz2);
 }
+// 2026-12-02 動きの案(&qm=1〜3。本人「より見たことない動きになっていれば何でもいい」)。形・縞・密度は前の版のまま、動きだけを替える
+//   6 = 4次元の回転: 断面を取る向きそのものを、4つ目の軸を含む面(xw・yw・zw。角は uR.yzw)で回す。w0 = uR2.x
+//   7 = 縞だけが流れる: 形は uS.x でゆっくり。縞の向き uR2.xyz・位置 uR.y は 形と無関係に動く
+//   8 = 生まれて消える: 切る位置 w が 場所ごとに違う(3つの波の和。位相 uR.yzw、振れ幅 uR2.x)。w が形の外へ出た所は 何も無い。波が通ると 粒が現れ・つながり・裏返り・割れて消える
+mat4 gR;
+float wField(vec3 p){
+  p *= uR2.z;
+  return uS.x + uR2.x * (sin(dot(p, vec3(1.9, 0.7, -1.1)) + uR.y) + sin(dot(p, vec3(-0.8, 2.1, 0.9)) + uR.z) + sin(dot(p, vec3(0.6, -1.2, 2.0)) + uR.w)) / 3.0;
+}
+float deM(vec3 p){
+  vec4 z = uR.x < 6.5 ? gR * vec4(p, uR2.x) : vec4(p, uR.x < 7.5 ? uS.x : wField(p)), c = uQ; float md2 = 1.0, mz2 = dot(z, z);
+  for (int i = 0; i < 10; i++) { md2 *= 4.0 * mz2; z = qsq(z) + c; mz2 = dot(z, z); if (mz2 > 16.0) break; }
+  return 0.25 * sqrt(mz2 / md2) * log(mz2);
+}
 float smn(float a, float b, float k){ float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0); return mix(b, a, h) - k * h * (1.0 - h); }
 // 案1 切る面: x の向きに 一定の間隔 uR.z で並ぶ板。板 j は 刃(x = 0)を 通った時に切られ、そのまま −x へ流れる。板 j の切り口は 4次元の形を (x_j, y, z, 一定) で切った物(x_j は 板の番号で進む = 刃が形を順に輪切りにしていく)
 float deB1(vec3 p){
@@ -5974,10 +5988,17 @@ float deB3(vec3 p){
   return smn(cellSh(l - o3), cellSh(l + o3), k);
 }
 float de(vec3 p){
-  if (uKZ.x < 1.5) { if (uR.x < 0.5 || (uR.x > 3.5 && uR.x < 4.5)) return deQ(p); if (uR.x > 4.5) return deQw(p); if (uR.x < 1.5) return deB1(p); if (uR.x < 2.5) return deB2(p); return deB3(p); }
+  if (uKZ.x < 1.5) { if (uR.x < 0.5 || (uR.x > 3.5 && uR.x < 4.5)) return deQ(p); if (uR.x > 5.5) return deM(p); if (uR.x > 4.5) return deQw(p); if (uR.x < 1.5) return deB1(p); if (uR.x < 2.5) return deB2(p); return deB3(p); }
   return deA(p);
 }
 void main(){
+  if (uKZ.x < 1.5 && uR.x > 5.5 && uR.x < 6.5) { // 4次元の回転: xw → yw → zw の順に重ねる
+    float c1 = cos(uR.y), s1 = sin(uR.y), c2 = cos(uR.z), s2 = sin(uR.z), c3 = cos(uR.w), s3 = sin(uR.w);
+    mat4 A = mat4(c1, 0, 0, s1,  0, 1, 0, 0,  0, 0, 1, 0,  -s1, 0, 0, c1);
+    mat4 B = mat4(1, 0, 0, 0,  0, c2, 0, s2,  0, 0, 1, 0,  0, -s2, 0, c2);
+    mat4 C = mat4(1, 0, 0, 0,  0, 1, 0, 0,  0, 0, c3, s3,  0, 0, -s3, c3);
+    gR = C * B * A;
+  }
   vec3 ro = uCo, rd = normalize(uCf * uCam.x + uCr * (gl_FragCoord.x - uCam.y) + uCu * (gl_FragCoord.y - uCam.z));
   float fr = uKZ.z, t = 0.0, px = 1.0 / uCam.x, tmax = uKZ.x < 1.5 ? 6.0 : 4.0; bool hit = false;
   bool bOld = uKZ.x < 1.5 && (uR.x < 0.5 || uR.x > 3.5); // B の 前の版と、前の版に手がかりを1つ足した案(拍子 4 / 刃 5)
@@ -5995,7 +6016,7 @@ void main(){
       if (uKZ.x < 1.5 || uR.x < 0.5 || hs(gl_FragCoord.xy, fr + 5.0) < smoothstep(uR.y, uR.y - 1.2, log2(aSc))) { hit = true; break; }
       d = max(d, px * t * 2.0 + 0.002);
     }
-    t += d * (uR.x > 1.5 && uKZ.x < 1.5 && uR.x < 3.5 ? 0.8 : uR.x > 4.5 && uKZ.x < 1.5 ? 0.85 : 1.0); if (t > tmax) break;
+    t += d * (uR.x > 1.5 && uKZ.x < 1.5 && uR.x < 3.5 ? 0.8 : uR.x > 7.5 && uKZ.x < 1.5 ? uR2.y : uR.x > 4.5 && uR.x < 5.5 && uKZ.x < 1.5 ? 0.85 : 1.0); if (t > tmax) break;
   }
   float v = 0.0;
   if (hit) {
@@ -6011,6 +6032,7 @@ void main(){
       v = step(hs(gl_FragCoord.xy, fr), smoothstep(0.12, 0.22, lit));
     } else { // 等高の筋: 高さ(B)/ 奥行き(C)の等しい線。陰の側ほど 太る
       float hgt = (uKZ.x < 1.5 ? (uR.x > 2.5 && uR.x < 3.5 ? dot(P, normalize(vec3(0.55, 0.25, 0.8))) : P.z) : dot(P - ro, uCf)) * (uKZ.x < 1.5 ? (uR.x > 2.5 && uR.x < 3.5 ? uR2.z : 26.0) : 60.0);
+      if (uKZ.x < 1.5 && uR.x > 6.5 && uR.x < 7.5) hgt = (uR2.w > 0.5 ? length(P - uR2.xyz) : dot(P, uR2.xyz)) * 26.0 + uR.y; // 縞だけが流れる(uR2.w = 1: 縞は 動く点 uR2.xyz を中心にした 球の殻)
       float g = fract(hgt + uCam.w * 0.5), gw = fwidth(hgt), ln = min(g, 1.0 - g);
       float wd = 0.07 + 0.86 * (1.0 - smoothstep(0.0, 0.6, lit));
       v = gw < 0.45 ? step(wd * 0.5, ln) : step(hs(gl_FragCoord.xy, fr), 1.0 - wd);

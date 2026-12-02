@@ -1965,7 +1965,13 @@ export function mountMorph(root: HTMLElement) {
   //   B(?klein=qj): 1 刃(前の版の形のまま、平らな前線が一定の拍で形を通り抜け、通った側から 切る位置 w が次の値へ替わる)/ 2 拍子(前の版のまま、w を 一定の拍で 段々に進める)
   //     3 入れ子(作り直し: 同じ形の中に 同じ向き・同じ比率の 同じ形が2つ。外の段から順に開く)/ 4 板の流れ(試作: 刃が形を輪切りにし、板が流れていく)/ 5 分裂(試作: 1つの塊が 拍ごとに2つへ割れる)。4・5 は 情報量が落ちたので 不採用、比べ用に残す
   //   C(?klein=ap): 1 組み上がる(カメラは回らず、ゆっくり寄るだけ。大きい球から順に現れて 隙間を埋める)
-  const KQR = K4 ? Math.max(0, Math.min(K4 === 1 ? 5 : 1, Math.floor(Number(new URLSearchParams(location.search).get('qr') ?? 1) || 0))) : 0;
+  // 2026-12-02 夕(本人「刃っていうのは正直よくわからない」「どう頑張っても理解させることはできないと思う。より見たことない動きになっていれば何でもいいな」):
+  //   決まりを見せる狙いは捨て、前の版(&qr=0)の見え方のまま 動きだけを替える案を &qm= で選ぶ。0 = 前の版(動きも前のまま)/ 1 = 4次元の回転 / 2 = 縞だけが流れる / 3 = 生まれて消える。
+  //   ?klein=qj の既定は KQM_DEF。&qm を付けずに &qr を付けた時は、前の案(&qr)のまま
+  const KQM_DEF = 2; // 2026-12-02: 止め絵が前の版に いちばん近く強いまま、縞が形と無関係に流れる 2 を既定に(1 は 動きは新しいが 終盤の止め絵が単純な面になる。3 は 暗く欠けた絵が多い)
+  const qsK = new URLSearchParams(location.search), QMP = qsK.get('qm');
+  const KQM = K4 === 1 && (QMP !== null || qsK.get('qr') === null) ? Math.max(0, Math.min(3, Math.floor(Number(QMP ?? KQM_DEF)) || 0)) : -1;
+  const KQR = K4 && KQM < 0 ? Math.max(0, Math.min(K4 === 1 ? 5 : 1, Math.floor(Number(qsK.get('qr') ?? 1) || 0))) : 0;
   // 確認用(window.__morph.k5): 案の数値。Co・tg = 視点と見る先、up = 上の向き、L = 光(画面の 右・上・奥 の割合)、fk = 焦点距離(画面の高さに対して)。時刻は 場面に入ってからの 実際の秒(早送りの区間を戻した秒)
   const KQI = K4 === 1 ? [0, 5, 4, 2, 1, 3][KQR] : KQR; // シェーダーの中の番号(uR.x)
   const K5 = {
@@ -1975,6 +1981,10 @@ export function mountMorph(root: HTMLElement) {
     b2: { D: [1.9, -3.8, 1.4], L: [-0.75, 0.35, -0.3], fk: 1.0, o0: 0.6, v: 0.38, lag: 1.6, DL: 0.16, th: 0.18, tR: 0.035, tmax: 14 },
     b3: { Co: [1.9, -2.9, 1.5], tg: [0, 0, 0], L: [-0.75, 0.35, -0.3], fk: 1.0, t0: 0.5, T: 1.0, s: 1.0, r: 0.42, sh: 0, str: 16, tmax: 20 },
     c1: { Co: [0.4283, 0.8422, -0.2101], tg: [1.0301, 0.7314, 0.2255], L: [-0.8, 0.45, -0.4], fk: 0.55, a: 3.0, v: 1.1, push: 0.03, f0: 6.0, f1: 2.5 },
+    // &qm=: az = 視点の向き(前の版の視点の道のりのうち、回り込みだけを止める)。時刻は 実際の秒 rt
+    m1: { az: 0.6, azv: 0.03, av: [0.2, 0.35, 0.25] }, // 4次元の回転: xw・yw・zw の面の 回る速さ(rad/実際の秒)。断面の w0 は 前の版の w の道のり(回る前 = 前の版と同じ断面)
+    m2: { az: 0.6, azv: 0.03, wa: -0.55, wv: 0.05, sv: -4, c0: [0, 0, 1.6], cA: [1.2, 1.2, 0.6], cw: [0.7, 0.5, 0.9] }, // 縞だけが流れる: 形の w(はじめ・速さ)、縞の流れる速さ(本/実際の秒)、縞の中心の道のり
+    m3: { az: 0.6, azv: 0.03, wc: -0.45, A: 1.2, k: 0.4, fs: 1.6, f: [1.1, -1.35, 0.95], p0: [1.65, -0.025, 5.425] }, // 生まれて消える: w の場の 中心・振れ幅・歩幅・波の細かさ・波の速さ(rad/実際の秒)・はじめの位相(1.5秒ぶん先から始める。0 からだと はじめの2秒が 縁だけの暗い絵になった)
   };
   const k4R = new Float32Array(10);
   // 場面に入ってからの 実際の秒(1周の配分の早送り devSpeed を戻す)。案の拍は これで刻む(早送りの区間でも 拍の間隔が変わらない)
@@ -3241,7 +3251,25 @@ export function mountMorph(root: HTMLElement) {
           L = [0, 1, 2].map((i) => K4 === 1 ? -0.75 * Rv[i] + 0.35 * Uv[i] - 0.3 * F[i] : -0.8 * Rv[i] + 0.45 * Uv[i] - 0.4 * F[i]); const ll = Math.hypot(L[0], L[1], L[2]); // C は 視点の側から(閉じた空間なので、横からの光は ほぼ全部 影になる)
           k4V.set([...Co, ...F, ...Rv, ...Uv, L[0] / ll, L[1] / ll, L[2] / ll, vh * dpv * (K4 === 1 ? 1.0 : 0.55), Math.floor(dtl * 24), kpV[4], kpV[5]], 8);
           k4R.fill(0);
-          if (KQR) {
+          if (KQM > 0) {
+            // &qm: 視点は 前の版の道のり(寄り・見下ろす角)のまま、回り込みだけを止める。動きは 形の側で作る
+            const rt = kRt(dtl), M = KQM === 1 ? K5.m1 : KQM === 2 ? K5.m2 : K5.m3;
+            const az = M.az + M.azv * rt, el = 0.55 - 0.15 * u01, D = (port ? 3.1 : 2.7) * Math.pow(e, 0.3);
+            const C2 = [D * Math.cos(el) * Math.cos(az), D * Math.cos(el) * Math.sin(az), D * Math.sin(el)], F2 = C2.map((x) => -x / D);
+            const R0 = [F2[1], -F2[0], 0], r0 = Math.hypot(R0[0], R0[1]) || 1, R2 = [R0[0] / r0, R0[1] / r0, 0];
+            const U2 = [R2[1] * F2[2] - R2[2] * F2[1], R2[2] * F2[0] - R2[0] * F2[2], R2[0] * F2[1] - R2[1] * F2[0]];
+            const L2 = [0, 1, 2].map((i) => -0.75 * R2[i] + 0.35 * U2[i] - 0.3 * F2[i]), l2 = Math.hypot(L2[0], L2[1], L2[2]);
+            k4V.set([...C2, ...F2, ...R2, ...U2, L2[0] / l2, L2[1] / l2, L2[2] / l2], 8);
+            if (KQM === 1) {
+              const P = K5.m1; k4R.set([6, P.av[0] * rt, P.av[1] * rt, P.av[2] * rt, k4V[0], 0, 0, 0]);
+            } else if (KQM === 2) {
+              const P = K5.m2; k4V[0] = P.wa + P.wv * rt;
+              k4R.set([7, P.sv * rt, 0, 0, ...[0, 1, 2].map((i) => P.c0[i] + P.cA[i] * Math.sin(P.cw[i] * rt + i * 1.7)), 1]);
+            } else {
+              const P = K5.m3; k4V[0] = P.wc;
+              k4R.set([8, ...[0, 1, 2].map((i) => P.p0[i] + P.f[i] * rt), P.A, P.k, P.fs, 0]);
+            }
+          } else if (KQR) {
             // 案: 拍は 実際の秒 rt で刻む。拍子・刃(前の版に手がかりを1つ)/ 入れ子・板の流れ・分裂・C の組み上がり(視点は回さない)
             const rt = kRt(dtl), nv = (v: number[]) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return v.map((x) => x / l); };
             const cr = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
