@@ -24,7 +24,7 @@ import type { TypeForm } from './typeForm';
 
 import {
   M, SEG, NV, NU, TILES, HOLD, RAMP, SPREAD, STATE_LEN, ACOLS, AROWS, CELL, NAMES,
-  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS,
+  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS,
 } from './morphShaders';
 
 export function mountMorph(root: HTMLElement) {
@@ -98,6 +98,31 @@ export function mountMorph(root: HTMLElement) {
   const mxTex = [gl.createTexture(), gl.createTexture()], mxFbo = [gl.createFramebuffer(), gl.createFramebuffer()];
   let mxW = 1, mxH = 1;
   const mxLast = [0, 0, 0, 0, 0, 0]; // 確認用: 直前のコマの 小さな絵を使ったか / 広げた升の数 / 外の輪郭・きらめき・にじみが働いたか / 光の分散の強さ
+  // ---- ?blur=1 の試し(2026-12-03): 管 → 銀河 → 網 を、反転の代わりに レンズのピンぼけで つなぐ。銀河の中は、ぼけた光の塊と粗い粒で描く。
+  // 縮めた絵(1/4 × 1/4)の上で ぼかし、元の大きさで鮮明な絵と混ぜた物を、仕上げ(POST_FS)と にじみの下見(MAXR_FS)に渡す。残像(keepTex)には入れない(ぼけが重なって溜まるため)。
+  // 既定(フラグなし)では、プログラムも面も作らず、下の式は どれも通らない
+  const BLUR = vsQs.get('blur') === '1' && root.dataset.set === '3d';
+  const bkPI = BLUR ? build(FADE_VS, BKI_FS) : null, bkPD = BLUR ? build(FADE_VS, BKD_FS) : null, bkPB = BLUR ? build(FADE_VS, BK_FS) : null, bkPC = BLUR ? build(FADE_VS, BKC_FS) : null;
+  const BK = BLUR && bkPI && bkPD && bkPB && bkPC ? {
+    uD: { sz: gl.getUniformLocation(bkPD, 'uSz') }, uI: { sz: gl.getUniformLocation(bkPI, 'uSz') },
+    uB: { pt: gl.getUniformLocation(bkPB, 'uBkPt'), sz: gl.getUniformLocation(bkPB, 'uLoSz'), bk: gl.getUniformLocation(bkPB, 'uBk'), d: gl.getUniformLocation(bkPB, 'uBkD') },
+    uC: { res: gl.getUniformLocation(bkPC, 'uRes'), bc: gl.getUniformLocation(bkPC, 'uBc'), d: gl.getUniformLocation(bkPC, 'uBkD'), w: gl.getUniformLocation(bkPC, 'uBkW') },
+    tex: [gl.createTexture(), gl.createTexture(), gl.createTexture(), gl.createTexture(), gl.createTexture()], // 縮めた絵(点の光の印つき)/ ボケ / 直前のボケ / 混ぜた絵(元の大きさ)/ 縮めた絵(離れた点だけ残す。ミップマップ付き)
+    fbo: [gl.createFramebuffer(), gl.createFramebuffer(), gl.createFramebuffer(), gl.createFramebuffer(), gl.createFramebuffer()],
+    w: 0, h: 0, lw: 0, lh: 0, last: -1, holdOk: false, holdCut: 0,
+  } : null;
+  if (BK) {
+    gl.useProgram(bkPD); gl.uniform1i(gl.getUniformLocation(bkPD!, 'uImg'), 2);
+    gl.useProgram(bkPI); gl.uniform1i(gl.getUniformLocation(bkPI!, 'uLo0'), 31);
+    gl.useProgram(bkPB); gl.uniform1i(gl.getUniformLocation(bkPB!, 'uLo'), 27);
+    gl.useProgram(bkPC); gl.uniform1i(gl.getUniformLocation(bkPC!, 'uImg'), 2); gl.uniform1i(gl.getUniformLocation(bkPC!, 'uBkT'), 28); gl.uniform1i(gl.getUniformLocation(bkPC!, 'uBkH'), 29);
+    gl.useProgram(post);
+  }
+  // 確認用(window.__morph.bk): R = ボケの いちばん大きい半径(画面の高さに対する割合)/ g = 銀河の中の半径(R に対する割合)/ K = 明るい所の重み / gain = 明るさの持ち上げ /
+  //   top・bot・mid = 銀河の中の 縦の位置ごとの半径の倍率(上の円盤・下の円盤・真ん中の束)/ band = 真ん中とみなす幅 / keep = 銀河の真ん中で 鮮明な絵を残す割合 / ca = 色ずれ / gr = 粗い粒の強さ / pt = 点の光(星)を 玉に広げる強さ
+  const BKP = { pt: 1.2, R: 0.05, g: 0.42, K: 24, gain: 1.15, top: 1.25, bot: 0.95, mid: 0.45, band: 0.1, keep: 0.45, ca: 0.006, gr: 1.0 };
+  const puBokP = gl.getUniformLocation(post, 'uBokP');
+  let bkT = -1;
   const pu = { beat: gl.getUniformLocation(post, 'uBeat'), dark: gl.getUniformLocation(post, 'uDark'), glare: gl.getUniformLocation(post, 'uGlare'), cine: gl.getUniformLocation(post, 'uCine'), sunG: gl.getUniformLocation(post, 'uSunG'), droste: gl.getUniformLocation(post, 'uDroste'), inv: gl.getUniformLocation(post, 'uInv'), boost: gl.getUniformLocation(post, 'uBoost'), dpr: gl.getUniformLocation(post, 'uDpr'), grade: gl.getUniformLocation(post, 'uGrade'), analog: gl.getUniformLocation(post, 'uAnalog'), time: gl.getUniformLocation(post, 'uTime'), res: gl.getUniformLocation(post, 'uRes'), lpn: gl.getUniformLocation(post, 'uLPn'), car: gl.getUniformLocation(post, 'uCar'), carL: gl.getUniformLocation(post, 'uCarL'), carW: gl.getUniformLocation(post, 'uCarW') };
   const fl = { view: gl.getUniformLocation(floor, 'uView'), light: gl.getUniformLocation(floor, 'uLight'), solid: gl.getUniformLocation(floor, 'uSolid') };
   gl.useProgram(fade);
@@ -1424,6 +1449,86 @@ export function mountMorph(root: HTMLElement) {
     gl!.activeTexture(gl!.TEXTURE2);
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, keepFbo);
   }
+
+  // ?blur=1: 時刻(展開の秒)ごとの ぼけ方。D = 半径(BKP.R に対する割合)/ pw = 銀河の奥行きの割り振り / a = 混ぜる度合い / hd = 直前のボケ / gr = 粗い粒 / k1・k2 = 反転の版を ほどく度合い(紙を沈める・光を灯す)
+  // 管 → 銀河(61.5秒で絵が切り替わる): 60.9秒から 0.5秒で ピンぼけ(はじめが速い)。紙の白が沈み、管の光が玉に広がる。切り替わってから 0.8秒で 銀河のピントが合う(銀河の中のぼけまで)
+  // 銀河 → 網(72.0秒で切り替わる): 71.6秒から 0.4秒で 銀河の光が いちばんぼけ、切り替わってから 0.8秒で 網の線にピントが合う(72.8秒で 既定と同じ絵)
+  const bkE = (x: number) => { const v = Math.min(1, Math.max(0, x)); return v * v * (3 - 2 * v); };
+  const bkAt = (t: number) => {
+    const r = { D: 0, pw: 0, a: 0, hd: 0, gr: 0, k1: 0, k2: 0, on: false };
+    if (t >= 60.9 && t < 61.5) { const u = Math.min(1, (t - 60.9) / 0.5); r.D = 1 - (1 - u) * (1 - u); r.a = bkE(u / 0.3); r.gr = bkE(u); r.k1 = bkE((t - 61.08) / 0.32); r.k2 = bkE((t - 61.16) / 0.34); }
+    else if (t >= 61.5 && t < 62.3) { const u = (t - 61.5) / 0.8; r.D = 1 + (BKP.g - 1) * bkE(u); r.pw = bkE(u); r.a = 1; r.hd = 1 - bkE(u / 0.3); r.gr = 1; r.k1 = r.k2 = 1; }
+    else if (t >= 62.3 && t < 71.6) { r.D = BKP.g; r.pw = 1; r.a = 1; r.gr = 1; r.k1 = r.k2 = 1; }
+    else if (t >= 71.6 && t < 72.0) { const u = (t - 71.6) / 0.4; r.D = BKP.g + (1 - BKP.g) * bkE(u); r.pw = 1 - bkE(u); r.a = 1; r.gr = 1; r.k1 = r.k2 = 1; }
+    else if (t >= 72.0 && t < 72.8) { const u = (t - 72.0) / 0.8; r.D = 1 - bkE(u); r.a = 1 - bkE((u - 0.6) / 0.4); r.hd = 1 - bkE(u / 0.3); r.gr = 1 - bkE(u); r.k1 = 1 - bkE((t - 72.04) / 0.4); r.k2 = 1 - bkE((t - 72.1) / 0.4); }
+    r.on = r.a > 0;
+    return r;
+  };
+  const bkTex = (i: number, w: number, h: number, lin: boolean, mip: boolean) => {
+    gl!.bindTexture(gl!.TEXTURE_2D, BK!.tex[i]);
+    gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA8, w, h, 0, gl!.RGBA, gl!.UNSIGNED_BYTE, null);
+    gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MIN_FILTER, mip ? gl!.LINEAR_MIPMAP_LINEAR : lin ? gl!.LINEAR : gl!.NEAREST);
+    gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MAG_FILTER, lin ? gl!.LINEAR : gl!.NEAREST);
+    for (const p of [gl!.TEXTURE_WRAP_S, gl!.TEXTURE_WRAP_T]) gl!.texParameteri(gl!.TEXTURE_2D, p, gl!.CLAMP_TO_EDGE);
+    if (mip) gl!.generateMipmap(gl!.TEXTURE_2D);
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, BK!.fbo[i]);
+    gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, BK!.tex[i], 0);
+  };
+  const bkLast = { D: 0, a: 0, hd: 0 };
+  // 描いた面(keepTex, 単位 2)から、混ぜた絵(BK.tex[3])を作る。効かせない時刻は false を返し、仕上げは これまでどおり keepTex を読む
+  const bokeh = (t: number): boolean => {
+    const B = BK!, r = t >= 0 ? bkAt(t) : null;
+    const last = B.last; B.last = t;
+    if (!r || !r.on) { gl!.useProgram(post); gl!.uniform4f(puBokP, 0, 0, 0, 0); return false; }
+    const W = cv.width, H = cv.height, lw = Math.max(1, Math.ceil(W / 4)), lh = Math.max(1, Math.ceil(H / 4));
+    if (B.w !== W || B.h !== H) {
+      B.w = W; B.h = H; B.lw = lw; B.lh = lh; B.holdOk = false;
+      gl!.activeTexture(gl!.TEXTURE31); bkTex(0, lw, lh, false, false);
+      gl!.activeTexture(gl!.TEXTURE27); bkTex(4, lw, lh, true, true);
+      gl!.activeTexture(gl!.TEXTURE28); bkTex(1, lw, lh, true, false);
+      gl!.activeTexture(gl!.TEXTURE29); bkTex(2, lw, lh, true, false);
+      gl!.activeTexture(gl!.TEXTURE30); bkTex(3, W, H, false, false);
+      gl!.bindTexture(gl!.TEXTURE_2D, null);
+    }
+    // 切り替わりのコマ: 直前のコマのボケを取っておき、次の場面のボケへ溶かす(時刻を飛ばした時は 取っておかない)
+    for (const cut of [61.5, 72.0]) if (last >= cut - 0.3 && last < cut && t >= cut) {
+      gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, B.fbo[1]); gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, B.fbo[2]);
+      gl!.blitFramebuffer(0, 0, lw, lh, 0, 0, lw, lh, gl!.COLOR_BUFFER_BIT, gl!.NEAREST);
+      B.holdOk = true; B.holdCut = cut;
+    }
+    if (B.holdOk && (t < B.holdCut || t > B.holdCut + 0.6)) B.holdOk = false;
+    const hd = B.holdOk ? r.hd : 0;
+    // 1) 縮める
+    gl!.activeTexture(gl!.TEXTURE2); gl!.bindTexture(gl!.TEXTURE_2D, keepTex);
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, B.fbo[0]); gl!.viewport(0, 0, lw, lh);
+    gl!.useProgram(bkPD); gl!.uniform2i(B.uD.sz, W, H);
+    gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+    gl!.activeTexture(gl!.TEXTURE31); gl!.bindTexture(gl!.TEXTURE_2D, B.tex[0]);
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, B.fbo[4]);
+    gl!.useProgram(bkPI); gl!.uniform2i(B.uI.sz, lw, lh);
+    gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+    gl!.activeTexture(gl!.TEXTURE27); gl!.bindTexture(gl!.TEXTURE_2D, B.tex[4]); gl!.generateMipmap(gl!.TEXTURE_2D);
+    // 2) ぼかす
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, B.fbo[1]);
+    gl!.useProgram(bkPB); gl!.uniform2f(B.uB.sz, lw, lh);
+    gl!.uniform4f(B.uB.bk, BKP.R * lh * r.D, BKP.K, BKP.gain, r.pw);
+    gl!.uniform4f(B.uB.d, BKP.top, BKP.bot, BKP.mid, BKP.band);
+    gl!.uniform1f(B.uB.pt, BKP.pt);
+    gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+    // 3) 元の大きさで混ぜる
+    gl!.activeTexture(gl!.TEXTURE28); gl!.bindTexture(gl!.TEXTURE_2D, B.tex[1]);
+    gl!.activeTexture(gl!.TEXTURE29); gl!.bindTexture(gl!.TEXTURE_2D, B.tex[2]);
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, B.fbo[3]); gl!.viewport(0, 0, W, H);
+    gl!.useProgram(bkPC); gl!.uniform2f(B.uC.res, W, H);
+    gl!.uniform4f(B.uC.bc, r.a, hd, BKP.ca * r.D, BKP.keep);
+    gl!.uniform4f(B.uC.d, BKP.top, BKP.bot, BKP.mid, BKP.band); gl!.uniform1f(B.uC.w, r.pw);
+    gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, null);
+    gl!.useProgram(post);
+    gl!.uniform4f(puBokP, 1, r.k1, r.k2, r.gr * BKP.gr);
+    bkLast.D = r.D; bkLast.a = r.a; bkLast.hd = hd;
+    return true;
+  };
 
   // 影の地図(光から見た近さ)。立体のときだけ描く。
   const SHADOW = 1024;
@@ -2940,6 +3045,7 @@ export function mountMorph(root: HTMLElement) {
     {
       const [dtl, dn] = devLoop(devT);
       gl!.uniform2f(u.dev, dtl, dn);
+      bkT = devOn ? dtl : -1;
       // 指の速さ
       const ddx = ptX - lastPX, ddy = ptY - lastPY; lastPX = ptX; lastPY = ptY;
       penVX = drawing ? ddx : 0; penVY = drawing ? ddy : 0;
@@ -3644,9 +3750,10 @@ export function mountMorph(root: HTMLElement) {
     gl!.viewport(0, 0, cv.width, cv.height);
     gl!.disable(gl!.DEPTH_TEST);
     gl!.disable(gl!.BLEND);
+    const bkOn = BK ? bokeh(bkT) : false;
     gl!.useProgram(post);
     gl!.activeTexture(gl!.TEXTURE2);
-    gl!.bindTexture(gl!.TEXTURE_2D, keepTex);
+    gl!.bindTexture(gl!.TEXTURE_2D, bkOn ? BK!.tex[3] : keepTex);
     if (three) { const tg = [curPart === 0 ? 1 : 0, curPart === 1 ? 1 : 0, curPart === 2 ? 1 : 0]; for (let i = 0; i < 3; i++) { grade[i] += (tg[i] - grade[i]) * Math.min(1, gDt * 1.4); if (tg[i] === 0 && grade[i] < 1e-5) grade[i] = 0; } } // 軽量化: 消えていく調子は、10万分の1 を切ったら 0 にする(0 になれば、仕上げが にじみの読み出しを飛ばせる。2周目からの紙の場面に効く。差は 画素の値で 1/255 未満)
     gl!.uniform3f(pu.grade, grade[0], grade[1], grade[2]);
     gl!.uniform1f(pu.dpr, cv.width / Math.max(1, vw));
@@ -3663,7 +3770,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform1f(pu.inv, (inv > 0 || invHoldB > 0) && lpN <= 0 ? 1 : 0);
     gl!.uniform1f(pu.lpn, lpN * lpN * (3 - 2 * lpN));
     if (inv > 0) inv--;
-    gl!.uniform1f(pu.boost, boost * (1 - lpN));
+    gl!.uniform1f(pu.boost, bkOn && bkT >= 72.0 ? 0 : boost * (1 - lpN)); // ?blur=1: 銀河 → 網は ピント送りで つなぐ。明るさの山を掛けると、ぼけた光の塊が 1コマ 白く飛んだ(山の値そのものは 既定と同じに減らす。73秒から先の絵を 既定と同じにするため)
     boost *= Math.exp(-gDt / (cine > 0.5 ? 0.11 : 0.25));
     gl!.uniform1f(pu.time, now);
     gl!.uniform2f(pu.res, cv.width, cv.height);
@@ -3703,6 +3810,7 @@ export function mountMorph(root: HTMLElement) {
       mxLast[0] = mOn ? 1 : 0; mxLast[1] = mK; mxLast[2] = mCar; mxLast[3] = mGl; mxLast[4] = mBl ? 1 : 0; mxLast[5] = (0.75 * grade[1] + 0.7 * grade[2]) * (kpOn ? 0.3 : 1);
     }
     gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+    if (bkOn) { gl!.activeTexture(gl!.TEXTURE2); gl!.bindTexture(gl!.TEXTURE_2D, keepTex); } // 次のコマの残像は、ぼかす前の絵から
     // 4.5) 字の層(試し ?type=p1〜p9): 紙の墨の分だけ、できあがった画面を反転する。残像には入れない(字が字の残像を打ち消してしまう)
     if (tplProg && tplU && tpl) {
       if (tplW !== vw || tplH !== vh) {
@@ -3784,6 +3892,7 @@ export function mountMorph(root: HTMLElement) {
   (window as unknown as Record<string, unknown>).__morph = {
     sfx, // 確認用: 音(?sfxrec で録れる)
     e3: E3V >= 2 ? E3Q : E3P, // 確認用: 網の別の版(?end=3d = 第3版 / ?end=3d2 = 第2版 / ?end=3d1 = 第1版)の数値
+    bk: BKP, bkLast, // 確認用(?blur=1): ボケの数値と、直前のコマの ぼけ具合
     rot4, rv4, // 確認用: 4次元の向き(管が投影の極を通る所を、撮って確かめる)
     // 確認用: この先の並び(表現・区間・長さ)
     plan(n = 40) { seqAt(n); return seq.slice(0, n).map((c, i) => `${secOf[i]}:${c}:${lenOf[i].toFixed(2)}`); },

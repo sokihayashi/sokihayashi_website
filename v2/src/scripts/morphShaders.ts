@@ -4913,6 +4913,7 @@ uniform vec4 uCarL;  // 機材(作り直し): 灯り(x, y。実画素・下が�
 uniform vec4 uCarW;  // 機材(作り直し): 入れ替えの帯(起点 x, y。実画素・下が原点 / 帯の半分の幅(実画素)/ 出すか)
 uniform float uKPat; // クライン(模様の版): 光のにじみを止める度合い(白と黒の硬い境を ぼかさない)
 uniform float uLPn;  // LP: 送っている間は、版や反転をかけず、そのままの絵へ寄せる(枠線を、下の HTML の線と同じ色で見せる)
+uniform vec4 uBokP;  // ?blur=1(管 → 銀河 → 網 のピンぼけ)だけ: x = 効かせるか / y = 反転の版で 紙の白を沈める度合い / z = 光(版の前の明るい所)を灯す度合い / w = 粗い粒の強さ。既定は 0 で、下の式は通らない
 // 軽量化(2026-11-30): まわりの明るさの上限・下限を 8画素の升ごとに持つ小さな絵。にじみ・きらめき・外の輪郭は、まわりに しきい値を超える画素が無ければ 結果が 0 と決まっているので、読み出しを飛ばす(結果は同じ)
 uniform sampler2D uMax; // r: まわりの明るさ(輝度)の上限 / g: まわりの明るさ(rgb の平均)の上限 / b: 同じく下限。上限は切り上げ、下限は切り捨ててある
 uniform vec2 uMaxOn;    // x: 使うか(0 なら 飛ばさない)/ y: 確認用(?postdbg=1): 読み出しを行った所を色で出す(赤 = にじみ, 緑 = きらめき, 青 = 外の輪郭)
@@ -5231,7 +5232,8 @@ void main(){
     Yc *= 1.0 + (hu(ivec2(7, 3), fq) - 0.5) * 0.07; // コマごとの明滅
     vec3 m = vec3(clamp(Yc, 0.0, 1.0)) + ch * 0.3 * smoothstep(0.15, 0.6, Y); // 色は、光のふちにだけ少し残す
     int trP = 0;
-    { float rule, alt; int tr = gfxPick(cq, uRes / max(uDpr, 1.0), clamp(Yc, 0.0, 1.0), rule, alt); trP = tr; if (tr > 0) m = gfxT(tr, m, clamp(Yc, 0.0, 1.0), cq, uDark, alt); m = mix(m, vec3(dot(m, vec3(0.3333)) > 0.5 ? 0.03 : 0.94), clamp(rule, 0.0, 1.0)); }
+    { float rule, alt; vec3 m0 = m; int tr = gfxPick(cq, uRes / max(uDpr, 1.0), clamp(Yc, 0.0, 1.0), rule, alt); trP = tr; if (tr > 0) m = gfxT(tr, m, clamp(Yc, 0.0, 1.0), cq, uDark, alt);
+      if (uBokP.x > 0.5 && tr == 1) m = max((vec3(1.0) - m0) * (1.0 - uBokP.y), m0 * uBokP.z); m = mix(m, vec3(dot(m, vec3(0.3333)) > 0.5 ? 0.03 : 0.94), clamp(rule, 0.0, 1.0)); } // ?blur=1: ぼけている間に、反転の版(白い紙)から そのままの版(黒い地)へ。紙の白が先に沈み、ぼけた光が後から灯る(1コマで反転させない)
     if (uCar.x > 0.5) { float cvv = carV(gl_FragCoord.xy, trP == 1 ? 1.0 : 0.0); m = mix(vec3(0.03), vec3(0.94, 0.935, 0.92), cvv); } // 機材(作り直し): 升の模様の2値。刷りの反転(白い紙)では白黒を入れ替える
     vec2 qv = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
     m *= 1.0 - (1.0 - uCar.x) * (1.0 - 0.6 * uKPat) * (trP == 1 ? 0.14 : 0.32) * smoothstep(0.22, 0.9, length(qv * vec2(1.2, 0.92) + vec2(0.0, 0.03))); // 周辺の落ちは控えめに(参照は平らな刷り。紙が灰色に濁って見えた) // 反転の版(白い紙)では、周辺の落ちを弱く(白い紙が、灰色に濁って見えた)
@@ -5240,6 +5242,7 @@ void main(){
     float gq = grain(cq / 1.15, fq + 900) * 0.7 + grain(gl_FragCoord.xy / 1.3, fq + 1700) * 0.35;
     float lm = dot(m, vec3(0.3333));
     m += gq * (0.011 + 0.074 * smoothstep(0.02, 0.35, lm) * (1.0 - 0.4 * smoothstep(0.85, 1.0, lm))) * (1.0 - 0.45 * uCar.x);
+    if (uBokP.x > 0.5 && uBokP.w > 0.0) { float gb = grain(cq / 1.9, fq + 2300) * 0.75 + grain(cq / 3.1, fq + 2900) * 0.4; m += gb * uBokP.w * (0.012 + 0.15 * smoothstep(0.03, 0.55, lm) * (1.0 - 0.5 * smoothstep(0.9, 1.0, lm))); } // ?blur=1: ぼけた光の上の粗い粒(地の粒より粗く、明るい所ほど見える)
     // ごみ: コマごとに、ときどき小さな点
     vec2 cell = floor(cq / 48.0);
     float hh = hu(ivec2(cell), fq + 333);
@@ -6041,4 +6044,87 @@ void main(){
   }
   v *= step(uS.w, hs(gl_FragCoord.xy, fr + 11.0) * 0.999); // 終わり: 粒で黒へ
   o = vec4(vec3(0.985, 0.98, 0.962) * v, 1.0);
+}`;
+
+
+// ---- ?blur=1 の試し(2026-12-03。本人が見せた画面録画の「ピンぼけで色の塊に溶ける」「粒子感」から手法だけ借りる): レンズのボケ。
+// 1) 縮めて写す(4×4 画素を1つに。細い光の線が消えないよう、平均と最大の間の明るさ)→ 2) 縮めた絵の上で、円の中を拾って ぼかす(明るい所ほど重く拾う = 明るい所が膨らむ。円の縁を少し重く = 玉の縁がにじむ)→ 3) 元の大きさで 鮮明な絵と混ぜる。
+// ぼかすのは 縮めた絵(1/16 の画素数)なので、重さは小さい。ボケは モノクロ(色は 混ぜる時の わずかな色ずれ = 虹のにじみ だけ)
+export const BKD_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uImg;
+uniform ivec2 uSz;
+out vec4 o;
+void main(){
+  ivec2 b = ivec2(gl_FragCoord.xy) * 4;
+  float s = 0.0, mx = 0.0;
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
+    float l = dot(texelFetch(uImg, min(b + ivec2(x, y), uSz - 1), 0).rgb, vec3(0.2126, 0.7152, 0.0722));
+    s += l; mx = max(mx, l);
+  }
+  s /= 16.0;
+  o = vec4(mix(s, mx, 0.55), mx * max(0.0, 1.0 - s / max(mx, 1e-3)) * smoothstep(0.25, 0.7, mx), 0.0, 1.0); // g: 点の光(星のように まわりより ずっと明るい小さな所)。広い明るい面では 0
+}`;
+// 点の光だけを残す: 8つ隣のどれにも 点の光の候補が無い所(星のように離れた点)。線(隣にも候補が続く)は 玉にしない(線が玉の帯になって白く飽和した)
+export const BKI_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uLo0;
+uniform ivec2 uSz;
+out vec4 o;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec4 c = texelFetch(uLo0, p, 0);
+  float nb = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) if (x != 0 || y != 0) nb = max(nb, texelFetch(uLo0, clamp(p + ivec2(x, y), ivec2(0), uSz - 1), 0).g);
+  o = vec4(c.r, c.g * (1.0 - smoothstep(0.08, 0.3, nb)), 0.0, 1.0);
+}`;
+export const BK_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uLo; // 縮めた絵(ミップマップ付き)
+uniform vec2 uLoSz;
+uniform vec4 uBk;  // ボケの半径(縮めた絵の画素)/ 明るい所の重み / 明るさの持ち上げ / 奥行きの割り振りを使う度合い
+uniform float uBkPt; // 点の光を 玉に広げる強さ(点の明るさを 玉の面積に配る。星が 縁のある光の玉になる)
+uniform vec4 uBkD; // 奥行きの割り振り(縦の位置で半径を変える): 上の端の倍率 / 下の端の倍率 / 真ん中の倍率 / 真ん中の幅
+out vec4 o;
+float prof(float y){ float e = smoothstep(uBkD.w, 0.42, abs(y - 0.5)); return mix(1.0, mix(uBkD.z, y > 0.5 ? uBkD.x : uBkD.y, e), uBk.w); }
+void main(){
+  vec2 uv = gl_FragCoord.xy / uLoSz;
+  float r = uBk.x * prof(uv.y);
+  if (r < 0.75) { o = vec4(vec3(texture(uLo, uv).r * uBk.z), 1.0); return; }
+  float lodP = max(0.0, log2(r * 0.2)), accP = 0.0;
+  float lod = max(0.0, log2(r * 0.28));
+  float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+  float acc = 0.0, ws = 0.0;
+  for (int i = 0; i < 48; i++) {
+    float fi = float(i) + 0.5, rho = sqrt(fi / 48.0), a = fi * 2.3999632 + jit;
+    vec2 q = uv + vec2(cos(a), sin(a)) * rho * r / uLoSz;
+    float v = textureLod(uLo, q, lod).r, rim = 1.0 + 0.9 * smoothstep(0.72, 1.0, rho);
+    float w = (1.0 + uBk.y * v * v * v * v) * rim;
+    acc += v * w; ws += w;
+    accP += textureLod(uLo, q, lodP).g * rim;
+  }
+  float pt = accP / 48.0 * uBkPt * 12.0 * r; // 玉の明るさは 半径に反比例(面積に配ると 大きな玉ほど暗く消えるので、半径の1乗で戻す)
+  float bs = acc / ws * uBk.z;
+  pt = min(pt, 0.7) * (1.0 - smoothstep(0.08, 0.4, bs)); // 玉は 暗い所(地)にだけ。明るい塊の上に足すと 白く飽和した
+  o = vec4(vec3(bs + pt), 1.0);
+}`;
+export const BKC_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uImg; // 鮮明な絵(描いた面)
+uniform sampler2D uBkT; // いまのボケ
+uniform sampler2D uBkH; // 切り替わりの直前のボケ(場面が切り替わる間、次の場面のボケへ溶かす)
+uniform vec2 uRes;
+uniform vec4 uBc;  // 混ぜる度合い / 直前のボケの割合 / 色ずれ / 真ん中で鮮明な絵を残す割合
+uniform vec4 uBkD;
+uniform float uBkW; // 奥行きの割り振りを使う度合い
+out vec4 o;
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec3 s = texelFetch(uImg, ivec2(gl_FragCoord.xy), 0).rgb;
+  vec2 ca = (uv - 0.5) * uBc.z;
+  vec3 b = vec3(texture(uBkT, uv + ca).r, texture(uBkT, uv).r, texture(uBkT, uv - ca).r);
+  if (uBc.y > 0.0) b = mix(b, vec3(texture(uBkH, uv + ca).r, texture(uBkH, uv).r, texture(uBkH, uv - ca).r), uBc.y);
+  float e = smoothstep(uBkD.w, 0.42, abs(uv.y - 0.5));
+  float a = uBc.x * (1.0 - uBc.w * uBkW * (1.0 - e));
+  o = vec4(mix(s, b, a), 1.0);
 }`;
