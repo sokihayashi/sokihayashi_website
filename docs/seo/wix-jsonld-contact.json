@@ -36,6 +36,33 @@
           "addressCountry": "JP"
         }
       },
+      "birthDate": "1998",
+      "birthPlace": {
+        "@type": "Place",
+        "name": "福岡県"
+      },
+      "award": [
+        "2022年度グッドデザイン・ニューホープ賞 入選(e-lamp.、共同受賞)",
+        "令和5年度 台東区長奨励賞(卒業制作「スマホ依存症向け、ちょっとした勇猛な選択肢」)"
+      ],
+      "subjectOf": [
+        {
+          "@type": "WebPage",
+          "url": "https://www.kakukaku.net/member"
+        },
+        {
+          "@type": "WebPage",
+          "url": "https://www.city.taito.lg.jp/virtualmuseum/incen/incen_04/incen0403/sumaho.html"
+        },
+        {
+          "@type": "WebPage",
+          "url": "https://newhope.g-mark.org/award/22NHA040011.html"
+        },
+        {
+          "@type": "WebPage",
+          "url": "https://ja.wikipedia.org/wiki/Artoone!"
+        }
+      ],
       "alumniOf": {
         "@type": "CollegeOrUniversity",
         "name": "東京藝術大学",
@@ -45,7 +72,8 @@
       "affiliation": [
         {
           "@type": "Organization",
-          "name": "赫赫"
+          "name": "赫赫",
+          "url": "https://www.kakukaku.net/"
         },
         {
           "@type": "Organization",
@@ -79,7 +107,8 @@
       ],
       "sameAs": [
         "https://www.instagram.com/soki_hayashi/",
-        "https://x.com/woodwood_s"
+        "https://x.com/woodwood_s",
+        "https://www.lancers.jp/profile/Soki_Hayashi"
       ],
       "worksFor": {
         "@id": "https://www.soki-hayashi.com/#studio"
@@ -116,7 +145,8 @@
       ],
       "sameAs": [
         "https://www.instagram.com/soki_hayashi/",
-        "https://x.com/woodwood_s"
+        "https://x.com/woodwood_s",
+        "https://www.lancers.jp/profile/Soki_Hayashi"
       ]
     },
     {

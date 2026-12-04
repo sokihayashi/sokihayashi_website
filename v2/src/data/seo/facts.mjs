@@ -22,6 +22,9 @@ export const person = {
   oneLineEn:
     'Tokyo-based designer working across branding, graphic design, photography, film, 3D, UI/UX and sculpture.',
   homeLocation: { locality: 'Tokyo', country: 'JP' },
+  // 公開済みの事実(本人サイト・BLUE NOTE PLACE・PR TIMES の略歴)
+  birthYear: '1998',
+  birthPlace: '福岡県',
   email: 'soki.haya@gmail.com',
   education: [
     { name: '東京藝術大学 美術学部 デザイン科', nameEn: 'Tokyo University of the Arts, Department of Design', status: '卒業' },
@@ -29,7 +32,7 @@ export const person = {
   ],
   // 主宰・所属
   affiliations: [
-    { name: '赫赫', role: '主宰', type: 'Organization', note: 'クリエイティブギルド' },
+    { name: '赫赫', role: '共同代表', type: 'Organization', note: 'クリエイティブチーム。2026年1月始動、画家・真田将太朗と共同代表', url: 'https://www.kakukaku.net/' },
     { name: 'アートゥーン!/Artoone!', role: 'メンバー', note: 'YouTubeチャンネル。監督・撮影・編集', type: 'Organization', url: 'https://www.youtube.com/@ArtooneCH' },
   ],
   knowsAbout: [
@@ -37,8 +40,30 @@ export const person = {
     'ドローン撮影', '3DCG', 'UI/UXデザイン', 'Webデザイン', 'パッケージデザイン', 'ブックデザイン', '立体造形', 'VJ',
     'Branding', 'Graphic design', 'Photography', 'Filmmaking', '3D', 'UI/UX design', 'Creative coding',
   ],
-  // 本人のアカウント(いまの Wix に載っているもの)。sameAs に入れる。
-  sameAs: ['https://www.instagram.com/soki_hayashi/', 'https://x.com/woodwood_s'],
+  // 本人のアカウント・本人のプロフィール頁。sameAs に入れる。
+  sameAs: ['https://www.instagram.com/soki_hayashi/', 'https://x.com/woodwood_s', 'https://www.lancers.jp/profile/Soki_Hayashi'],
+  // 受賞(2026-12-04 に主催者の記録で確認)。名称と年度は主催者の表記に合わせる。
+  awards: [
+    {
+      name: '2022年度グッドデザイン・ニューホープ賞 入選(e-lamp.、共同受賞)',
+      nameEn: 'GOOD DESIGN NEW HOPE AWARD 2022, Honorable Mention (e-lamp., team)',
+      year: '2022',
+      source: 'https://newhope.g-mark.org/award/22NHA040011.html',
+    },
+    {
+      name: '令和5年度 台東区長奨励賞(卒業制作「スマホ依存症向け、ちょっとした勇猛な選択肢」)',
+      nameEn: 'Taito City Mayor\'s Encouragement Award, FY2023 (graduation work)',
+      year: '2023',
+      source: 'https://www.city.taito.lg.jp/virtualmuseum/incen/incen_04/incen0403/sumaho.html',
+    },
+  ],
+  // 第三者が本人を紹介している頁(JSON-LD の subjectOf)
+  subjectOf: [
+    'https://www.kakukaku.net/member',
+    'https://www.city.taito.lg.jp/virtualmuseum/incen/incen_04/incen0403/sumaho.html',
+    'https://newhope.g-mark.org/award/22NHA040011.html',
+    'https://ja.wikipedia.org/wiki/Artoone!',
+  ],
 };
 
 // 屋号(サイト名)
@@ -95,6 +120,10 @@ export function personNode(origin = PROD_ORIGIN) {
       '@type': 'Place',
       address: { '@type': 'PostalAddress', addressLocality: person.homeLocation.locality, addressCountry: person.homeLocation.country },
     },
+    birthDate: person.birthYear,
+    birthPlace: { '@type': 'Place', name: person.birthPlace },
+    award: person.awards.map((a) => a.name),
+    subjectOf: person.subjectOf.map((u) => ({ '@type': 'WebPage', url: u })),
     alumniOf: {
       '@type': 'CollegeOrUniversity',
       name: '東京藝術大学',

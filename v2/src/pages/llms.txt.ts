@@ -20,8 +20,10 @@ export const GET: APIRoute = async ({ site }) => {
 ## 人物 / Person
 - 名前: ${person.nameJa}(${person.nameEn})。表記ゆれ: ${person.alternateNames.join('、')}
 - 肩書き: ${person.jobTitle.join(' / ')}(${person.jobTitleEn})
+- 生まれ: ${person.birthYear}年、${person.birthPlace}
 - 拠点: 東京
 - 学歴: ${person.education.map((e) => `${e.name} ${e.status}`).join('、')}
+- 受賞: ${person.awards.map((a) => a.name).join('、')}
 - 主宰・所属: ${person.affiliations.map((a) => `${a.name}(${a.note ?? a.role})`).join('、')}
 - 領域: ${person.knowsAbout.slice(0, 15).join('、')}
 - 依頼できること: ${studio.services.join('、')}
