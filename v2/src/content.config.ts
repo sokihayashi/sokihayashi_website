@@ -1,7 +1,8 @@
 import { defineCollection, z } from 'astro:content';
-import { glob } from 'astro/loaders';
+import { worksLoader } from './data/wixWorksLoader';
 
-// Works = 1ファイル=1作品。src/content/works/ に .md を足すだけで増える。
+// Works = 作品データ。正本は Wix の CMS(コレクション「作品」)。WIX_CLIENT_ID を付けてビルドすると、そこで「公開」した作品を読む。
+// 付けないと、これまでどおり src/content/works/ の .md を読む(1ファイル=1作品)。src/data/wixWorksLoader.ts。
 //
 // タグは2軸:
 //   domain … 領域(何を作ったか)。複数可。
@@ -27,7 +28,7 @@ export const STANCES = {
 const domainKeys = Object.keys(DOMAINS) as [keyof typeof DOMAINS, ...(keyof typeof DOMAINS)[]];
 
 const works = defineCollection({
-  loader: glob({ pattern: '**/*.md', base: './src/content/works' }),
+  loader: worksLoader(),
   schema: z.object({
     title: z.string(),
     // 一覧や詳細の冒頭に出す短い説明。本人の言葉があるものだけ入れる。
@@ -41,8 +42,12 @@ const works = defineCollection({
     images: z.array(z.number().int().min(1).max(142)).default([]),
     // 画像がないときの色。
     accent: z.string().default('#2a2927'),
+    // 番号の無い画像(Wix の CMS にだけある画像)の URL。
+    imageUrls: z.array(z.string()).default([]),
     // 外部の関連リンク(プレスリリース等)。詳細ページの末尾に出す。
     url: z.string().url().optional(),
+    // 動画(YouTube など)。
+    video: z.string().url().optional(),
     // トップに出すか。
     featured: z.boolean().default(true),
     // 表示順(小さいほど先頭)。
