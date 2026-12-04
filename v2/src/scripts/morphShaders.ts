@@ -5242,6 +5242,7 @@ void main(){
     float gq = grain(cq / 1.15, fq + 900) * 0.7 + grain(gl_FragCoord.xy / 1.3, fq + 1700) * 0.35;
     float lm = dot(m, vec3(0.3333));
     m += gq * (0.011 + 0.074 * smoothstep(0.02, 0.35, lm) * (1.0 - 0.4 * smoothstep(0.85, 1.0, lm))) * (1.0 - 0.45 * uCar.x);
+    if (uBokP.x > 0.5 && uBokP.w < 0.0) { float ta = 1.0 - texelFetch(uImg, ivec2(gl_FragCoord.xy), 0).a; float gb = grain(cq / 1.9, fq + 2300) * 0.75 + grain(cq / 3.1, fq + 2900) * 0.4; m += gb * (-uBokP.w) * 0.16 * smoothstep(0.0, 0.5, ta); } // ?blur=1(2026-12-04): 動きの尾の上にだけ、地より粗い粒
     if (uBokP.x > 0.5 && uBokP.w > 0.0) { float gb = grain(cq / 1.9, fq + 2300) * 0.75 + grain(cq / 3.1, fq + 2900) * 0.4; m += gb * uBokP.w * (0.012 + 0.15 * smoothstep(0.03, 0.55, lm) * (1.0 - 0.5 * smoothstep(0.9, 1.0, lm))); } // ?blur=1: ぼけた光の上の粗い粒(地の粒より粗く、明るい所ほど見える)
     // ごみ: コマごとに、ときどき小さな点
     vec2 cell = floor(cq / 48.0);
@@ -6057,13 +6058,13 @@ uniform ivec2 uSz;
 out vec4 o;
 void main(){
   ivec2 b = ivec2(gl_FragCoord.xy) * 4;
-  float s = 0.0, mx = 0.0;
+  float s = 0.0, mx = 0.0, mn = 1.0;
   for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
     float l = dot(texelFetch(uImg, min(b + ivec2(x, y), uSz - 1), 0).rgb, vec3(0.2126, 0.7152, 0.0722));
-    s += l; mx = max(mx, l);
+    s += l; mx = max(mx, l); mn = min(mn, l);
   }
   s /= 16.0;
-  o = vec4(mix(s, mx, 0.55), mx * max(0.0, 1.0 - s / max(mx, 1e-3)) * smoothstep(0.25, 0.7, mx), 0.0, 1.0); // g: 点の光(星のように まわりより ずっと明るい小さな所)。広い明るい面では 0
+  o = vec4(mix(s, mx, 0.55), mx * max(0.0, 1.0 - s / max(mx, 1e-3)) * smoothstep(0.25, 0.7, mx), mix(s, mn, 0.55), 1.0); // b(2026-12-04): 平均と最小の間(白い紙の版で、白い所を ぼかす時に使う。暗い細い線が 広がらないように) // g: 点の光(星のように まわりより ずっと明るい小さな所)。広い明るい面では 0
 }`;
 // 点の光だけを残す: 8つ隣のどれにも 点の光の候補が無い所(星のように離れた点)。線(隣にも候補が続く)は 玉にしない(線が玉の帯になって白く飽和した)
 export const BKI_FS = `#version 300 es
@@ -6076,7 +6077,7 @@ void main(){
   vec4 c = texelFetch(uLo0, p, 0);
   float nb = 0.0;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) if (x != 0 || y != 0) nb = max(nb, texelFetch(uLo0, clamp(p + ivec2(x, y), ivec2(0), uSz - 1), 0).g);
-  o = vec4(c.r, c.g * (1.0 - smoothstep(0.08, 0.3, nb)), 0.0, 1.0);
+  o = vec4(c.r, c.g * (1.0 - smoothstep(0.08, 0.3, nb)), c.b, 1.0);
 }`;
 export const BK_FS = `#version 300 es
 precision highp float;
@@ -6085,11 +6086,28 @@ uniform vec2 uLoSz;
 uniform vec4 uBk;  // ボケの半径(縮めた絵の画素)/ 明るい所の重み / 明るさの持ち上げ / 奥行きの割り振りを使う度合い
 uniform float uBkPt; // 点の光を 玉に広げる強さ(点の明るさを 玉の面積に配る。星が 縁のある光の玉になる)
 uniform vec4 uBkD; // 奥行きの割り振り(縦の位置で半径を変える): 上の端の倍率 / 下の端の倍率 / 真ん中の倍率 / 真ん中の幅
+uniform vec4 uBkM; // (2026-12-04 管の終わり)x = 明るい所だけ膨らむ ぼかし(1)か 前の ぼかし(0)/ y = 地の向き(0 = 白い紙の版: 画面の白を膨らませる、1 = 黒い地: 版の前の光を膨らませる)/ z = 明るい所の強さ H / w = 戻す時の露出 G
 out vec4 o;
+float bkE(float x){ return x * x * (1.0 + uBkM.z * x * x * x * x * x * x); } // 光の量(白ほど ずっと強い。灰色は弱いので、混ぜても膨らまない)
+float bkTm(float y){ return 1.0 - exp(-y * uBkM.w); }
 float prof(float y){ float e = smoothstep(uBkD.w, 0.42, abs(y - 0.5)); return mix(1.0, mix(uBkD.z, y > 0.5 ? uBkD.x : uBkD.y, e), uBk.w); }
 void main(){
   vec2 uv = gl_FragCoord.xy / uLoSz;
   float r = uBk.x * prof(uv.y);
+  if (uBkM.x > 0.5) { // 明るい所だけが膨らんで光る(暗い所は広がらない): 光の量に直して円の中を平均し、露出で戻す。白い紙の版では 画面の白(版の前の暗い所)を、黒い地では 光を膨らませる
+    float lodM = max(0.0, log2(max(r, 1.0) * 0.28)), jm = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    float aA = 0.0, aB = 0.0, wm = 0.0;
+    int nm = r < 0.75 ? 1 : 48;
+    for (int i = 0; i < 48; i++) {
+      if (i >= nm) break;
+      float fi = float(i) + 0.5, rho = nm == 1 ? 0.0 : sqrt(fi / 48.0), a = fi * 2.3999632 + jm;
+      vec3 v = textureLod(uLo, uv + vec2(cos(a), sin(a)) * rho * r / uLoSz, lodM).rgb;
+      float rim = 1.0 + 0.6 * smoothstep(0.75, 1.0, rho);
+      aA += bkE(1.0 - v.b) * rim; aB += bkE(v.r) * rim; wm += rim;
+    }
+    o = vec4(vec3(mix(1.0 - bkTm(aA / wm), bkTm(aB / wm), uBkM.y)), 1.0);
+    return;
+  }
   if (r < 0.75) { o = vec4(vec3(texture(uLo, uv).r * uBk.z), 1.0); return; }
   float lodP = max(0.0, log2(r * 0.2)), accP = 0.0;
   float lod = max(0.0, log2(r * 0.28));
@@ -6117,14 +6135,61 @@ uniform vec2 uRes;
 uniform vec4 uBc;  // 混ぜる度合い / 直前のボケの割合 / 色ずれ / 真ん中で鮮明な絵を残す割合
 uniform vec4 uBkD;
 uniform float uBkW; // 奥行きの割り振りを使う度合い
+uniform sampler2D uTr; // (2026-12-04)動きの尾: r = 明るい所の残り(前のコマから少しずつ薄れる)/ g = いまのコマの明るい所
+uniform vec4 uTrP;     // 尾の強さ(0 なら 足さない)/ 尾の縁の色ずれ / 形の明るさが この下なら 尾を全部見せる / この上なら 尾を見せない(尾は形の下の層)
 out vec4 o;
 void main(){
   vec2 uv = gl_FragCoord.xy / uRes;
   vec3 s = texelFetch(uImg, ivec2(gl_FragCoord.xy), 0).rgb;
+  float ta = 0.0; vec3 tr = vec3(0.0);
+  if (uTrP.x > 0.0) { // 尾は 形の後ろ(下の層): 形の明るい所には足さない。縁にだけ わずかな色ずれ(虹のにじみ)
+    vec2 cd = (uv - 0.5) * uTrP.y;
+    vec2 t0 = texture(uTr, uv + cd).rg, t1 = texture(uTr, uv).rg, t2 = texture(uTr, uv - cd).rg;
+    tr = max(vec3(t0.x - t0.y, t1.x - t1.y, t2.x - t2.y), 0.0) * uTrP.x * (1.0 - smoothstep(uTrP.z, uTrP.w, dot(s, vec3(0.3333))));
+    ta = clamp(dot(tr, vec3(0.3333)) * 3.0, 0.0, 1.0);
+  }
   vec2 ca = (uv - 0.5) * uBc.z;
   vec3 b = vec3(texture(uBkT, uv + ca).r, texture(uBkT, uv).r, texture(uBkT, uv - ca).r);
   if (uBc.y > 0.0) b = mix(b, vec3(texture(uBkH, uv + ca).r, texture(uBkH, uv).r, texture(uBkH, uv - ca).r), uBc.y);
   float e = smoothstep(uBkD.w, 0.42, abs(uv.y - 0.5));
   float a = uBc.x * (1.0 - uBc.w * uBkW * (1.0 - e));
-  o = vec4(mix(s, b, a), 1.0);
+  o = vec4(mix(s, b, a) + tr, 1.0 - ta); // a: 尾の印(仕上げで、尾の上にだけ粗い粒を乗せる)
+}`;
+// (2026-12-04)動きの尾: 縮めた絵の明るい所を、前のコマの尾(少し広げて薄めた物)と比べて 明るいほうを残す。止まっている所は いまの絵と同じなので 尾にならない(合わせる時に いまの明るい所を引く)
+export const BKT_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uLo0; // 縮めた絵(r = 平均と最大の間)
+uniform sampler2D uTp;  // 前のコマの尾
+uniform ivec2 uSz;
+uniform vec4 uTk;       // 残す割合(このコマの分)/ 明るい所とみなす下の端 / 上の端 / 前の尾を捨てるか
+uniform vec4 uTm;       // (案 b)x = 渦の回る向きに沿って ぼかすか / y・z = 視点の振り(yaw・pitch)/ w = 尾の長さ(秒 × 時刻の進む速さ)。案 a では y = 前の尾を広げる割合
+uniform vec4 uTg;       // (案 b)銀河の中心(縮めた絵の画素。y は上から)/ 画面の大きさの物差し Sc / 縮めた絵の高さ
+out vec4 o;
+vec3 tRf(vec3 q){ float cy = cos(uTm.y), sy = sin(uTm.y), cp = cos(uTm.z), sp = sin(uTm.z); q = vec3(cy * q.x + sy * q.z, q.y, -sy * q.x + cy * q.z); return vec3(q.x, cp * q.y - sp * q.z, sp * q.y + cp * q.z); }
+vec3 tRi(vec3 q){ float cy = cos(uTm.y), sy = sin(uTm.y), cp = cos(uTm.z), sp = sin(uTm.z); q = vec3(q.x, cp * q.y + sp * q.z, -sp * q.y + cp * q.z); return vec3(cy * q.x - sy * q.z, q.y, sy * q.x + cy * q.z); }
+float tH(float v){ return smoothstep(uTk.y, uTk.z, v) * v; }
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float v = texelFetch(uLo0, p, 0).r;
+  float h = tH(v);
+  if (uTm.x > 0.5) { // 案 b: 画素ごとに、上か下の円盤の面に戻して 回る向き(内側ほど速い)を求め、その後ろへ 明るい所を引きのばす(前のコマは使わない)
+    vec2 sp = vec2(gl_FragCoord.x, uTg.w - gl_FragCoord.y);
+    vec3 d = vec3((sp.x - uTg.x) / uTg.z, -(sp.y - uTg.y) / uTg.z, 1.0);
+    float yy = sp.y < uTg.y ? 1.0 : -1.0;
+    vec3 rd = tRi(d), re = tRi(vec3(0.0, 0.0, 1.9));
+    float lam = (yy + re.y) / rd.y;
+    vec3 q = lam * rd - re;
+    float ra = length(q.xz), T = h;
+    if (lam > 0.0 && ra < 2.4) {
+      vec3 V = lam * d, Vv = tRf((0.46 / (0.26 + ra) + 0.07) * vec3(-q.z, 0.0, q.x));
+      vec2 sv = uTg.z * vec2(Vv.x * V.z - V.x * Vv.z, -(Vv.y * V.z - V.y * Vv.z)) / (V.z * V.z);
+      vec2 gv = vec2(sv.x, -sv.y) * uTm.w;
+      for (int k = 1; k < 16; k++) { float f = float(k) / 15.0; T = max(T, tH(texture(uLo0, (gl_FragCoord.xy - gv * f) / vec2(uSz)).r) * exp(-2.5 * f)); }
+    }
+    o = vec4(T, h, 0.0, 1.0);
+    return;
+  }
+  vec2 uv = gl_FragCoord.xy / vec2(uSz), px = 1.0 / vec2(uSz);
+  float tp = mix(texture(uTp, uv).r, (texture(uTp, uv + vec2(px.x, 0.0)).r + texture(uTp, uv - vec2(px.x, 0.0)).r + texture(uTp, uv + vec2(0.0, px.y)).r + texture(uTp, uv - vec2(0.0, px.y)).r) * 0.25, uTm.y); // 前の尾を 少し広げる割合(0 なら 広げない: 尾が 動いた向きの筋のまま残る)
+  o = vec4(max(max(tp * uTk.x - 0.004, 0.0) * (1.0 - uTk.w), h), h, 0.0, 1.0);
 }`;
