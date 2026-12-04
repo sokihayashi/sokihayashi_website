@@ -13,8 +13,9 @@ export const person = {
   nameEn: 'Soki Hayashi',
   // 検索でよく打たれる表記ゆれ。JSON-LD の alternateName と llms.txt に入れる。
   alternateNames: ['林宋其', 'はやし そうき', 'Hayashi Soki'],
-  jobTitle: ['デザイナー', 'フォトグラファー', '映像ディレクター'],
-  jobTitleEn: 'Designer / Photographer / Video Director',
+  // 本人の言う肩書き。いまの Wix の Velo(src/pages/masterPage.js)の Person とそろえてある。
+  jobTitle: ['デザイナー', 'クリエイティブディレクター'],
+  jobTitleEn: 'Designer / Creative Director',
   // 何をする人か(1行)。メタディスクリプションの既定値と llms.txt の要約に使う。
   oneLineJa:
     '東京を拠点に、ブランディング、グラフィック、写真、映像、3D、UI/UX、立体までを一人で横断するデザイナー。',
