@@ -1466,13 +1466,14 @@ export function mountMorph(root: HTMLElement) {
   const bkE = (x: number) => { const v = Math.min(1, Math.max(0, x)); return v * v * (3 - 2 * v); };
   // (2026-12-04 ?blur=1 の既定)管 → 銀河: 61.0秒から 0.5秒で ピンぼけ。白い紙の間は 画面の白が膨らみ(黒い管は細る)、61.06〜61.26秒で 黒かった管が 白い光に替わり、61.22〜61.44秒で 紙が沈んで、膨らんで光る管だけが残る。
   //   61.5秒で 銀河へ。直前のボケが 0.2秒残り、0.5秒で 銀河にピントが合う(62.0秒で くっきり。つなぎ全体 1.0秒)。銀河の中は くっきり+動きの尾。尾は 61.5〜62.0秒で出て、71.6〜72.0秒で消える。
-  //   銀河 → 網: 71.6秒から 0.4秒で くっきりの銀河が ぼける(はじめが速い)。72.0秒から先は 前の版と同じ
-  const bkAtN = (t: number) => {
+  //   銀河 → 網: 71.6秒から 0.4秒で くっきりの銀河が ぼける。72.0秒から先は 前の版と同じ式(切り替わりのコマで 直前のボケを取っておく所だけ 1コマ早めた)
+  const bkAtN = (t0: number) => {
+    const t = t0 + 1e-3; // 時刻の値は 61.49999… のように 境目の手前に出ることがあり、絵は もう銀河なのに 管の式が掛かった(前の版と同じ扱いの ?gal=dof には入れない)
     const r = { D: 0, pw: 0, a: 0, hd: 0, gr: 0, k1: 0, k2: 0, on: false, km: 0, pol: 0, tl: 0 };
     if (t >= 61.0 && t < 61.5) { const u = (t - 61.0) / 0.5; r.D = 1 - (1 - u) * (1 - u); r.a = bkE(u / 0.3); r.gr = bkE(u); r.km = 1; r.k2 = bkE((t - 61.06) / 0.14); r.pol = bkE((t - 61.12) / 0.14); r.k1 = bkE((t - 61.22) / 0.22); } // 光(黒かった管)を先に灯し(白い紙の中で白く)、そのあと紙を沈める: 灰色の一面を通らない
     else if (t >= 61.5 && t < 62.0) { const u = (t - 61.5) / 0.5; r.D = 1 - bkE(u); r.a = 1 - bkE((u - 0.25) / 0.75); r.hd = 1 - bkE(u / 0.4); r.gr = 1 - bkE(u); r.k1 = r.k2 = 1; r.tl = bkE(u); }
     else if (t >= 62.0 && t < 71.6) { r.tl = 1; r.k1 = r.k2 = 1; }
-    else if (t >= 71.6 && t < 72.0) { const u = (t - 71.6) / 0.4; r.D = 1 - (1 - u) * (1 - u); r.a = bkE(u / 0.3); r.gr = bkE(u); r.k1 = r.k2 = 1; r.tl = 1 - bkE(u); }
+    else if (t >= 71.6 && t < 72.0) { const u = (t - 71.6) / 0.4; r.D = u; r.a = bkE(u); r.gr = bkE(u); r.k1 = r.k2 = 1; r.tl = 1 - bkE(u); } // くっきりの銀河から ぼかすので、0.4秒かけて ゆっくり(はじめに速くすると 1コマで明るさが 0.3 跳んだ)
     else if (t >= 72.0 && t < 72.8) { const u = (t - 72.0) / 0.8; r.D = 1 - bkE(u); r.a = 1 - bkE((u - 0.6) / 0.4); r.hd = 1 - bkE(u / 0.3); r.gr = 1 - bkE(u); r.k1 = 1 - bkE((t - 72.04) / 0.4); r.k2 = 1 - bkE((t - 72.1) / 0.4); }
     r.on = r.a > 0 || r.tl > 0;
     return r;
@@ -1515,12 +1516,13 @@ export function mountMorph(root: HTMLElement) {
       gl!.bindTexture(gl!.TEXTURE_2D, null);
     }
     // 切り替わりのコマ: 直前のコマのボケを取っておき、次の場面のボケへ溶かす(時刻を飛ばした時は 取っておかない)
-    for (const cut of [61.5, 72.0]) if (last >= cut - 0.3 && last < cut && t >= cut) {
+    const eps = BLUR_DOF ? 0 : 1e-3; // ?blur=1 の既定: 境目の手前の値(61.49999…)でも、切り替わりのコマとして直前のボケを取っておく(前の版では 1コマ遅れ、切り替わりのコマが暗く沈んだ)
+    for (const cut of [61.5, 72.0]) if (last >= cut - 0.3 && last < cut - eps && t >= cut - eps) {
       gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, B.fbo[1]); gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, B.fbo[2]);
       gl!.blitFramebuffer(0, 0, lw, lh, 0, 0, lw, lh, gl!.COLOR_BUFFER_BIT, gl!.NEAREST);
       B.holdOk = true; B.holdCut = cut;
     }
-    if (B.holdOk && (t < B.holdCut || t > B.holdCut + 0.6)) B.holdOk = false;
+    if (B.holdOk && (t < B.holdCut - eps || t > B.holdCut + 0.6)) B.holdOk = false;
     const hd = B.holdOk ? r.hd : 0;
     // 1) 縮める
     gl!.activeTexture(gl!.TEXTURE2); gl!.bindTexture(gl!.TEXTURE_2D, keepTex);
