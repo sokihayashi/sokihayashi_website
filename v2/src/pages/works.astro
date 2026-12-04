@@ -13,7 +13,14 @@ const usedDomains = (Object.keys(DOMAINS) as (keyof typeof DOMAINS)[]).filter((k
 );
 ---
 
-<Base title="Works — Soki Hayashi" description="Soki Hayashi(林 宋其)の制作実績。">
+<Base
+  title="Works | 林 宋其 Soki Hayashi — 制作実績"
+  description="デザイナー 林 宋其(Soki Hayashi)の制作実績。ブランディング、グラフィック、写真、映像、3D、UI/UX、立体の仕事。"
+  kind="works"
+  crumbs={[['Works', '/works/']]}
+  items={works.map((w) => ({ title: w.data.title, path: `/works/${w.id}/` }))}
+  srH1="Works"
+>
   <!-- 枠の文法(黒地に紙色の細い線)。分類はドロップダウン(本人: 分類は必要、ドロップダウンでよい / 立場と並び替えは要らない) -->
   <section class="page-fr" data-frames>
     <div class="fr" data-list>

@@ -1,18 +1,58 @@
 ---
 import '../styles/global.css';
 import { ClientRouter } from 'astro:transitions';
+import { pageGraph, person, studio } from '../data/seo/facts.mjs';
 
+// SEO / LLMO(2026-12-04): 事実は src/data/seo/facts.mjs が正本。ここでは組み立てて head に出すだけ。
 interface Props {
   title?: string;
   description?: string;
+  /** JSON-LD の種類: home / profile / works / work / contact / page */
+  kind?: 'home' | 'profile' | 'works' | 'work' | 'contact' | 'page';
+  /** パンくず [名前, パス] の並び(先頭の Home は自動) */
+  crumbs?: [string, string][];
+  /** kind=work のときの作品 */
+  work?: { title: string; summary?: string; client?: string; year?: number; image?: string; genre?: string[] };
+  /** kind=works のときの一覧 [{ title, path }] */
+  items?: { title: string; path: string }[];
+  /** 共有用の画像(パス)。無ければ og.jpg */
+  image?: string;
+  /** 見た目には出さない h1(見出しの無いページ用。検索と読み上げのため) */
+  srH1?: string;
+  noindex?: boolean;
 }
 
 const {
-  title = 'Soki Hayashi — Designer',
-  description = 'ブランディング、グラフィック、写真、映像、3D、UI/UXを横断するデザイナー、林 宋其(Soki Hayashi)のポートフォリオ。',
+  title = `${person.nameJa} Soki Hayashi | デザイナー — ${studio.name}`,
+  description = `${person.nameJa}(Soki Hayashi)のポートフォリオ。${person.oneLineJa}`,
+  kind = 'page',
+  crumbs = [],
+  work,
+  items = [],
+  image,
+  srH1,
+  noindex: noindexProp = false,
 } = Astro.props;
 
 const canonical = new URL(Astro.url.pathname, Astro.site).href;
+const baseForUrl = import.meta.env.BASE_URL.replace(/\/$/, '');
+const origin = new URL(`${baseForUrl}/`, Astro.site).href.replace(/\/$/, '');
+const abs = (p: string) => new URL(`${baseForUrl}${p}`, Astro.site).href;
+// 本番のドメインでビルドした時だけ検索に出す。確認用(GitHub Pages)と試作(/lab/)は出さない。
+const isProd = /(^|\.)soki-hayashi\.com$/.test(new URL(Astro.site ?? 'http://x').hostname);
+const isLab = Astro.url.pathname.replace(baseForUrl, '').startsWith('/lab');
+const noindex = noindexProp || !isProd || isLab;
+const ogImage = image ? new URL(image, Astro.site).href : abs('/og.jpg');
+const ld = pageGraph({
+  origin,
+  url: canonical,
+  title,
+  description,
+  kind,
+  crumbs: crumbs.length ? [['Home', `${origin}/`], ...crumbs.map(([n, p]) => [n, abs(p)] as [string, string])] : [],
+  work: work ? { ...work, image: work.image ? new URL(work.image, Astro.site).href : undefined } : undefined,
+  items: items.map((i) => ({ title: i.title, url: abs(i.path) })),
+});
 
 // base を考慮したリンク生成 + 現在地判定
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -23,14 +63,6 @@ const nav = [
   { href: '/contact', label: 'Contact' },
 ];
 
-const personLd = {
-  '@context': 'https://schema.org',
-  '@type': 'Person',
-  name: 'Soki Hayashi',
-  alternateName: '林 宋其',
-  jobTitle: 'Designer',
-  url: Astro.site?.href,
-};
 ---
 
 <!doctype html>
@@ -42,16 +74,24 @@ const personLd = {
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
+    {noindex && <meta name="robots" content="noindex, nofollow" />}
+    <meta name="author" content={`${person.nameJa} (${person.nameEn})`} />
+    <meta name="theme-color" content="#000000" />
 
-    <meta property="og:type" content="website" />
+    <meta property="og:type" content={kind === 'work' ? 'article' : kind === 'profile' ? 'profile' : 'website'} />
+    <meta property="og:site_name" content={studio.name} />
+    <meta property="og:locale" content="ja_JP" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta property="og:image" content={new URL(`${base}/og.jpg`, Astro.site).href} />
-    <meta name="twitter:image" content={new URL(`${base}/og.jpg`, Astro.site).href} />
+    <meta name="twitter:site" content="@woodwood_s" />
+    <meta name="twitter:image" content={ogImage} />
 
-    <script type="application/ld+json" set:html={JSON.stringify(personLd)} />
+    <link rel="alternate" type="text/plain" title="llms.txt" href={abs('/llms.txt')} />
+    <link rel="sitemap" type="application/xml" href={abs('/sitemap.xml')} />
+    <script type="application/ld+json" set:html={JSON.stringify(ld)} />
 
     <!-- ページ間をリロードなしで滑らかに繋ぐ -->
     <ClientRouter />
@@ -85,6 +125,7 @@ const personLd = {
     </header>
 
     <main transition:animate="fade">
+      {srH1 && <h1 class="sr-only">{srH1}</h1>}
       <slot />
     </main>
 

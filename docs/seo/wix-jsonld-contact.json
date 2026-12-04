@@ -1,0 +1,157 @@
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://www.soki-hayashi.com/#website",
+      "url": "https://www.soki-hayashi.com/",
+      "name": "Soki Hayashi Designworks",
+      "alternateName": [
+        "林 宋其 | Soki Hayashi"
+      ],
+      "inLanguage": "ja",
+      "publisher": {
+        "@id": "https://www.soki-hayashi.com/#person"
+      }
+    },
+    {
+      "@type": "Person",
+      "@id": "https://www.soki-hayashi.com/#person",
+      "name": "林 宋其",
+      "alternateName": [
+        "Soki Hayashi",
+        "林宋其",
+        "はやし そうき",
+        "Hayashi Soki"
+      ],
+      "jobTitle": "デザイナー / フォトグラファー / 映像ディレクター",
+      "description": "東京を拠点に、ブランディング、グラフィック、写真、映像、3D、UI/UX、立体までを一人で横断するデザイナー。",
+      "url": "https://www.soki-hayashi.com/",
+      "email": "mailto:soki.haya@gmail.com",
+      "homeLocation": {
+        "@type": "Place",
+        "address": {
+          "@type": "PostalAddress",
+          "addressLocality": "Tokyo",
+          "addressCountry": "JP"
+        }
+      },
+      "alumniOf": {
+        "@type": "CollegeOrUniversity",
+        "name": "東京藝術大学",
+        "alternateName": "Tokyo University of the Arts",
+        "url": "https://www.geidai.ac.jp/"
+      },
+      "affiliation": [
+        {
+          "@type": "Organization",
+          "name": "赫赫"
+        },
+        {
+          "@type": "Organization",
+          "name": "アートゥーン!/Artoone!",
+          "url": "https://www.youtube.com/@ArtooneCH"
+        }
+      ],
+      "knowsAbout": [
+        "ブランディング",
+        "ロゴデザイン",
+        "グラフィックデザイン",
+        "アートディレクション",
+        "写真",
+        "映像制作",
+        "ミュージックビデオ",
+        "ドローン撮影",
+        "3DCG",
+        "UI/UXデザイン",
+        "Webデザイン",
+        "パッケージデザイン",
+        "ブックデザイン",
+        "立体造形",
+        "VJ",
+        "Branding",
+        "Graphic design",
+        "Photography",
+        "Filmmaking",
+        "3D",
+        "UI/UX design",
+        "Creative coding"
+      ],
+      "sameAs": [
+        "https://www.instagram.com/soki_hayashi/",
+        "https://x.com/woodwood_s"
+      ],
+      "worksFor": {
+        "@id": "https://www.soki-hayashi.com/#studio"
+      }
+    },
+    {
+      "@type": "ProfessionalService",
+      "@id": "https://www.soki-hayashi.com/#studio",
+      "name": "Soki Hayashi Designworks",
+      "alternateName": "Hayashi Design Works",
+      "url": "https://www.soki-hayashi.com/",
+      "founder": {
+        "@id": "https://www.soki-hayashi.com/#person"
+      },
+      "email": "soki.haya@gmail.com",
+      "address": {
+        "@type": "PostalAddress",
+        "addressLocality": "Tokyo",
+        "addressCountry": "JP"
+      },
+      "areaServed": "JP",
+      "knowsAbout": [
+        "ブランディング",
+        "ロゴデザイン",
+        "グラフィックデザイン",
+        "写真撮影",
+        "ドローン撮影",
+        "映像制作",
+        "ブックデザイン",
+        "パッケージデザイン",
+        "UI/UXデザイン",
+        "3D",
+        "VJ"
+      ],
+      "sameAs": [
+        "https://www.instagram.com/soki_hayashi/",
+        "https://x.com/woodwood_s"
+      ]
+    },
+    {
+      "@type": "ContactPage",
+      "@id": "https://www.soki-hayashi.com/blank-3#webpage",
+      "url": "https://www.soki-hayashi.com/blank-3",
+      "name": "Contact",
+      "inLanguage": "ja",
+      "isPartOf": {
+        "@id": "https://www.soki-hayashi.com/#website"
+      },
+      "about": {
+        "@id": "https://www.soki-hayashi.com/#person"
+      },
+      "breadcrumb": {
+        "@id": "https://www.soki-hayashi.com/blank-3#breadcrumb"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Home",
+          "item": "https://www.soki-hayashi.com/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Contact",
+          "item": "https://www.soki-hayashi.com/blank-3"
+        }
+      ],
+      "@id": "https://www.soki-hayashi.com/blank-3#breadcrumb"
+    }
+  ]
+}
