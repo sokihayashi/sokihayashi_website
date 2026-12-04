@@ -1,5 +1,7 @@
 # SEO / LLMO の仕組み(2026-12-04)
 
+関連: `web-knowhow-from-syg.md`(syg.co.jp の改修で得たノウハウ。AI ごとの読み方・検証の手順・和文ラベルの字詰め)、和文ラベルの字詰めツール `v2/tools/jp-optical-kern.js`。
+
 いまの Wix と、次の新サイト(v2、Astro + Cloudflare Pages)で同じ事実を使う。
 
 ## 正本は1か所
