@@ -42,16 +42,16 @@ export const person = {
   ],
   // 本人のアカウント・本人のプロフィール頁。sameAs に入れる。
   sameAs: ['https://www.instagram.com/soki_hayashi/', 'https://x.com/woodwood_s', 'https://www.lancers.jp/profile/Soki_Hayashi'],
-  // 受賞(2026-12-04 に主催者の記録で確認)。ニューホープ賞は本人の判断で、広く使われている「2023」に揃える(主催者の回は2022年度、受賞の報告は2023年3月)。
+  // 受賞(2026-12-04 に主催者の記録で確認)。表記はネット上で広く使われている書き方に揃える(本人の方針: 表記のブレで信用を落とさない)。ニューホープ賞は主催者の回では2022年度だが、藝大・台東区・赫赫・ウィキペディアの「2023」に合わせる。
   awards: [
     {
-      name: 'GOOD DESIGN NEW HOPE AWARD 2023 入選(主催者の表記は2022年度。e-lamp.、共同受賞)',
-      nameEn: 'GOOD DESIGN NEW HOPE AWARD 2023, Honorable Mention (FY2022 edition; e-lamp., team)',
+      name: 'GOOD DESIGN NEW HOPE AWARD 2023 入選',
+      nameEn: 'GOOD DESIGN NEW HOPE AWARD 2023, Honorable Mention',
       year: '2023',
       source: 'https://newhope.g-mark.org/award/22NHA040011.html',
     },
     {
-      name: '令和5年度 台東区長奨励賞(卒業制作「スマホ依存症向け、ちょっとした勇猛な選択肢」)',
+      name: '令和5年度 台東区長奨励賞',
       nameEn: 'Taito City Mayor\'s Encouragement Award, FY2023 (graduation work)',
       year: '2023',
       source: 'https://www.city.taito.lg.jp/virtualmuseum/incen/incen_04/incen0403/sumaho.html',
