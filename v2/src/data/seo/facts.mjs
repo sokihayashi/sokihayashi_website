@@ -42,12 +42,12 @@ export const person = {
   ],
   // 本人のアカウント・本人のプロフィール頁。sameAs に入れる。
   sameAs: ['https://www.instagram.com/soki_hayashi/', 'https://x.com/woodwood_s', 'https://www.lancers.jp/profile/Soki_Hayashi'],
-  // 受賞(2026-12-04 に主催者の記録で確認)。名称と年度は主催者の表記に合わせる。
+  // 受賞(2026-12-04 に主催者の記録で確認)。ニューホープ賞は本人の判断で、広く使われている「2023」に揃える(主催者の回は2022年度、受賞の報告は2023年3月)。
   awards: [
     {
-      name: '2022年度グッドデザイン・ニューホープ賞 入選(e-lamp.、共同受賞)',
-      nameEn: 'GOOD DESIGN NEW HOPE AWARD 2022, Honorable Mention (e-lamp., team)',
-      year: '2022',
+      name: 'GOOD DESIGN NEW HOPE AWARD 2023 入選(主催者の表記は2022年度。e-lamp.、共同受賞)',
+      nameEn: 'GOOD DESIGN NEW HOPE AWARD 2023, Honorable Mention (FY2022 edition; e-lamp., team)',
+      year: '2023',
       source: 'https://newhope.g-mark.org/award/22NHA040011.html',
     },
     {
