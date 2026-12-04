@@ -6193,3 +6193,44 @@ void main(){
   float tp = mix(texture(uTp, uv).r, (texture(uTp, uv + vec2(px.x, 0.0)).r + texture(uTp, uv - vec2(px.x, 0.0)).r + texture(uTp, uv + vec2(0.0, px.y)).r + texture(uTp, uv - vec2(0.0, px.y)).r) * 0.25, uTm.y); // 前の尾を 少し広げる割合(0 なら 広げない: 尾が 動いた向きの筋のまま残る)
   o = vec4(max(max(tp * uTk.x - 0.004, 0.0) * (1.0 - uTk.w), h), h, 0.0, 1.0);
 }`;
+// (2026-12-04 試作 ?sp=1 / ?sp=2)銀河の光の尾(参照: Spotify 2026 Wrapped の光の筋)。形(銀河)の後ろに、明るい塊が動いた跡を 彗星の形の帯で引く。
+// 帯は JS が 粒の通った道(展開の時刻で さかのぼった位置)から組む。a = 頭の丸みの 前への距離(半幅を 1)/ v = 帯を横切る位置(-1〜1)/ u = 頭 0 → 尾の先 1 / w = 強さ
+export const SP_VS = `#version 300 es
+layout(location = 0) in vec2 aP;
+layout(location = 1) in vec4 aA;
+out vec4 vA;
+void main(){ vA = aA; gl_Position = vec4(aP, 0.0, 1.0); }`;
+export const SP_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uImg; // 仕上げの前の絵(形)。形の明るい所では 尾を見せない(尾は 形の後ろの層)
+uniform vec4 uSp;       // x = 1 虹 / 2 明るさの段、y・z = 形の明るさが y より下なら尾を全部、z より上なら見せない、w = 粒の時刻
+uniform vec2 uSpG;      // 粒の大きさ(画素)/ 粒の強さ
+in vec4 vA;
+out vec4 o;
+float spH(vec2 p){ p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+vec3 spRain(float x){ // 芯から外へ: 白青(細い)→ 水色 → 緑 → 橙・赤(広い にじみ)。参照の 尾を横切る線で測った色。水色・緑・赤を ほぼ同じ幅に
+  vec3 c0 = vec3(0.88, 0.96, 1.0), c1 = vec3(152.0, 224.0, 255.0) / 255.0, c2 = vec3(57.0, 174.0, 190.0) / 255.0, c3 = vec3(72.0, 180.0, 112.0) / 255.0, c4 = vec3(154.0, 94.0, 81.0) / 255.0;
+  if (x < 0.10) return mix(c0, c1, smoothstep(0.0, 0.10, x));
+  if (x < 0.30) return mix(c1, c2, smoothstep(0.10, 0.26, x));
+  if (x < 0.48) return mix(c2, c3, smoothstep(0.30, 0.40, x));
+  return mix(c3, c4, smoothstep(0.48, 0.60, x));
+}
+float spMono(float x){ // 同じ段の幅で、明るさだけ: 白 → 明るい灰 → 中の灰 → 暗い灰(にじみ)
+  if (x < 0.10) return mix(1.0, 0.86, smoothstep(0.0, 0.10, x));
+  if (x < 0.30) return mix(0.86, 0.66, smoothstep(0.10, 0.26, x));
+  if (x < 0.48) return mix(0.66, 0.46, smoothstep(0.30, 0.40, x));
+  return mix(0.46, 0.28, smoothstep(0.48, 0.60, x));
+}
+void main(){
+  float s = abs(vA.y);
+  if (s >= 1.0) discard;
+  float u = clamp(vA.z, 0.0, 1.0);
+  float x = min(1.0, s + 0.45 * pow(u, 1.2)); // 尾の先ほど 芯が細り、外の帯(赤)だけが残る
+  float A = pow(1.0 - u, 0.9) * smoothstep(0.0, 0.2, u) * vA.w; // 太い側も 切り口を作らず やわらかく開く。細い側は 地へ消える
+  A *= 1.0 - smoothstep(0.62, 1.0, x); // 外の橙・赤は 幅の広い にじみとして 地(黒)へ溶ける(輪郭の線にしない)
+  vec3 c = uSp.x > 1.5 ? vec3(spMono(x)) : spRain(x);
+  vec3 g = texelFetch(uImg, ivec2(gl_FragCoord.xy), 0).rgb;
+  float m = 1.0 - smoothstep(uSp.y, uSp.z, dot(g, vec3(0.299, 0.587, 0.114)));
+  float n = spH(floor(gl_FragCoord.xy / uSpG.x) + floor(uSp.w * 24.0) * vec2(17.0, 31.0));
+  o = vec4(c * A * m * (1.0 + uSpG.y * (2.0 * n - 1.0)), 1.0);
+}`;

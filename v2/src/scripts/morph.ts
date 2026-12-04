@@ -24,7 +24,7 @@ import type { TypeForm } from './typeForm';
 
 import {
   M, SEG, NV, NU, TILES, HOLD, RAMP, SPREAD, STATE_LEN, ACOLS, AROWS, CELL, NAMES,
-  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS, BKT_FS,
+  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS, BKT_FS, SP_VS, SP_FS,
 } from './morphShaders';
 
 export function mountMorph(root: HTMLElement) {
@@ -133,6 +133,25 @@ export function mountMorph(root: HTMLElement) {
     H: 10, G: 1.2, tau: 0.6, th0: 0.3, th1: 0.8, tk: 0.8, tca: 0.004, tg: 1.0, m0: 0.1, m1: 0.6, dir: vsQs.get('tr') === 'dir' ? 1 : 0, L: 0.5, sp: 0.08 };
   const puBokP = gl.getUniformLocation(post, 'uBokP');
   let bkT = -1;
+  // ---- ?sp=1(虹)/ ?sp=2(明るさの段)の試し(2026-12-04。本人「まず1場面で、虹の帯をそのまま入れる版と、モノクロに置き換えた版を作って並べる」):
+  // 銀河(62〜72秒)だけ、明るい塊(渦の腕に寄り集まった粒)が動いた跡に、彗星の形の光の尾を引く(参照: Spotify 2026 Wrapped)。
+  // 形・動き・時間・つなぎは 既定のまま。仕上げの後に、形の暗い所にだけ 尾を足す(形そのものは ぼかさない・色を付けない)。既定では プログラムも面も作らない
+  const SPQ = vsQs.get('sp');
+  const SP = root.dataset.set === '3d' && (SPQ === '1' || SPQ === '2') ? (SPQ === '1' ? 1 : 2) : 0;
+  const spProg = SP ? build(SP_VS, SP_FS) : null;
+  const spU = spProg ? { sp: gl.getUniformLocation(spProg, 'uSp'), g: gl.getUniformLocation(spProg, 'uSpG') } : null;
+  if (spProg) { gl.useProgram(spProg); gl.uniform1i(gl.getUniformLocation(spProg, 'uImg'), 2); gl.useProgram(post); }
+  const spVao = spProg ? gl.createVertexArray() : null, spBuf = spProg ? gl.createBuffer() : null;
+  if (spVao && spBuf) {
+    gl.bindVertexArray(spVao); gl.bindBuffer(gl.ARRAY_BUFFER, spBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 8);
+    gl.bindVertexArray(null);
+  }
+  // 確認用(window.__morph.sp): n = 候補の粒の数 / tau = 尾の長さ(いまの速さ × 秒)/ lmax = 尾の長さの上限(画面の高さに対する割合)/ hw = 頭の半幅(銀河の物差しに対する割合)/ ar = 長さ ÷ 半幅 の下限 / tp = 尾の先での細り(1 で尖る)/ gn = 粒の強さ /
+  //   am0・am1 = 腕の濃さ(粒が寄り集まる度合い)が am0 より下なら尾を出さず、am1 で全部 / k = 強さ / m0・m1 = 形の明るさで尾を隠す下と上の端 / gr = 粒の大きさ(画素)/ r0・r1 = 尾を出す粒の半径の範囲 / M = 帯の節の数 / mx = 重ね方(1 = 明るいほうを取る: 形の白は そのまま残る / 0 = 足す)
+  const SPP = { n: 40, tau: 3.0, lmax: 0.32, hw: 0.05, ar: 12, tp: 0.85, am0: 0.45, am1: 0.85, k: 1.0, m0: 0.35, m1: 0.8, gr: 1, gn: 0.06, r0: 0.3, r1: 1.0, M: 14, mx: 1, dbg: 0 };
+  const spLast = { n: 0, on: 0, vis: 0, ax: [] as number[][], hd: [] as number[][] }; // ax・hd は確認用(hd は sp.dbg = 1 の時だけ: 候補の粒の頭の位置と腕の濃さ) // 直前のコマ: 引いた尾の数 / 強さ 0.3 を超え、頭が画面の中にある尾の数 / 場面の入りと出の度合い
   const pu = { beat: gl.getUniformLocation(post, 'uBeat'), dark: gl.getUniformLocation(post, 'uDark'), glare: gl.getUniformLocation(post, 'uGlare'), cine: gl.getUniformLocation(post, 'uCine'), sunG: gl.getUniformLocation(post, 'uSunG'), droste: gl.getUniformLocation(post, 'uDroste'), inv: gl.getUniformLocation(post, 'uInv'), boost: gl.getUniformLocation(post, 'uBoost'), dpr: gl.getUniformLocation(post, 'uDpr'), grade: gl.getUniformLocation(post, 'uGrade'), analog: gl.getUniformLocation(post, 'uAnalog'), time: gl.getUniformLocation(post, 'uTime'), res: gl.getUniformLocation(post, 'uRes'), lpn: gl.getUniformLocation(post, 'uLPn'), car: gl.getUniformLocation(post, 'uCar'), carL: gl.getUniformLocation(post, 'uCarL'), carW: gl.getUniformLocation(post, 'uCarW') };
   const fl = { view: gl.getUniformLocation(floor, 'uView'), light: gl.getUniformLocation(floor, 'uLight'), solid: gl.getUniformLocation(floor, 'uSolid') };
   gl.useProgram(fade);
@@ -2658,6 +2677,92 @@ export function mountMorph(root: HTMLElement) {
   let swingY = 0;
   let lightX = 0; // 光と視点(指を、ゆっくり追う)
   let lightY = 0;
+  // ?sp=1 / ?sp=2: 銀河の光の尾を組む。粒の置き方は シェーダーの dBalance(銀河の既定 = 粒の版)の 円盤の粒と同じ式(指で押し分ける分 wk は入れない)
+  const spHsh = (v: number) => { let n = v >>> 0; n = ((n << 13) ^ n) >>> 0; const k = (Math.imul(Math.imul(n, n), 15731) + 789221) >>> 0; n = (Math.imul(n, k) + 1376312589) >>> 0; return (n & 0x7fffffff) / 2147483647; };
+  const spSs = (a: number, b: number, x: number) => { const v = Math.min(1, Math.max(0, (x - a) / (b - a))); return v * v * (3 - 2 * v); };
+  const spCand: number[] = [];
+  if (SP) for (let i = 0; spCand.length < 400 && i < 4000; i++) { const gI = 4 * (1000 + 37 * i) + 2, ra = 1.65 * (0.03 + 0.97 * Math.pow(spHsh(gI * 5 + 7), 0.62)); if (ra >= 0.2 && ra <= 1.6) spCand.push(gI); }
+  const spPos = (gI: number, tt: number, tx: number, ty: number, kx: number, out: number[]) => { // 返す: [x, y(CSS px、下向き), 奥行き z, 腕の濃さ am, 角速度 om, 明るさの遠近 dm, 見えるか]
+    const tb = Math.max(tt - 52, 0), idx = gI >> 2, top = idx % 2 === 0, D = 1.9, R = 1.65;
+    const A1 = spHsh(gI * 2 + 101), A2 = spHsh(gI * 5 + 7);
+    const ra = R * (0.03 + 0.97 * Math.pow(A2, 0.62)), om = 0.46 / (0.26 + ra) + 0.07, ph = (top ? 0 : 1.3) + bun[0] * 0.8;
+    let th = A1 * 6.2831853 + tb * om + ph;
+    const ta = tb * 0.11 + ph + Math.log(ra / 0.22 + 0.06) * 3.1;
+    th -= 0.25 * Math.sin(2 * (th - ta)) * spSs(0.1, 0.5, ra);
+    const am = Math.pow(0.5 + 0.5 * Math.cos(2 * (th - ta)), 5) * spSs(0.08, 0.45, ra);
+    const th2 = (spHsh(gI * 29 + 7) - 0.5) * (0.03 + 0.16 * Math.exp(-ra / 0.3));
+    const yaw = 0.26 * Math.sin(tb * 0.13) + tx * 0.16, pit = 0.11 * Math.sin(tb * 0.09 + 1.0) - ty * 0.08;
+    let qx = Math.cos(th) * ra * kx, qy = (top ? 1 : -1) + th2, qz = Math.sin(th) * ra; // (D を引いた後)
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pit), sp = Math.sin(pit);
+    const x1 = cy * qx + sy * qz, z1 = -sy * qx + cy * qz; qx = x1; qz = z1;
+    const y2 = cp * qy - sp * qz, z2 = sp * qy + cp * qz; qy = y2; qz = z2 + D;
+    const Sc = Math.min(vw, vh * 0.462) * 0.95, zz = Math.max(qz, 0.12);
+    out[0] = vw * 0.5 + qx * Sc / zz; out[1] = vh * 0.5 - qy * Sc / zz; out[2] = zz; out[3] = am; out[4] = om;
+    out[5] = Math.min(1, Math.max(0.3, Math.pow(D / (D + Math.sin(th) * ra), 1.3))); out[6] = qz >= 0.12 ? 1 : 0;
+  };
+  const spNu = (i: number) => i * i * 0.45 + i * 0.55; // 帯の節の置き方: 太い側を細かく(開き方を なめらかに)
+  const spW = (u: number) => (0.7 + 0.3 * spSs(0.0, 0.22, u)) * (1 - SPP.tp * u); // 帯の半幅: 太い側は少し すぼめて開き(切り口を四角くしない)、尾の先へ細る
+  let spData = new Float32Array(0);
+  const spDraw = (t: number) => { // t = 展開の時刻(62〜72秒が銀河)
+    spLast.n = 0; spLast.on = 0; spLast.vis = 0; spLast.hd = [];
+    if (!spProg || !spU || !spVao || t < 62.0 || t >= 72.0) return;
+    const env = spSs(62.0, 62.5, t) * (1 - spSs(71.5, 71.95, t));
+    if (env <= 0) return;
+    const tt = t - 8, tx = Math.max(-1, Math.min(1, ((lightX - vw / 2) / vw) * 2.2)), ty = Math.max(-1, Math.min(1, ((lightY - vh / 2) / vh) * 2.2));
+    const kx = Math.max(1, vw / vh / 0.462), Sc = Math.min(vw, vh * 0.462) * 0.95, M = SPP.M;
+    const nC = SPP.n, need = nC * (M + 1) * 6 * 6;
+    if (spData.length < need) spData = new Float32Array(need);
+    const P = new Array(M).fill(0).map(() => [0, 0, 0, 0, 0, 0, 0]);
+    let o = 0, nS = 0, nV = 0;
+    const put = (x: number, y: number, a: number, v: number, u: number, w: number) => { spData[o++] = x / vw * 2 - 1; spData[o++] = 1 - y / vh * 2; spData[o++] = a; spData[o++] = v; spData[o++] = u; spData[o++] = w; };
+    for (let i = 0, nA = 0; i < spCand.length && nA < nC; i++) {
+      const gI = spCand[i], ra = 1.65 * (0.03 + 0.97 * Math.pow(spHsh(gI * 5 + 7), 0.62));
+      if (ra < SPP.r0 || ra > SPP.r1) continue; // 尾を出す粒は 半径 r0〜r1 の n 個(候補の並びの はじめから)
+      nA++;
+      spPos(gI, tt, tx, ty, kx, P[0]);
+      if (SPP.dbg) spLast.hd.push([Math.round(P[0][0] * 10) / 10, Math.round(P[0][1] * 10) / 10, Math.round(P[0][3] * 1000) / 1000, P[0][6]]);
+      const w = spSs(SPP.am0, SPP.am1, P[0][3]) * P[0][5] * env * SPP.k;
+      if (w < 0.01 || !P[0][6]) continue;
+      // 尾は まっすぐ: いまの速さ(0.04秒前の位置との差)の向きへ、速さ × tau の長さ(画面の高さの lmax 倍まで)。参照の筋は ほぼ直線
+      spPos(gI, tt - 0.04, tx, ty, kx, P[1]);
+      if (!P[1][6]) continue;
+      let vx = (P[0][0] - P[1][0]) / 0.04, vy = (P[0][1] - P[1][1]) / 0.04;
+      const sp = Math.hypot(vx, vy), L = Math.min(sp * SPP.tau, SPP.lmax * vh);
+      if (sp < 1e-3 || L < 2) continue;
+      vx /= sp; vy /= sp;
+      const h0 = Math.min(SPP.hw * Sc / P[0][2], L / SPP.ar); // 長さ:幅 を ar 以上に(参照の筋は 10:1 以上)
+      for (let k = 1; k < M; k++) { const f = L * spNu(k / (M - 1)); P[k][0] = P[0][0] - vx * f; P[k][1] = P[0][1] - vy * f; }
+
+      const nrm = (k: number) => { const a = P[Math.max(0, k - 1)], b = P[Math.min(M - 1, k + 1)]; let dx = a[0] - b[0], dy = a[1] - b[1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l; return [-dy, dx, dx, dy]; };
+      // 帯: 太い側(いまの位置)から 尾の先へ 細る。丸い頭は付けない(参照は 細長い光の束)
+      let na = nrm(0);
+      for (let k = 0; k < M - 1; k++) {
+        const nb = nrm(k + 1), ua = spNu(k / (M - 1)), ub = spNu((k + 1) / (M - 1)), ha = h0 * spW(ua), hb = h0 * spW(ub);
+        const a = P[k], b = P[k + 1];
+        put(a[0] + na[0] * ha, a[1] + na[1] * ha, 0, 1, ua, w); put(a[0] - na[0] * ha, a[1] - na[1] * ha, 0, -1, ua, w); put(b[0] + nb[0] * hb, b[1] + nb[1] * hb, 0, 1, ub, w);
+        put(a[0] - na[0] * ha, a[1] - na[1] * ha, 0, -1, ua, w); put(b[0] + nb[0] * hb, b[1] + nb[1] * hb, 0, 1, ub, w); put(b[0] - nb[0] * hb, b[1] - nb[1] * hb, 0, -1, ub, w);
+        na = nb;
+      }
+      nS++; if (w > 0.3 && P[0][0] > 0 && P[0][0] < vw && P[0][1] > 0 && P[0][1] < vh) nV++;
+    }
+    spLast.n = nS; spLast.on = env; spLast.vis = nV;
+    { // 確認用: 軸の3つの点(上の円盤の中心・真ん中・下の円盤の中心)を 同じ式で画面へ写した位置(撮った絵の白い点と比べて、置き方の式が合っているかを見る)
+      const tb = Math.max(tt - 52, 0), yaw = 0.26 * Math.sin(tb * 0.13) + tx * 0.16, pit = 0.11 * Math.sin(tb * 0.09 + 1.0) - ty * 0.08;
+      spLast.ax = [1, 0, -1].map((yv) => { const qy = Math.cos(pit) * yv, qz = Math.sin(pit) * yv + 1.9; return [Math.round(vw * 0.5), Math.round(vh * 0.5 - qy * Sc / qz)]; });
+    }
+    if (!nS) return;
+    gl!.useProgram(spProg);
+    gl!.uniform4f(spU.sp, SP, SPP.m0, SPP.m1, t);
+    gl!.uniform2f(spU.g, SPP.gr, SPP.gn);
+    gl!.activeTexture(gl!.TEXTURE2); gl!.bindTexture(gl!.TEXTURE_2D, keepTex);
+    gl!.bindVertexArray(spVao); gl!.bindBuffer(gl!.ARRAY_BUFFER, spBuf);
+    gl!.bufferData(gl!.ARRAY_BUFFER, spData.subarray(0, o), gl!.DYNAMIC_DRAW);
+    gl!.enable(gl!.BLEND); gl!.blendFunc(gl!.ONE, gl!.ONE); if (SPP.mx) gl!.blendEquation(gl!.MAX);
+    gl!.drawArrays(gl!.TRIANGLES, 0, o / 6);
+    gl!.blendEquation(gl!.FUNC_ADD); gl!.blendFunc(gl!.ONE, gl!.ONE_MINUS_SRC_ALPHA); gl!.disable(gl!.BLEND);
+    gl!.bindVertexArray(null); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad);
+    gl!.useProgram(post);
+  };
   const isUI = (t: EventTarget | null) => t instanceof Element && !!t.closest('a,button,[data-panel]');
   let downX = 0;
   let downY = 0;
@@ -3861,6 +3966,7 @@ export function mountMorph(root: HTMLElement) {
     }
     gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
     if (bkOn) { gl!.activeTexture(gl!.TEXTURE2); gl!.bindTexture(gl!.TEXTURE_2D, keepTex); } // 次のコマの残像は、ぼかす前の絵から
+    if (SP && devOn) spDraw(bkT); // ?sp=1 / ?sp=2: 銀河の光の尾(既定では通らない)
     // 4.5) 字の層(試し ?type=p1〜p9): 紙の墨の分だけ、できあがった画面を反転する。残像には入れない(字が字の残像を打ち消してしまう)
     if (tplProg && tplU && tpl) {
       if (tplW !== vw || tplH !== vh) {
@@ -3942,6 +4048,7 @@ export function mountMorph(root: HTMLElement) {
   (window as unknown as Record<string, unknown>).__morph = {
     sfx, // 確認用: 音(?sfxrec で録れる)
     e3: E3V >= 2 ? E3Q : E3P, // 確認用: 網の別の版(?end=3d = 第3版 / ?end=3d2 = 第2版 / ?end=3d1 = 第1版)の数値
+    sp: SPP, spLast, // 確認用(?sp=1 / ?sp=2): 光の尾の数値と、直前のコマの尾の数
     bk: BKP, bkLast, // 確認用(?blur=1): ボケの数値と、直前のコマの ぼけ具合
     rot4, rv4, // 確認用: 4次元の向き(管が投影の極を通る所を、撮って確かめる)
     // 確認用: この先の並び(表現・区間・長さ)
