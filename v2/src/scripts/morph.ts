@@ -24,7 +24,7 @@ import type { TypeForm } from './typeForm';
 
 import {
   M, SEG, NV, NU, TILES, HOLD, RAMP, SPREAD, STATE_LEN, ACOLS, AROWS, CELL, NAMES,
-  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS, BKT_FS, SP_VS, SP_FS,
+  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS, BKT_FS, SP_VS, SP_FS, SP3_FS,
 } from './morphShaders';
 
 export function mountMorph(root: HTMLElement) {
@@ -65,8 +65,12 @@ export function mountMorph(root: HTMLElement) {
   // 網の別の版(試し ?end=3d。2026-12-01): 網の場面(72〜84秒)を、120胞体の骨組みを中から見る絵に差し替える。この時だけ、シェーダーに その式を入れる(既定のシェーダーは 前処理の後 1文字も変わらない)
   const END3Q = root.dataset.set === '3d' ? new URLSearchParams(location.search).get('end') : null;
   const END3D = END3Q === '3d' || END3Q === '3d1' || END3Q === '3d2', E3V = END3Q === '3d' ? 3 : END3Q === '3d2' ? 2 : 1; // ?end=3d = 第3版(筒の輪郭線。&hide=1 で 隠線の版)/ ?end=3d2 = 第2版(細い線と砂の粒)/ ?end=3d1 = 第1版(なめらかな ぼけ)
-  const VS_FULL = END3D ? VS_TY.replace('precision highp int;\n', 'precision highp int;\n#define END3D 1\n') : VS_TY;
-  const FS_FULL = END3D ? FS.replace('precision highp float;\n', 'precision highp float;\n#define END3D 1\n') : FS;
+  // (試作 ?sp=3。2026-12-04)銀河の 動いている物の 動きのブラー。この時だけ、シェーダーに その式(MB3)を入れる(既定のシェーダーは 前処理の後 1文字も変わらない)
+  const SP3 = root.dataset.set === '3d' && new URLSearchParams(location.search).get('sp') === '3';
+  const VS_E3 = END3D ? VS_TY.replace('precision highp int;\n', 'precision highp int;\n#define END3D 1\n') : VS_TY;
+  const FS_E3 = END3D ? FS.replace('precision highp float;\n', 'precision highp float;\n#define END3D 1\n') : FS;
+  const VS_FULL = SP3 ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB3 1\n') : VS_E3;
+  const FS_FULL = SP3 ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB3 1\n') : FS_E3;
   // 軽量化(2026-11-30): 頂点シェーダーを 2本に分ける仕組み(展開の流れ = /lab/morph-3d/ だけ)。**既定では使わない(前のとおり 1本)。?vs=split の時だけ**。
   // 既定にしていない理由: (1) 最初の場面用で描いている間、検証環境で 35画素ほどが 1/255 だけ違った(式は同じだが、コンパイラーの丸めが 1本の時と そろわない)。
   // (2) 実機で 最初の絵が どれだけ早くなるか、入れ替えの時に どれだけ止まるかを、まだ測っていない。実機で ?perf=1 と ?perf=1&vs=split の 3行目(longest)を比べてから決める。
@@ -152,6 +156,21 @@ export function mountMorph(root: HTMLElement) {
   //   am0・am1 = 腕の濃さ(粒が寄り集まる度合い)が am0 より下なら尾を出さず、am1 で全部 / k = 強さ / m0・m1 = 形の明るさで尾を隠す下と上の端 / gr = 粒の大きさ(画素)/ r0・r1 = 尾を出す粒の半径の範囲 / M = 帯の節の数 / mx = 重ね方(1 = 明るいほうを取る: 形の白は そのまま残る / 0 = 足す)
   const SPP = { n: 40, tau: 3.0, lmax: 0.32, hw: 0.05, ar: 12, tp: 0.85, am0: 0.45, am1: 0.85, k: 1.0, m0: 0.35, m1: 0.8, gr: 1, gn: 0.06, r0: 0.3, r1: 1.0, M: 14, mx: 1, dbg: 0 };
   const spLast = { n: 0, on: 0, vis: 0, ax: [] as number[][], hd: [] as number[][] }; // ax・hd は確認用(hd は sp.dbg = 1 の時だけ: 候補の粒の頭の位置と腕の濃さ) // 直前のコマ: 引いた尾の数 / 強さ 0.3 を超え、頭が画面の中にある尾の数 / 場面の入りと出の度合い
+  // ---- ?sp=3 の試作(2026-12-04。本人「背景情報などを参考にしてほしいわけではなく、モーションブラーをさんこうにしてほしい」):
+  // 銀河(62〜72秒)の 動いている物(渦の腕の粒・星・束の線)そのものに、動きの向きへ伸びる ブラー(残像)を付ける。粒ごとに いまの位置と 少し前の位置を 同じ式で求め(頂点シェーダー MB3)、
+  // その差(画面の上の動き)を 速さの面に書き、仕上がった絵(形の画素)を その速さに沿って なぞって重ねる(本物の動きのブラー。決まった型は描かない。SP3_FS)。新しい光ほど 芯 白青、古い光ほど 水色 → 緑 → 赤。
+  // 形は 既定のまま描いた絵が上(形の明るい所では ブラーを隠す。形は ぼかさない・ずらさない)。既定では プログラムも面も作らない
+  const sp3P = SP3 && gl.getExtension('EXT_color_buffer_float') ? build(FADE_VS, SP3_FS) : null; // 速さの面は 浮動小数(足して平均にする)。描けない端末では 出さない(既定の絵のまま)
+  const sp3Tex = sp3P ? gl.createTexture() : null, sp3Fbo = sp3P ? gl.createFramebuffer() : null;
+  const sp3U = sp3P ? { v: gl.getUniformLocation(sp3P, 'uV'), m: gl.getUniformLocation(sp3P, 'uM'), g: gl.getUniformLocation(sp3P, 'uG') } : null;
+  if (sp3P) { gl.useProgram(sp3P); gl.uniform1i(gl.getUniformLocation(sp3P, 'uImg'), 2); gl.uniform1i(gl.getUniformLocation(sp3P, 'uVel'), 13); gl.useProgram(post); }
+  // 確認用(window.__morph.sp3): sh = 残像が さかのぼる時間(実際の秒。展開の時刻の進む速さを掛けて 展開の秒にする)/ lmax = 残像の長さの上限(画面の高さの割合)/ W = 速さの面を 粒の道の外へ広げる幅(CSS px)/
+  //   skip = 速さの面を書く粒を 間引く数 / N = なぞる回数 / spread = 古い光を 横へ広げる量(CSS px)/ th = しきい(弱い残像は出さない)/ K = 明るさ → 濃さ / s0・s1 = 残像を出しはじめる・出しきる 動きの長さ(CSS px。遅い物には出さない)/
+  //   m0・m1 = 形の明るさで隠す端 / gn = 粒の強さ / gr = 粒の大きさ(画素)/ res = 速さの面の解像度(画面に対する割合)/ dbg = 1 で GL の誤りを sp3Last に書く
+  const SP3P = { sh: 0.32, lmax: 0.12, W: 8, skip: 3, N: 14, spread: 8, th: 0.03, K: 8, s0: 6, s1: 24, m0: 0.3, m1: 0.75, gn: 0.06, gr: 1, res: 0.5, dbg: 0 };
+  const sp3Last = { on: 0, dT: 0, w: 0, h: 0, ms: 0, err: 0, e0: 0 }; // 直前のコマ: 場面の入りと出の度合い / さかのぼった展開の秒 / 面の大きさ / JS の時間 / (dbg)GL の誤り
+  let sp3W = 0, sp3H = 0, sp3Prog: WebGLProgram | null = null;
+  let sp3L: { mb: WebGLUniformLocation | null, mb2: WebGLUniformLocation | null, mb3: WebGLUniformLocation | null } | null = null;
   const pu = { beat: gl.getUniformLocation(post, 'uBeat'), dark: gl.getUniformLocation(post, 'uDark'), glare: gl.getUniformLocation(post, 'uGlare'), cine: gl.getUniformLocation(post, 'uCine'), sunG: gl.getUniformLocation(post, 'uSunG'), droste: gl.getUniformLocation(post, 'uDroste'), inv: gl.getUniformLocation(post, 'uInv'), boost: gl.getUniformLocation(post, 'uBoost'), dpr: gl.getUniformLocation(post, 'uDpr'), grade: gl.getUniformLocation(post, 'uGrade'), analog: gl.getUniformLocation(post, 'uAnalog'), time: gl.getUniformLocation(post, 'uTime'), res: gl.getUniformLocation(post, 'uRes'), lpn: gl.getUniformLocation(post, 'uLPn'), car: gl.getUniformLocation(post, 'uCar'), carL: gl.getUniformLocation(post, 'uCarL'), carW: gl.getUniformLocation(post, 'uCarW') };
   const fl = { view: gl.getUniformLocation(floor, 'uView'), light: gl.getUniformLocation(floor, 'uLight'), solid: gl.getUniformLocation(floor, 'uSolid') };
   gl.useProgram(fade);
@@ -2763,6 +2782,59 @@ export function mountMorph(root: HTMLElement) {
     gl!.bindVertexArray(null); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad);
     gl!.useProgram(post);
   };
+  const sp3Draw = (t: number) => { // t = 展開の時刻(62〜72秒が銀河)。仕上げの後に呼ぶ(画面には 既定の絵が もう描いてある)
+    sp3Last.on = 0; sp3Last.ms = 0;
+    if (!sp3P || !sp3U || !sp3Tex || !sp3Fbo || t < 62.0 || t >= 72.0) return;
+    const env = spSs(62.0, 62.5, t) * (1 - spSs(71.5, 71.95, t));
+    if (env <= 0) return;
+    const t0 = performance.now();
+    const w = Math.max(1, Math.round(cv.width * SP3P.res)), h = Math.max(1, Math.round(cv.height * SP3P.res));
+    if (w !== sp3W || h !== sp3H) {
+      sp3W = w; sp3H = h;
+      gl!.activeTexture(gl!.TEXTURE13); const pv = gl!.getParameter(gl!.TEXTURE_BINDING_2D); gl!.bindTexture(gl!.TEXTURE_2D, sp3Tex);
+      gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA16F, w, h, 0, gl!.RGBA, gl!.HALF_FLOAT, null);
+      for (const p of [gl!.TEXTURE_MIN_FILTER, gl!.TEXTURE_MAG_FILTER]) gl!.texParameteri(gl!.TEXTURE_2D, p, gl!.LINEAR); // 動き × 重み と 重み を 一緒に補うので、割れば なめらかな平均になる
+      for (const p of [gl!.TEXTURE_WRAP_S, gl!.TEXTURE_WRAP_T]) gl!.texParameteri(gl!.TEXTURE_2D, p, gl!.CLAMP_TO_EDGE);
+      gl!.bindFramebuffer(gl!.FRAMEBUFFER, sp3Fbo);
+      gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, sp3Tex, 0);
+      gl!.bindTexture(gl!.TEXTURE_2D, pv); // 13番は 機材の表(uObjE0)の番。借りたら すぐ元へ戻す(置いたままだと、描く先と 読む絵が同じ物になって描画が拒否され、クラインの場面も 黒くなった)
+      gl!.activeTexture(gl!.TEXTURE2);
+    }
+    if (sp3Prog !== prog) { sp3Prog = prog; sp3L = { mb: gl!.getUniformLocation(prog, 'uMb'), mb2: gl!.getUniformLocation(prog, 'uMb2'), mb3: gl!.getUniformLocation(prog, 'uMb3') }; }
+    if (!sp3L || !sp3L.mb) return;
+    if (SP3P.dbg) sp3Last.e0 = gl!.getError(); // 確認用: 前から残っていた誤り(この後の err と分けるため)
+    const dT = SP3P.sh * devSpeed(t); // 展開の時刻で さかのぼる長さ(実際の秒 × その時の 時刻の進む速さ)
+    // 1) 速さの面(半分の解像度): 粒ごとに、画面の上の動きを、通った道を覆う面に書く(同じプログラム・同じ粒。MB3 の枝を通す)
+    const vmax = SP3P.lmax * vh;
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, sp3Fbo);
+    gl!.viewport(0, 0, w, h);
+    gl!.clearColor(0, 0, 0, 0); gl!.clear(gl!.COLOR_BUFFER_BIT); gl!.clearColor(0, 0, 0, 1);
+    gl!.disable(gl!.DEPTH_TEST); gl!.enable(gl!.BLEND); gl!.blendEquation(gl!.FUNC_ADD); gl!.blendFunc(gl!.ONE, gl!.ONE);
+    gl!.useProgram(prog);
+    gl!.bindVertexArray(null); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad);
+    gl!.uniform4f(sp3L.mb, 1, dT, SP3P.W, 0);
+    gl!.uniform4f(sp3L.mb2, 0, 0, SP3P.skip, 0);
+    gl!.uniform4f(sp3L.mb3, 0, 0, vmax, 0);
+    gl!.drawArraysInstanced(gl!.TRIANGLE_STRIP, 0, 4, TILES - 4096); // 紙の升目(最後の 4096)は 通さない
+    gl!.uniform4f(sp3L.mb, 0, 0, 0, 0); // 次のコマの ふつうの描画は 枝を通らない
+    if (SP3P.dbg) sp3Last.err = gl!.getError();
+    // 2) 画面へ: 仕上げの前の絵(形の画素)を 速さに沿って なぞり、新しい光ほど 芯 白青、古いほど 水色 → 緑 → 赤 の色で、形の暗い所にだけ、明るいほうを取って重ねる
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, null);
+    gl!.viewport(0, 0, cv.width, cv.height);
+    gl!.useProgram(sp3P);
+    gl!.activeTexture(gl!.TEXTURE13); const pv13 = gl!.getParameter(gl!.TEXTURE_BINDING_2D); gl!.bindTexture(gl!.TEXTURE_2D, sp3Tex); // 13番を 重ねる間だけ借りる
+    gl!.activeTexture(gl!.TEXTURE2); gl!.bindTexture(gl!.TEXTURE_2D, keepTex);
+    gl!.uniform4f(sp3U.v, SP3P.th, cv.width / Math.max(1, vw), SP3P.N, SP3P.spread);
+    gl!.uniform4f(sp3U.m, SP3P.m0, SP3P.m1, SP3P.gn, t);
+    gl!.uniform4f(sp3U.g, SP3P.K * env, SP3P.gr, SP3P.s0, SP3P.s1); // 場面の入りと出で 薄める
+    gl!.enable(gl!.BLEND);
+    gl!.blendFunc(gl!.ONE, gl!.ONE); gl!.blendEquation(gl!.MAX);
+    gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+    gl!.blendEquation(gl!.FUNC_ADD); gl!.blendFunc(gl!.ONE, gl!.ONE_MINUS_SRC_ALPHA); gl!.disable(gl!.BLEND);
+    gl!.activeTexture(gl!.TEXTURE13); gl!.bindTexture(gl!.TEXTURE_2D, pv13); gl!.activeTexture(gl!.TEXTURE2);
+    gl!.useProgram(post);
+    sp3Last.on = env; sp3Last.dT = dT; sp3Last.w = w; sp3Last.h = h; sp3Last.ms = performance.now() - t0;
+  };
   const isUI = (t: EventTarget | null) => t instanceof Element && !!t.closest('a,button,[data-panel]');
   let downX = 0;
   let downY = 0;
@@ -3967,6 +4039,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
     if (bkOn) { gl!.activeTexture(gl!.TEXTURE2); gl!.bindTexture(gl!.TEXTURE_2D, keepTex); } // 次のコマの残像は、ぼかす前の絵から
     if (SP && devOn) spDraw(bkT); // ?sp=1 / ?sp=2: 銀河の光の尾(既定では通らない)
+    if (SP3 && devOn) sp3Draw(bkT); // ?sp=3: 銀河の 動いている物の 動きのブラー(既定では通らない)
     // 4.5) 字の層(試し ?type=p1〜p9): 紙の墨の分だけ、できあがった画面を反転する。残像には入れない(字が字の残像を打ち消してしまう)
     if (tplProg && tplU && tpl) {
       if (tplW !== vw || tplH !== vh) {
@@ -4048,6 +4121,7 @@ export function mountMorph(root: HTMLElement) {
   (window as unknown as Record<string, unknown>).__morph = {
     sfx, // 確認用: 音(?sfxrec で録れる)
     e3: E3V >= 2 ? E3Q : E3P, // 確認用: 網の別の版(?end=3d = 第3版 / ?end=3d2 = 第2版 / ?end=3d1 = 第1版)の数値
+    sp3: SP3P, sp3Last, // 確認用(?sp=3): 動きのブラーの数値と、直前のコマの値
     sp: SPP, spLast, // 確認用(?sp=1 / ?sp=2): 光の尾の数値と、直前のコマの尾の数
     bk: BKP, bkLast, // 確認用(?blur=1): ボケの数値と、直前のコマの ぼけ具合
     rot4, rv4, // 確認用: 4次元の向き(管が投影の極を通る所を、撮って確かめる)
