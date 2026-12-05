@@ -6518,3 +6518,117 @@ void main(){
   vec3 L = c * a;
   o = vec4(sw > 0.5 ? vec3(1.0) - L : L, 1.0);         // 白地の別の付け方(z = 1): 光の残像を そのまま反転
 }`;
+// (2026-12-05 試作 ?mb=2)?mb=1 の続き。入れる場面を 網・焼けた紙・毛のクラドニ・管・銀河 に絞り、色の順を 参照(streak_zoom)どおりに直し、色を はっきりさせた版。
+// 0) MB5P_FS(1画素): r = 仕上げの前の絵 全体の明るさの平均(なぞる信号の 白黒を決める)/ g = 仕上げの後の画面 全体の明るさの平均(重ね方の 白黒を決める)。
+//    ?mb=1 は 縁の平均と 画素ごとの反転の見分けで決めていて、見誤った画素で 形が明るく/暗くなった。?mb=2 は 画面全体で 1つに決め、形の画素は 下の 2) で 画面の画素そのものを見て 守る
+// 1) MB5A_FS(縮めた面): 色ごとに 別の長さで なぞり、色ごとに「その長さの中に 光(墨)が有るか」の いちばん強い所を取る(平均でなく)。
+//    短い色が届く所は 長い色も必ず届く(重ねて数える)ので、色は 物のすぐ後ろ = 芯 白青 → 水色 → 緑 → 尾の先・外の縁 = 橙・赤 の順にしかならない(逆にならない)。
+//    出す物: r = 芯の割合 / g = 芯+水色の割合 / b = 芯+水色+緑の割合(どれも いちばん長い色に対して。r ≤ g ≤ b)/ a = 残像の濃さ
+// 2) MB5B_FS(画面の解像度): 色を付けて重ねる。黒地 = 明るいほうを取る / 白地 = 暗いほうを取る(色の付いた墨)。
+//    形を守る: 黒地では 画面の画素が 0.3 以上(形)なら 何も変えない、白地では 0.5 以下(形)なら 何も変えない(画面の画素そのものを見る。0 の所は 出す色が 何も変えない色になる)
+export const MB5P_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uBl;
+uniform sampler2D uScr;
+out vec4 o;
+float lum(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main(){
+  float a = 0.0, b = 0.0;
+  for (int i = 0; i < 24; i++) for (int j = 0; j < 24; j++) {
+    vec2 u = (vec2(float(i), float(j)) + 0.5) / 24.0;
+    a += lum(textureLod(uBl, u, 2.0).rgb);
+    b += lum(texture(uScr, u).rgb);
+  }
+  o = vec4(a / 576.0, b / 576.0, 0.0, 1.0);
+}`;
+export const MB5A_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uBl;
+uniform sampler2D uVel;
+uniform sampler2D uPol;
+uniform vec4 uV;   // x = しきい / y = CSS px → 縮めた面の画素 / z = なぞる回数 / w = 時刻
+uniform vec4 uL;   // 色ごとの なぞる長さ(動きに対する割合): 芯, 水色, 緑, 赤
+uniform vec4 uD;   // 色ごとの ぼかしの段(mip): 芯, 水色, 緑, 赤
+uniform vec4 uG;   // x = 濃さ / y = 尾の先へ 薄める量 / z・w = 出しはじめる・出しきる 動きの長さ(CSS px)
+uniform vec4 uF;   // x = 尾の先へ薄める形(1 = まっすぐ / 2 = 終わりの方で急に)/ y = 色ごとの長さの端を 消しはじめる所(長さに対する割合)
+uniform vec4 uC;   // 色ごとの 強さの戻し(ぼかしの段が深いほど 小さな物の光は薄まるので、その分を戻す): 芯, 水色, 緑, 赤
+in vec2 vUv;
+out vec4 o;
+float kw;
+float h2(vec2 p){ p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float sig(vec3 c){ float l = dot(c, vec3(0.299, 0.587, 0.114)); return kw > 0.5 ? clamp(1.0 - l / 0.92, 0.0, 1.0) : l; }
+void main(){
+  vec4 V = texture(uVel, vUv);
+  if (V.b < 1e-3) { o = vec4(0.0); return; }
+  vec2 v = V.rg / V.b; float sp = length(v);
+  float on = smoothstep(uG.z, uG.w, sp) * smoothstep(0.0, 0.6, V.b);
+  if (on <= 0.0) { o = vec4(0.0); return; }
+  kw = step(0.5, texelFetch(uPol, ivec2(0), 0).r);
+  vec2 isz = vec2(textureSize(uBl, 0));
+  vec2 du = vec2(v.x, -v.y) * uV.y / isz;            // なぞる向き(物が いま居る向き)。uv の上で、動き1回分
+  float N = uV.z, jt = h2(gl_FragCoord.xy + uV.w * 13.0);
+  vec4 h0 = vec4(sig(textureLod(uBl, vUv, uD.x).rgb), sig(textureLod(uBl, vUv, uD.y).rgb), sig(textureLod(uBl, vUv, uD.z).rgb), sig(textureLod(uBl, vUv, uD.w).rgb));
+  vec4 pk = vec4(0.0);
+  for (int k = 0; k < 24; k++) {
+    if (float(k) >= N) break;
+    float tau = (float(k) + jt) / N;                   // 0 = いま … 1 = いちばん古い
+    vec4 wb = 1.0 - smoothstep(uL * uF.y, uL, vec4(tau)); // 色ごとの 届く長さ(端は なめらかに。uF.y = 消えはじめる所の割合)
+    vec2 q = vUv + du * tau;
+    vec4 Vq = texture(uVel, q);
+    float sim = Vq.b > 1e-3 ? smoothstep(0.6, 0.9, dot(Vq.rg / Vq.b, v) / max(sp * sp, 1e-4)) * smoothstep(0.0, 0.5, Vq.b) : 0.0; // 同じ向きに動いている物の光だけ
+    if (sim <= 0.0) continue;
+    vec4 sg = vec4(0.0);
+    sg.w = sig(textureLod(uBl, q, uD.w).rgb);
+    if (wb.z > 0.0) sg.z = sig(textureLod(uBl, q, uD.z).rgb);
+    if (wb.y > 0.0) sg.y = sig(textureLod(uBl, q, uD.y).rgb);
+    if (wb.x > 0.0) sg.x = sig(textureLod(uBl, q, uD.x).rgb);
+    pk = max(pk, max(sg - h0, 0.0) * wb * uC * (sim * (1.0 - uG.y * pow(tau, uF.x)))); // 色ごとに、届く範囲の いちばん強い光(いま この場所に 元から有る分を 超える分)。古い光ほど 薄い
+  }
+  float A = max(max(pk.x, pk.y), max(pk.z, pk.w));
+  if (A <= 1e-4) { o = vec4(0.0); return; }
+  float c1 = max(pk.x, pk.y);
+  o = vec4(vec3(pk.x, c1, max(c1, pk.z)) / A, (1.0 - exp(-max(A - uV.x, 0.0) * uG.x)) * 0.25 * on); // 濃さ: 弱い物の残像は 弱く、強い物は ゆるく頭打ち。面には 1/4 で入れ、重ねる時に 地ごとの強さを掛ける(8bit の面で 頭打ちにしない)
+}`;
+export const MB5B_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uTr;
+uniform sampler2D uPol;
+uniform sampler2D uScr; // 仕上げの後の画面(同じ大きさの写し)
+uniform vec4 uM;   // x = 場面の入り・出の度合い / y = - / z = 粒の強さ / w = 時刻
+uniform vec4 uP;   // y = 0 = 黒地の回(明るいほうを取る)・1 = 白地の回(暗いほうを取る)/ w = 粒の大きさ(画素)
+uniform vec4 uB;   // x・y = 色の帯の切り替わりの 下と上の端 / z・w = 濃さの倍率(黒地・白地)
+uniform vec4 uBw;  // 白地の 色の帯の切り替わりの 下と上の端(白地は 芯の墨を広く、色は 縁に細く)
+uniform vec4 uAw;  // 同じ(白地。墨の芯を主に、色は縁に薄く)
+uniform vec4 uA;   // 色の帯ごとの 濃さ(x = 赤 / y = 緑 / z = 水色。芯は 1)。古い光ほど 薄い(濃さが頭打ちになる 明るい物でも、尾の先へ 薄まる)
+in vec2 vUv;
+out vec4 o;
+float h2(vec2 p){ p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float lum(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main(){
+  float neu = uP.y > 0.5 ? 1.0 : 0.0;
+  vec4 T = texture(uTr, vUv);
+  float sw = step(0.5, texelFetch(uPol, ivec2(0), 0).g); // 画面の地が白いか(画面全体で 1つ)
+  if (T.a < 0.5 / 255.0 || abs(sw - uP.y) > 0.5) { o = vec4(vec3(neu), 1.0); return; }
+  float S = lum(texelFetch(uScr, ivec2(gl_FragCoord.xy), 0).rgb);
+  float m = sw > 0.5 ? smoothstep(0.78, 0.88, S) : 1.0 - smoothstep(0.18, 0.3, S); // 形の画素(黒地で 0.3 以上 / 白地で 0.78 以下 = 形の縁の にじみも含む)は 何も変えない(白地で 縁のにじみに墨が乗ると 網の粒が太って見えた)
+  float n = 1.0 + uM.z * (2.0 * h2(floor(gl_FragCoord.xy / uP.w) + floor(uM.w * 24.0) * vec2(17.0, 31.0)) - 1.0);
+  float a = clamp(T.a * 4.0 * (sw > 0.5 ? uB.w : uB.z) * m * n * uM.x, 0.0, 1.0);
+  vec2 bb = sw > 0.5 ? uBw.xy : uB.xy;
+  float kg = smoothstep(bb.x, bb.y, T.b), kc = smoothstep(bb.x, bb.y, T.g), kb = smoothstep(bb.x, bb.y, T.r);
+  vec3 ag = sw > 0.5 ? uAw.xyz : uA.xyz;
+  a *= mix(mix(mix(ag.x, ag.y, kg), ag.z, kc), 1.0, kb);
+  if (sw > 0.5) { // 白地: 色の付いた墨。芯 = 藍 → 青緑 → 緑 → 尾の先・外の縁 = 朱(灰色に寄せない)
+    vec3 c = vec3(204.0, 44.0, 28.0) / 255.0;
+    c = mix(c, vec3(0.0, 136.0, 64.0) / 255.0, kg);
+    c = mix(c, vec3(0.0, 112.0, 168.0) / 255.0, kc);
+    c = mix(c, vec3(20.0, 24.0, 78.0) / 255.0, kb);
+    o = vec4(mix(vec3(1.0), c, a), 1.0);
+    return;
+  }
+  // 黒地: 光の残像。尾の先・外の縁 = 橙・赤 → 緑 → 水色 → 芯 白青
+  vec3 c = vec3(222.0, 86.0, 56.0) / 255.0;
+  c = mix(c, vec3(62.0, 200.0, 108.0) / 255.0, kg);
+  c = mix(c, vec3(40.0, 186.0, 212.0) / 255.0, kc);
+  c = mix(c, vec3(180.0, 234.0, 255.0) / 255.0, kb);
+  o = vec4(c * a, 1.0);
+}`;
