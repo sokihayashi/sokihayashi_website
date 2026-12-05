@@ -159,6 +159,22 @@ out float vTrans; // 紙の裏から光が当たっている度合い
 out vec4 vGl;     // xyz: 面の向き / w: ガラスとして塗る割合(ガラスの帯)
 out float vClear; // 透明なガラスの割合
 out vec3 vTy;      // 管に刷る字(試し ?type=mix): 管に沿う位置(0〜1)・管を巻く角・何本めの管か(負 = 刷らない)
+#ifdef MB4
+// (試作 ?mb=1。2026-12-05 本人「試作の表現自体はいいと思う。試しに他にも組み込んでみて」)全場面の 動きのブラー。?sp=3(銀河だけ)と同じ方式: 粒ごとに いま(t)と 少し前(t − dt)の位置を 同じ式で求め、差を 速さの面に書く
+uniform vec4 uMq;   // x = 1 で 速さの面を描く / y = さかのぼる 展開の秒 / z = さかのぼる 実際の秒(uTime で動く物の分)/ w = 1 で 少し前の形も求める
+uniform vec4 uMq2;  // x = 道の外へ広げる幅(CSS px)/ y = 動きの長さの上限(CSS px)/ z = 間引く数 / w = 動きに掛ける倍率(切り替わりの直後に さかのぼりを縮めた分を 戻す)
+uniform vec4 uMq3;  // x = 粒の大きさを 道の幅に足す上限(CSS px)/ y = 上限の何倍を超えたら 書かないか(場面の切り替わりで 飛んだ粒)/ z = これより長い線(中心から端まで CSS px)は書かない / w = -
+uniform vec4 uMqR;  // 少し前の値との差(JS が 毎コマ 積み重ねて動かしている値): xyz = 4次元の回り(uRot4)/ w = クラインの流れの深さ(uKl.z)
+uniform vec4 uMqC;  // 少し前の値との差: 4次元の輪の 切る面(uCut4)
+uniform vec4 uMqG;  // 少し前の値との差: 網の潜る深さ(uGaskN の y・z)
+float gMbS = 0.0, gMbR = 0.0, gMbK = 0.0; // 少し前の形を求める間だけ、時刻と JS の値を ずらす(既定のシェーダーには この行も 下の6行も入らない)
+#define uDev (uDev + vec2(gMbS, 0.0))
+#define uTime (uTime + gMbR)
+#define uRot4 (uRot4 + gMbK * uMqR.xyz)
+#define uKl (uKl + vec3(0.0, 0.0, gMbK * uMqR.w))
+#define uCut4 (uCut4 + gMbK * uMqC)
+#define uGaskN (uGaskN + gMbK * uMqG)
+#endif
 const float Mf = ${M}.0;
 const int Mi = ${M};
 const int NVi = ${NV};
@@ -4443,6 +4459,29 @@ O stateOf(int id){
 #endif
 }
 
+#ifdef MB4
+vec2 mbProj(vec3 wp, float zk){ const float F = 1500.0; vec2 ctr = uView * 0.5; return ctr + uCam + (wp.xy - ctr - uCam) * F / (F - wp.z * zk); }
+// (?mb=1)速さの面: 粒の いまの中心(h)と 少し前の中心(p)の差を、粒の通った道(いまの位置から 後ろへ)を覆う面に書く。色も形も ここでは描かない(?sp=3 の mbMain と同じ形の面)
+void mbVel(O A, O P, float sc, bool skip){
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  vAlt = vec4(0.0); vRib = vec2(0.0); vShape = vec2(1.0);
+  if (skip || sc < 0.02 || max(A.shape.x, A.shape.y) < 1e-3 || max(P.shape.x, P.shape.y) < 1e-3) return; // 見えていない粒・いま現れた粒は 書かない
+  float zk = smoothstep(0.0, 1.4, uPart > 0.5 ? uPartT + float(uPart > 1.5) * 9.0 : 0.0);
+  vec2 h = mbProj(A.centre, zk), p = mbProj(P.centre, zk);
+  float r0 = length(mbProj(A.corner, zk) - h) * sc;
+  if (r0 > uMq3.z) return; // 長い線は書かない(?sp=3 と同じ。1本の線の上で 動きが場所ごとに大きく違い、1つの速さで代表できない)
+  float r = min(r0, uMq3.x); // 粒の大きさ
+  vec2 v = (h - p) * uMq2.w; float L = length(v);
+  if (L < 0.5 || L > uMq2.y * uMq3.y) return; // 止まっている粒 / 場面の切り替わりで 飛んだ粒
+  if (L > uMq2.y) { v *= uMq2.y / L; L = uMq2.y; }
+  float W = uMq2.x + r;
+  vec2 fw = v / L, nr = vec2(-fw.y, fw.x);
+  float s = mix(-W, L + W, aQ.x * 0.5 + 0.5), d = aQ.y * W;
+  vec2 q = h - fw * s + nr * d;
+  vAlt = vec4(1.0, v, 0.0); vRib = vec2(s, d); vShape = vec2(L, W);
+  gl_Position = vec4(q.x / uView.x * 2.0 - 1.0, 1.0 - q.y / uView.y * 2.0, 0.0, 1.0);
+}
+#endif
 void main(){
   gI = gl_InstanceID;
   gIu = gI / NVi; gIv = gI - gIu * NVi;
@@ -4550,7 +4589,19 @@ void main(){
   }
 
   int idA = int(uFrom + 0.5); int idB = int(uTo + 0.5);
+#ifdef MB4
+  // (?mb=1)速さの面を描く時は、少し前(k = 1)と いま(k = 0)の 2回、同じ式を通す(式は 1か所だけ書く。2か所に書くと シェーダーが倍になる)。ふつうの描画は 1回だけ(既定と同じ)
+  bool mbSkip = uMq.x > 0.5 && ((uMq2.z > 1.5 && hsh(uint(gI) * 37U + 11U) * uMq2.z >= 1.0) || gI >= ${NU} * NVi - 4096);
+  O A = base(), Ap = A;
+  for (int k = mbSkip ? -1 : int(uMq.w + 0.5); k >= 0; k--) {
+    gMbS = k > 0 ? -uMq.y : 0.0; gMbR = k > 0 ? -uMq.z : 0.0; gMbK = k > 0 ? 1.0 : 0.0; gCarLow = 0.0;
+    A = stateOf(idA);
+    if (k > 0) Ap = A;
+  }
+  gMbS = 0.0; gMbR = 0.0; gMbK = 0.0;
+#else
   O A = stateOf(idA);
+#endif
   O B = A;
   if (w > 0.0) B = stateOf(idB);
   if (w >= 1.0) A = B;
@@ -4613,6 +4664,9 @@ void main(){
 #if defined(MB3) && !defined(VS_FIRST)
   if (uMb.x > 0.5) mbMain(); // (?sp=3)動きのブラーの面を描く時は、ここで 位置と受け渡しの値を 上書きする(main の頭で return すると、検証環境で クラインの場面が描かれなくなった)
 #endif
+#ifdef MB4
+  if (uMq.x > 0.5) mbVel(A, Ap, sc, mbSkip); // (?mb=1)速さの面を描く時は、最後に 位置と受け渡しの値を 上書きする
+#endif
 }`;
 
 export const FS = `#version 300 es
@@ -4663,7 +4717,19 @@ float e3Dots(vec2 uvt, float wt, float id, float p, float k5, float rs){
 #ifdef MB3
 uniform vec4 uMb;  // (試作 ?sp=3)x = 1 で 速さの面を描く
 #endif
+#ifdef MB4
+uniform vec4 uMq;  // (試作 ?mb=1)x = 1 で 速さの面を描く
+#endif
 void main(){
+#ifdef MB4
+  if (uMq.x > 0.5) { // 速さの面(?sp=3 と同じ): 動き(px)× 重み と 重み を 足す。重みは 道の縁・端へ なめらかに 0
+    float W = vShape.y, L = vShape.x, s = vRib.x, d = vRib.y;
+    float a = 1.0 - clamp(abs(d) / W, 0.0, 1.0), b = clamp(min(s + W, L + W - s) / W, 0.0, 1.0);
+    float wt = a * a * (3.0 - 2.0 * a) * b * b * (3.0 - 2.0 * b);
+    o = vec4(vAlt.yz * wt, wt, 0.0);
+    return;
+  }
+#endif
 #ifdef MB3
   if (uMb.x > 0.5) { // 速さの面: 画面の上の動き(px)× 重み と 重み を 足していく(重なった粒の動きは 平均になる)。重みは 道の縁・端へ なめらかに 0(面の境を 硬くしない)
     float W = vShape.y, L = vShape.x, s = vRib.x, d = vRib.y;
@@ -6340,4 +6406,115 @@ void main(){
   float m = 1.0 - smoothstep(uM.x, uM.y, lum(g));
   float n = h2(floor(pc / uG.y) + floor(uM.w * 24.0) * vec2(17.0, 31.0));
   o = vec4(c * m * (1.0 + uM.z * (2.0 * n - 1.0)), 1.0);
+}`;
+// (2026-12-05 試作 ?mb=1)全場面の 本物の動きのブラー(?sp=3 の方式を 全場面に。直し2つ: 色ごとに別の長さで なぞる / なぞる元の絵を 先に ぼかす)。
+// 0) MB4P_FS(1画素): 仕上げの前の絵の 縁の明るさの平均(地が白いか黒いか。場面ごとの表を持たない: 反転の拍でも 絵そのものから決まる)
+// 1) MB4A_FS(縮めた面): 仕上げの前の絵を 半分に縮めて 段々に ぼかした物(uBl。mip)を、画素ごとの速さ(uVel)に沿って なぞる。
+//    色ごとに なぞる長さと ぼかしの段が違う: 芯 白青 = 短く 細く / 水色 = 中 / 緑 = 中 / 赤 = 長く 広く(薄い)。尾の先は 赤だけが届く。
+//    出す物: r・g・b = 芯・水色・緑が どれだけ届いているか(赤に対して)/ a = 残像の濃さ。地が白い時は「墨の量」(1 − 明るさ)を なぞる。
+// 2) MB4B_FS(画面の解像度): 縮めた面を なめらかに広げて 色を付け、形の濃い所では隠して重ねる。黒地 = 明るいほうを取る / 白地 = 暗いほうを取る(2回に分けて描く)。形は 既定のまま(ずらさない)
+export const MB4P_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uBl;
+out vec4 o;
+float lum(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main(){
+  float s = 0.0;
+  for (int i = 0; i < 16; i++) {
+    float u = (float(i) + 0.5) / 16.0;
+    s += lum(textureLod(uBl, vec2(u, 0.03), 3.0).rgb) + lum(textureLod(uBl, vec2(u, 0.97), 3.0).rgb) + lum(textureLod(uBl, vec2(0.03, u), 3.0).rgb) + lum(textureLod(uBl, vec2(0.97, u), 3.0).rgb);
+  }
+  o = vec4(s / 64.0, 0.0, 0.0, 1.0);
+}`;
+export const MB4A_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uBl;
+uniform sampler2D uVel;
+uniform sampler2D uPol;
+uniform vec4 uV;   // x = しきい / y = CSS px → 縮めた面の画素 / z = なぞる回数 / w = 時刻
+uniform vec4 uL;   // 色ごとの なぞる長さ(動きに対する割合): 芯, 水色, 緑, 赤
+uniform vec4 uD;   // 色ごとの ぼかしの段(mip): 芯, 水色, 緑, 赤
+uniform vec4 uG;   // x = 濃さ / y = 地が白いと見なす 縁の明るさ / z・w = 出しはじめる・出しきる 動きの長さ(CSS px)
+in vec2 vUv;
+out vec4 o;
+float kw;
+float h2(vec2 p){ p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float sig(vec3 c){ float l = dot(c, vec3(0.299, 0.587, 0.114)); return kw > 0.5 ? clamp(1.0 - l / 0.92, 0.0, 1.0) : l; }
+void main(){
+  vec4 V = texture(uVel, vUv);
+  if (V.b < 1e-3) { o = vec4(0.0); return; }
+  vec2 v = V.rg / V.b; float sp = length(v);
+  float on = smoothstep(uG.z, uG.w, sp) * smoothstep(0.0, 0.6, V.b);
+  if (on <= 0.0) { o = vec4(0.0); return; }
+  kw = step(uG.y, texelFetch(uPol, ivec2(0), 0).r);
+  vec2 isz = vec2(textureSize(uBl, 0));
+  vec2 du = vec2(v.x, -v.y) * uV.y / isz;            // なぞる向き(物が いま居る向き)。uv の上で、動き1回分
+  float N = uV.z, jt = h2(gl_FragCoord.xy + uV.w * 13.0);
+  vec4 sm = vec4(0.0), sw = vec4(0.0), rm = vec4(0.0);
+  vec4 h0 = vec4(0.0);
+  h0.x = sig(textureLod(uBl, vUv, uD.x).rgb); h0.y = sig(textureLod(uBl, vUv, uD.y).rgb); h0.z = sig(textureLod(uBl, vUv, uD.z).rgb); h0.w = sig(textureLod(uBl, vUv, uD.w).rgb);
+  for (int k = 0; k < 20; k++) {
+    if (float(k) >= N) break;
+    float tau = (float(k) + jt) / N;                   // 0 = いま … 1 = いちばん古い
+    vec4 wb = 1.0 - smoothstep(uL * 0.7, uL, vec4(tau)); // 色ごとの 届く長さ(端は なめらかに)
+    sw += wb;
+    vec2 q = vUv + du * tau;
+    vec4 Vq = texture(uVel, q);
+    float sim = Vq.b > 1e-3 ? smoothstep(0.6, 0.9, dot(Vq.rg / Vq.b, v) / max(sp * sp, 1e-4)) * smoothstep(0.0, 0.5, Vq.b) : 0.0; // 同じ向きに動いている物の光だけ
+    if (sim <= 0.0) continue;
+    vec4 sg = vec4(0.0);
+    sg.w = sig(textureLod(uBl, q, uD.w).rgb);
+    if (wb.z > 0.0) sg.z = sig(textureLod(uBl, q, uD.z).rgb);
+    if (wb.y > 0.0) sg.y = sig(textureLod(uBl, q, uD.y).rgb);
+    if (wb.x > 0.0) sg.x = sig(textureLod(uBl, q, uD.x).rgb);
+    sm += sg * wb * sim;
+    rm = max(rm, max(sg - h0, 0.0) * wb);              // 色ごとの 届く範囲に 光(墨)が有るか(いちばん強い所)
+  }
+  vec4 I = max(sm / max(sw, vec4(1e-4)) - h0.x, 0.0);  // いま この場所に 元から有る分を 超える分だけ
+  vec3 hw = smoothstep(vec3(0.2), vec3(0.7), rm.xyz / max(rm.w, 1e-4)); // 芯・水色・緑が 赤に対して どれだけ届いているか(尾の先・外の縁は 赤だけ。物の近く・芯の上ほど 白青)
+  float E = max(max(I.x, I.y), max(I.z, I.w));        // 新しい光ほど 濃い(短い色ほど 量が詰まる)
+  o = vec4(hw, (1.0 - exp(-max(E - uV.x, 0.0) * uG.x)) * on);
+}`;
+export const MB4B_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uImg;
+uniform sampler2D uTr;
+uniform sampler2D uPol;
+uniform vec4 uM;   // x・y = 形の濃さで 隠す 下と上の端 / z = 粒の強さ / w = 時刻
+uniform vec4 uP;   // x = -(使わない)/ y = 0 = 黒地の回(明るいほうを取る)・1 = 白地の回(暗いほうを取る)/ z = 白地の色の付け方(0 = 色の付いた墨 / 1 = 光の残像を反転)/ w = 粒の大きさ(画素)
+uniform float uKw; // 地が白いと見なす 縁の明るさ
+uniform sampler2D uScr; // 仕上げの後の画面(縮めた写し)。仕上げは 拍ごとに 画面の一部・全部を反転するので、画面の地の白黒は 画素ごとに 仕上げの前の絵と比べて決める
+uniform sampler2D uBl;  // 仕上げの前の絵(縮めた物)
+in vec2 vUv;
+out vec4 o;
+float h2(vec2 p){ p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+void main(){
+  float neu = uP.y > 0.5 ? 1.0 : 0.0;
+  vec4 T = texture(uTr, vUv);
+  float kw = step(uKw, texelFetch(uPol, ivec2(0), 0).r);
+  float S = dot(texture(uScr, vUv).rgb, vec3(0.299, 0.587, 0.114)), K = dot(textureLod(uBl, vUv, 0.0).rgb, vec3(0.299, 0.587, 0.114));
+  float iv = abs(S - K) > 0.6 && abs(S - (1.0 - K)) < 0.3 ? 1.0 : 0.0; // この画素は 仕上げで反転されているか(はっきり反転している所だけ。にじみで明るい所を 反転と見ない)
+  float sw = abs(kw - iv);                             // 画面の地が白いか(この画素で)
+  if (T.a < 0.5 / 255.0 || abs(sw - uP.y) > 0.5) { o = vec4(vec3(neu), 1.0); return; }
+  float l = dot(texelFetch(uImg, ivec2(gl_FragCoord.xy), 0).rgb, vec3(0.299, 0.587, 0.114));
+  float s = kw > 0.5 ? clamp(1.0 - l / 0.92, 0.0, 1.0) : l;
+  float m = 1.0 - smoothstep(uM.x, uM.y, s);          // 形の濃い所では 隠す(形は 既定の絵のまま)
+  float n = 1.0 + uM.z * (2.0 * h2(floor(gl_FragCoord.xy / uP.w) + floor(uM.w * 24.0) * vec2(17.0, 31.0)) - 1.0);
+  float a = clamp(T.a * m * n, 0.0, 1.0);
+  if (sw > 0.5 && uP.z < 0.5) { // 白地: 色の付いた墨(芯 = 青黒い墨 → 青緑 → 緑 → 尾の先・外の縁 = 赤)
+    vec3 c = vec3(190.0, 62.0, 52.0) / 255.0;
+    c = mix(c, vec3(28.0, 128.0, 78.0) / 255.0, T.b);
+    c = mix(c, vec3(0.0, 112.0, 138.0) / 255.0, T.g);
+    c = mix(c, vec3(22.0, 28.0, 52.0) / 255.0, T.r);
+    o = vec4(mix(vec3(1.0), c, a), 1.0);
+    return;
+  }
+  // 光の残像(参照の色): 尾の先・外の縁 = 赤 → 緑 → 水色 → 芯 白青
+  vec3 c = vec3(158.0, 76.0, 70.0) / 255.0;
+  c = mix(c, vec3(56.0, 190.0, 120.0) / 255.0, T.b);
+  c = mix(c, vec3(40.0, 182.0, 165.0) / 255.0, T.g);
+  c = mix(c, vec3(61.0, 171.0, 205.0) / 255.0, T.r * 0.6);
+  c = mix(c, vec3(205.0, 243.0, 255.0) / 255.0, smoothstep(0.5, 1.0, T.r));
+  vec3 L = c * a;
+  o = vec4(sw > 0.5 ? vec3(1.0) - L : L, 1.0);         // 白地の別の付け方(z = 1): 光の残像を そのまま反転
 }`;
