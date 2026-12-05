@@ -217,9 +217,12 @@ export function mountMorph(root: HTMLElement) {
   //   &mbs=2 = もう一段強い(gB・gW・cap・K・lmax を上げる)
   const MB3S = new URLSearchParams(location.search).get('mbs') === '2' ? 2 : 1;
   const MB3P = { N: 16, Dn: 0.6, Dw: 2.2, kap: 1.0, beta: 4, Cw: 0.9, ge: 1.0, ga: 1.0, reach: 0.9, gam: 1.0, pc: 0.3, f0: 0.8, K: 6, fd: 0.5, fp: 1, th: 0.04, s0: 5, s1: 18, W: 10, lmax: 0.12, gB: 1.0, gW: 0.85, cap: 0.78, uf: 0.6, gn: 0.06, gr: 1, ramp: 0.8, dbgc: 0,
-    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][] };
+    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined };
   // ?nav=1: 全場面にかける(本人 2026-12-06「一部しかブラーがついてない」)。&mbscn=5 で 前の5場面だけに戻す
   if (NAV1 && new URLSearchParams(location.search).get('mbscn') !== '5') MB3P.win = [[1.3, 99.4]];
+  // ?nav=1(2026-12-06 本人「3Dオブジェクトはブラーでてない。大きく動いたら大きくブラーが出るはず」): 長い線(機材・網・4次元の輪の線)も書く / 長さの上限を 画面の高さの 12% → 40% / 飛んだと見なすのは その 2.5倍から
+  //   (カメラの露光と同じく、残像の長さ = 画面の上の速さ × 露光の秒。上限で切ると 速い物ほど 短く見える)。&mbx=0 で 前のまま
+  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 2.5 });
   if (MB3S === 2) Object.assign(MB3P, { gB: 1.5, gW: 1.2, cap: 0.88, K: 8, lmax: 0.16 });
   // mball=1: th = 0。濃さは いまの場所の光を引かない値(シェーダーの MBALL。色を決める年齢・縁は kap = 1 のまま引いた値 = ?mb=3 と同じ色の順)/ K = 形の明るさに対する 残像の濃さの割合(直線)/ s0・s1 = 遅い物にも出す
   //   thw = 白地だけの しきい(紙の地紋の薄い墨。0 にすると 紙全体が 薄く色づいて濁る: 20.5秒で 画面の 7割の画素が変わった)。黒地は しきい 0
@@ -237,7 +240,9 @@ export function mountMorph(root: HTMLElement) {
   const MB_CUTS = [1.2, 36.0, 43.0, 54.0, 61.5, 72.0, 84.0]; // 絵を切り替える時刻(展開の秒)。この直後は さかのぼりを 切り替わりまでに縮める(前の場面の位置との差を 動きにしない)
   const mbLast = { on: 0, dT: 0, sc: 0, ms: 0, err: 0, w: 0, h: 0, vfast: 0, vmax: 0, tcov: 0, pol: 0, pol2: 0 }; // pol2 = (?mb=2)画面全体の明るさ // vfast・vmax・tcov・pol は dbg = 3 の時だけ(読み出すので遅い): 速さの面で s1 を超える画素の割合 / 速さの最大(CSS px)/ 残像が 0.05 を超える画素の割合 / 縁の明るさ
   let mbVW = 0, mbVH = 0, mbTW = 0, mbTH = 0, mbSW = 0, mbSH = 0, mbProg: WebGLProgram | null = null, mbWarm = false, mbWarmed = false;
-  let mbL: { q: WebGLUniformLocation | null, q2: WebGLUniformLocation | null, q3: WebGLUniformLocation | null, r: WebGLUniformLocation | null, c: WebGLUniformLocation | null, g: WebGLUniformLocation | null } | null = null;
+  const mbCur = [0, 0, 0, 0, 0, 0, 0, 0], mbHist: number[][] = []; // 機材の移り・分解・回す角・傾き / 視点のずれ x・y / 傾き x・y
+  const mbPast = (ago: number) => { const tt = now - ago; let b = mbHist[0]; for (const hh of mbHist) { if (hh[0] > tt) break; b = hh; } return b; };
+  let mbL: { q: WebGLUniformLocation | null, q2: WebGLUniformLocation | null, q3: WebGLUniformLocation | null, r: WebGLUniformLocation | null, c: WebGLUniformLocation | null, g: WebGLUniformLocation | null, o: WebGLUniformLocation | null, v: WebGLUniformLocation | null } | null = null;
   const pu = { beat: gl.getUniformLocation(post, 'uBeat'), dark: gl.getUniformLocation(post, 'uDark'), glare: gl.getUniformLocation(post, 'uGlare'), cine: gl.getUniformLocation(post, 'uCine'), sunG: gl.getUniformLocation(post, 'uSunG'), droste: gl.getUniformLocation(post, 'uDroste'), inv: gl.getUniformLocation(post, 'uInv'), boost: gl.getUniformLocation(post, 'uBoost'), dpr: gl.getUniformLocation(post, 'uDpr'), grade: gl.getUniformLocation(post, 'uGrade'), analog: gl.getUniformLocation(post, 'uAnalog'), time: gl.getUniformLocation(post, 'uTime'), res: gl.getUniformLocation(post, 'uRes'), lpn: gl.getUniformLocation(post, 'uLPn'), car: gl.getUniformLocation(post, 'uCar'), carL: gl.getUniformLocation(post, 'uCarL'), carW: gl.getUniformLocation(post, 'uCarW') };
   const fl = { view: gl.getUniformLocation(floor, 'uView'), light: gl.getUniformLocation(floor, 'uLight'), solid: gl.getUniformLocation(floor, 'uSolid') };
   gl.useProgram(fade);
@@ -2861,7 +2866,7 @@ export function mountMorph(root: HTMLElement) {
     }
     const mbU = [gl!.TEXTURE10, gl!.TEXTURE11, gl!.TEXTURE12, gl!.TEXTURE14, gl!.TEXTURE15], mbPv = mbU.map((u) => { gl!.activeTexture(u); return gl!.getParameter(gl!.TEXTURE_BINDING_2D) as WebGLTexture | null; }); // 借りる前の物
     gl!.activeTexture(gl!.TEXTURE2);
-    if (mbProg !== prog) { mbProg = prog; mbL = { q: gl!.getUniformLocation(prog, 'uMq'), q2: gl!.getUniformLocation(prog, 'uMq2'), q3: gl!.getUniformLocation(prog, 'uMq3'), r: gl!.getUniformLocation(prog, 'uMqR'), c: gl!.getUniformLocation(prog, 'uMqC'), g: gl!.getUniformLocation(prog, 'uMqG') }; }
+    if (mbProg !== prog) { mbProg = prog; mbL = { q: gl!.getUniformLocation(prog, 'uMq'), q2: gl!.getUniformLocation(prog, 'uMq2'), q3: gl!.getUniformLocation(prog, 'uMq3'), r: gl!.getUniformLocation(prog, 'uMqR'), c: gl!.getUniformLocation(prog, 'uMqC'), g: gl!.getUniformLocation(prog, 'uMqG'), o: gl!.getUniformLocation(prog, 'uMqO'), v: gl!.getUniformLocation(prog, 'uMqV') }; }
     if (!mbL || !mbL.q) return;
     // (速さの面を描く間は、11〜15番に 機材の表が付いたまま: 描く先の面は どの番にも付けない)
     // 1) 速さの面: 粒ごとに 少し前(t − dTe)と いまの位置の差を、通った道を覆う面に書く(同じプログラム・同じ粒。MB4 の枝を通す)
@@ -2873,7 +2878,10 @@ export function mountMorph(root: HTMLElement) {
     gl!.bindVertexArray(null); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad);
     gl!.uniform4f(mbL.q, 1, dTe, MBP.sh * dTe / dT, 1);
     gl!.uniform4f(mbL.q2, MB3 ? MB3P.W : MB2 ? MB2P.W : MBP.W, (MB3 ? MB3P.lmax : MB2 ? MB2P.lmax : MBP.lmax) * vh, MBP.skip, dT / dTe); // ?mb=2: 道の外へ広げる幅を広く(面の縁を やわらかく)
-    gl!.uniform4f(mbL.q3, MBP.rcap, MBP.jump, MBP.rlong, 0);
+    gl!.uniform4f(mbL.q3, MBP.rcap, MB3P.jump ?? MBP.jump, MBP.rlong, MB3P.lines ? 1 : 0); // w = 長い線も 線ごと書く(?nav=1)
+    { const shR = MBP.sh * dTe / dT, pb = mbPast(shR); // JS で動かしている値の 少し前との差(機材の回り・視点)
+      gl!.uniform4f(mbL.o, pb[1] - mbCur[0], pb[2] - mbCur[1], pb[3] - mbCur[2], pb[4] - mbCur[3]);
+      gl!.uniform4f(mbL.v, pb[5] - mbCur[4], pb[6] - mbCur[5], pb[7] - mbCur[6], pb[8] - mbCur[7]); }
     { // JS が 毎コマ 積み重ねて動かしている値の、少し前との差(その速さ × さかのぼる秒)。管・クライン = 4次元の回り / 4次元の輪 = 切る面 / 網 = 潜る深さ / クライン = 流れの深さ
       const shR = MBP.sh * dTe / dT, nf = 1 - fingOn, tl4 = Math.max(0, t - 43.0);
       gl!.uniform4f(mbL.r, -rv4[0] * shR, -rv4[1] * shR, -rv4[2] * shR, t >= 84 ? -kFlowV * shR : 0);
@@ -3893,6 +3901,7 @@ export function mountMorph(root: HTMLElement) {
         const sA = carMorph ? 1 - Math.min(1, carM / 0.25) : Math.min(1, (now - carSwapAt) / 0.5);
         const carLp = !!lpSec && lpP > 0; // LP へ送る間は、以前の描き方(シェーダーも同じ条件で切り替える)。大きさ・角度も以前のものに
         gl!.uniform4f(u.objM, carM, objEx, objYaw, objPit + (CAR_OLD || carLp ? 0 : CARP.pit));
+        mbCur[0] = carM; mbCur[1] = objEx; mbCur[2] = objYaw; mbCur[3] = objPit + (CAR_OLD || carLp ? 0 : CARP.pit);
         const drawP = CLP.draw >= 0 ? CLP.draw : dtl < 36.0 ? 0 : Math.min(1, Math.max(0, (now - objDrawT) / 2.2)); // 描き上がり(0..1)
         gl!.uniform4f(u.objM2, sA, carA ? baseOf(carA) : wrap[0], carB ? baseOf(carB) : wrap[0], dtl >= 39.6 ? 1 : drawP);
         const lnNow = lnOn();
@@ -3984,6 +3993,10 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform3f(u.light, lightX, lightY, W * 2.6);
     gl!.uniform2f(u.cam, (lightX - vw / 2) * 0.2, (lightY - vh / 2) * 0.2);
     gl!.uniform2f(u.tilt, Math.max(-1, Math.min(1, ((lightX - vw / 2) / vw) * 2.2)), Math.max(-1, Math.min(1, ((lightY - vh / 2) / vh) * 2.2)));
+    if (mbOk) { // 動きのブラー: JS で動かしている値(機材の回り・視点)の 少し前を引けるように、コマごとに残す
+      mbCur[4] = (lightX - vw / 2) * 0.2; mbCur[5] = (lightY - vh / 2) * 0.2; mbCur[6] = Math.max(-1, Math.min(1, ((lightX - vw / 2) / vw) * 2.2)); mbCur[7] = Math.max(-1, Math.min(1, ((lightY - vh / 2) / vh) * 2.2));
+      mbHist.push([now, ...mbCur]); while (mbHist.length > 2 && now - mbHist[0][0] > 2) mbHist.shift();
+    }
 
     // 0) 影の地図(立体が少しでもあるとき)
     const shadowOn = K > 0 && (sFrom === 1 || sTo === 1);

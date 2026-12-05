@@ -174,6 +174,11 @@ float gMbS = 0.0, gMbR = 0.0, gMbK = 0.0; // 少し前の形を求める間だ�
 #define uKl (uKl + vec3(0.0, 0.0, gMbK * uMqR.w))
 #define uCut4 (uCut4 + gMbK * uMqC)
 #define uGaskN (uGaskN + gMbK * uMqG)
+uniform vec4 uMqO;  // 少し前の値との差: 機材の移り・分解・回す角・傾き(uObjM)
+uniform vec4 uMqV;  // 少し前の値との差: 視点のずれ(uCam)・傾き(uTilt)
+#define uObjM (uObjM + gMbK * uMqO)
+#define uCam (uCam + gMbK * uMqV.xy)
+#define uTilt (uTilt + gMbK * uMqV.zw)
 #endif
 const float Mf = ${M}.0;
 const int Mi = ${M};
@@ -4467,9 +4472,21 @@ void mbVel(O A, O P, float sc, bool skip){
   vAlt = vec4(0.0); vRib = vec2(0.0); vShape = vec2(1.0);
   if (skip || sc < 0.02 || max(A.shape.x, A.shape.y) < 1e-3 || max(P.shape.x, P.shape.y) < 1e-3) return; // 見えていない粒・いま現れた粒は 書かない
   float zk = smoothstep(0.0, 1.4, uPart > 0.5 ? uPartT + float(uPart > 1.5) * 9.0 : 0.0);
-  vec2 h = mbProj(A.centre, zk), p = mbProj(P.centre, zk);
+  vec2 h = mbProj(A.centre, zk);
+  gMbK = 1.0; vec2 p = mbProj(P.centre, zk), pc = mbProj(P.corner, zk); gMbK = 0.0; // 少し前の形は 少し前の視点で 画面へ(指で動く視点・機材の回りも 動きに入れる)
   float r0 = length(mbProj(A.corner, zk) - h) * sc;
-  if (r0 > uMq3.z) return; // 長い線は書かない(?sp=3 と同じ。1本の線の上で 動きが場所ごとに大きく違い、1つの速さで代表できない)
+  if (r0 > uMq3.z) {
+    if (uMq3.w < 0.5) return; // 長い線は書かない(?sp=3 と同じ。1本の線の上で 動きが場所ごとに大きく違い、1つの速さで代表できない)
+    // (2026-12-06 本人「3Dオブジェクトはブラーでてない」)長い線も書く: 線の この端の いまの位置と 少し前の位置を結んで、線が通った面を覆う(端ごとに 速さが違ってよい = 回る線)
+    vec2 en = h + (mbProj(A.corner, zk) - h) * sc, ep = p + (pc - p) * sc;
+    vec2 ve = (en - ep) * uMq2.w; float Le = length(ve);
+    if (Le < 0.5 || Le > uMq2.y * uMq3.y) return;
+    if (Le > uMq2.y) { ve *= uMq2.y / Le; Le = uMq2.y; }
+    vec2 q = aQ.y < 0.0 ? en + ve / Le * uMq2.x : en - ve - ve / Le * uMq2.x;
+    vAlt = vec4(1.0, ve, 0.0); vRib = vec2(0.5, 0.0); vShape = vec2(1.0, 1.0);
+    gl_Position = vec4(q.x / uView.x * 2.0 - 1.0, 1.0 - q.y / uView.y * 2.0, 0.0, 1.0);
+    return;
+  }
   float r = min(r0, uMq3.x); // 粒の大きさ
   vec2 v = (h - p) * uMq2.w; float L = length(v);
   if (L < 0.5 || L > uMq2.y * uMq3.y) return; // 止まっている粒 / 場面の切り替わりで 飛んだ粒
