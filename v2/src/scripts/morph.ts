@@ -76,6 +76,11 @@ export function mountMorph(root: HTMLElement) {
   // (試作 ?mb=3。2026-12-05 本人 ?mb=2 に「新しい動画のやつなんか弱くなっちゃったな」)?mb=2 の場面・入り出・形を守る作りのまま、強さ・長さ・色の濃さを ?mb=1 以上に戻した版。
   // 重さ: ふつうの描画は 既定のシェーダー(MB4 なし)。入れる区間の中だけ MB4 入りのプログラムへ入れ替える(VS_MB。uniform は 札で付け替える)
   const MB3 = root.dataset.set === '3d' && !SP3 && MBQ === '3';
+  // (試作 ?mb=3&mball=1・2。2026-12-05 本人「全体にかけるとどうなる？…なんか一部だけにかかっているようにも見えるんだよな」)?mb=3 の残像を 明るい所だけでなく 動いている形の全体に。
+  // mball=1: 明るさのしきい と「いまの場所より明るい分だけ」を外し、残像の濃さを 形の明るさ(白地では墨の濃さ)に比例させる(頭打ちの曲線をやめて 直線)。速さのしきいも下げる(遅い物にも短く)。
+  // mball=2: 中間(明るさのしきい th だけ半分。速さのしきいは ?mb=3 のまま)。色の順・形の画素を守る作り・区間は ?mb=3 と同じ
+  const MBALLQ = new URLSearchParams(location.search).get('mball');
+  const MBALL = MB3 && (MBALLQ === '1' || MBALLQ === '2') ? (MBALLQ === '1' ? 1 : 2) : 0;
   const VS_FULL = SP3 ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB3 1\n') : MB ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB4 1\n') : VS_E3;
   const FS_FULL = SP3 ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB3 1\n') : MB ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n') : FS_E3;
   const VS_MB = MB3 ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB4 1\n') : '', FS_MB = MB3 ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n') : ''; // ?mb=3: 区間の中だけ使う
@@ -183,7 +188,7 @@ export function mountMorph(root: HTMLElement) {
   // 浮動小数の面に描けない端末(EXT_color_buffer_float なし)では 何もしない(既定の絵のまま)。既定では プログラムも面も作らない
   const mbOk = (MB || MB3) && !!gl.getExtension('EXT_color_buffer_float');
   const MB23 = MB2 || MB3; // ?mb=2 と ?mb=3 で 同じ所(地の決め方 MB5P_FS・画面の写しを同じ大きさで・区間)
-  const mbPP = mbOk ? build(FADE_VS, MB23 ? MB5P_FS : MB4P_FS) : null, mbPA = mbOk ? build(FADE_VS, MB3 ? MB6A_FS : MB2 ? MB5A_FS : MB4A_FS) : null, mbPB = mbOk ? build(FADE_VS, MB3 ? MB6B_FS : MB2 ? MB5B_FS : MB4B_FS) : null; // ?mb=2 は 地の決め方・なぞり方・重ね方が別のシェーダー(速さの面は同じ)
+  const mbPP = mbOk ? build(FADE_VS, MB23 ? MB5P_FS : MB4P_FS) : null, mbPA = mbOk ? build(FADE_VS, MB3 ? (MBALL === 1 ? MB6A_FS.replace('precision highp float;\n', 'precision highp float;\n#define MBALL 1\n') : MB6A_FS) : MB2 ? MB5A_FS : MB4A_FS) : null, mbPB = mbOk ? build(FADE_VS, MB3 ? MB6B_FS : MB2 ? MB5B_FS : MB4B_FS) : null; // ?mb=2 は 地の決め方・なぞり方・重ね方が別のシェーダー(速さの面は同じ)
   const mbT = mbPA ? { vel: gl.createTexture(), bl: gl.createTexture(), tr: gl.createTexture(), pol: gl.createTexture(), scr: gl.createTexture() } : null;
   const mbF = mbPA ? { vel: gl.createFramebuffer(), bl: gl.createFramebuffer(), tr: gl.createFramebuffer(), pol: gl.createFramebuffer(), scr: gl.createFramebuffer() } : null;
   const mbUA = mbPA ? { v: gl.getUniformLocation(mbPA, 'uV'), l: gl.getUniformLocation(mbPA, 'uL'), d: gl.getUniformLocation(mbPA, 'uD'), g: gl.getUniformLocation(mbPA, 'uG'), c: gl.getUniformLocation(mbPA, 'uC'), f: gl.getUniformLocation(mbPA, 'uF') } : null;
@@ -209,8 +214,12 @@ export function mountMorph(root: HTMLElement) {
   //   &mbs=2 = もう一段強い(gB・gW・cap・K・lmax を上げる)
   const MB3S = new URLSearchParams(location.search).get('mbs') === '2' ? 2 : 1;
   const MB3P = { N: 16, Dn: 0.6, Dw: 2.2, kap: 1.0, beta: 4, Cw: 0.9, ge: 1.0, ga: 1.0, reach: 0.9, gam: 1.0, pc: 0.3, f0: 0.8, K: 6, fd: 0.5, fp: 1, th: 0.04, s0: 5, s1: 18, W: 10, lmax: 0.12, gB: 1.0, gW: 0.85, cap: 0.78, uf: 0.6, gn: 0.06, gr: 1, ramp: 0.8, dbgc: 0,
-    win: [[17.5, 27.5], [56.0, 84.0]] as number[][] };
+    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][] };
   if (MB3S === 2) Object.assign(MB3P, { gB: 1.5, gW: 1.2, cap: 0.88, K: 8, lmax: 0.16 });
+  // mball=1: th = 0。濃さは いまの場所の光を引かない値(シェーダーの MBALL。色を決める年齢・縁は kap = 1 のまま引いた値 = ?mb=3 と同じ色の順)/ K = 形の明るさに対する 残像の濃さの割合(直線)/ s0・s1 = 遅い物にも出す
+  //   thw = 白地だけの しきい(紙の地紋の薄い墨。0 にすると 紙全体が 薄く色づいて濁る: 20.5秒で 画面の 7割の画素が変わった)。黒地は しきい 0
+  if (MBALL === 1) Object.assign(MB3P, { th: 0, thw: 0.03, K: MB3S === 2 ? 1.6 : 1.2, s0: 1, s1: 6 });
+  if (MBALL === 2) Object.assign(MB3P, { th: MB3P.th * 0.5 });
   const mb3Env = (t: number) => { // ?mb=2 と同じ形(区間の外は 0)
     for (const [a, b] of MB3P.win) if (t > a && t < b) { const r = MB3P.ramp, u = Math.min(1, (t - a) / r, (b - t) / r); return u * u * (3 - 2 * u); }
     return 0;
@@ -2989,7 +2998,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbF.tr); gl!.viewport(0, 0, tw, th);
     gl!.useProgram(mbPA);
     if (MB3) { // ?mb=3: 色を 1つの数(0 = 芯 白青 … 1 = 尾の先 赤)で なめらかに決める(MB6A_FS)
-      gl!.uniform4f(mbUA.v, MB3P.th, tw / Math.max(1, vw), MB3P.N, t);
+      gl!.uniform4f(mbUA.v, MBALL === 1 ? MB3P.thw : MB3P.th, tw / Math.max(1, vw), MB3P.N, t); // mball=1: シェーダーは 白地だけ この値を しきいに使う
       gl!.uniform4f(mbUA.l, MB3P.Dn, MB3P.Dw, MB3P.kap, MB3P.beta);
       gl!.uniform4f(mbUA.d, MB3P.Cw, MB3P.ge, MB3P.ga, MB3P.dbgc > 1 ? 1 : 0);
       gl!.uniform4f(mbUA.g, MB3P.K, MB3P.fd, MB3P.s0, MB3P.s1);

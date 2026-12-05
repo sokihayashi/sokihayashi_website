@@ -6664,6 +6664,9 @@ void main(){
   float N = uV.z, jt = h2(gl_FragCoord.xy + uV.w * 13.0);
   float hn = sig(textureLod(uBl, vUv, uL.x).rgb) * uL.z, hw = sig(textureLod(uBl, vUv, uL.y).rgb) * uL.z;
   float Pn = 0.0, Pw = 0.0, sN = 0.0, sD = 0.0, tN = 0.0;
+#ifdef MBALL
+  float Qa = 0.0; // ?mb=3&mball=1: 残像の濃さは 形の明るさ そのもの(いまの場所の光を引かない)。色(年齢・縁)は ?mb=3 と同じく 引いた値で決める
+#endif
   vec2 q = vUv + du * (jt / N), dq = du / N, vp = v; // 速さの向きを 1歩ずつ たどる(回る物では 弧に沿って なぞる。まっすぐ動く物では ?mb=2 と同じ まっすぐ)
   for (int k = 0; k < 24; k++) {
     if (float(k) >= N) break;
@@ -6678,17 +6681,32 @@ void main(){
     float f = sim * (1.0 - uG.y * pow(tau, uF.x)); // 古い光ほど 薄く
     float pn = max(sig(textureLod(uBl, qs, uL.x).rgb) - hn, 0.0) * f;
     float pw = max(sig(textureLod(uBl, qs, uL.y).rgb) - hw, 0.0) * f * uD.x;
+#ifdef MBALL
+    Qa = max(Qa, max(sig(textureLod(uBl, qs, uL.x).rgb), sig(textureLod(uBl, qs, uL.y).rgb) * uD.x) * f);
+#endif
     if (pn > Pn) tN = tau;
     Pn = max(Pn, pn); Pw = max(Pw, pw);
     float e = max(pn, pw) * exp(-uL.w * tau);          // 新しい光ほど 重く(いちばん新しい光の 年齢に寄せる)
     sN += e * tau; sD += e;
   }
+#ifdef MBALL
+  float A = Qa;
+#else
   float A = max(Pn, Pw);
+#endif
   if (A <= 1e-4) { o = vec4(0.0); return; }
   float ag0 = sN / max(sD, 1e-5), age = clamp(ag0 / uF.y, 0.0, 1.0);
+#ifdef MBALL
+  float edge = max(Pn, Pw) > 1e-4 ? clamp(1.0 - Pn / max(Pw, 1e-4), 0.0, 1.0) : 0.0;
+#else
   float edge = clamp(1.0 - Pn / max(Pw, 1e-4), 0.0, 1.0);
+#endif
   float u = pow(clamp(1.0 - (1.0 - age * uD.z) * (1.0 - edge * uD.y), 0.0, 1.0), uF.z);
+#ifdef MBALL
+  float a = clamp(max(A - step(0.5, texelFetch(uPol, ivec2(0), 0).g) * uV.x, 0.0) * uG.x, 0.0, 1.0) * (1.0 - smoothstep(uF.w, 1.0, ag0)) * 0.5 * on; // ?mb=3&mball=1: 濃さを 形の明るさ(白地では墨の濃さ)に比例させる(頭打ちの曲線にしない = 明るい所だけが目立たない)。しきいは 黒地 0 / 白地(仕上げの後の画面で決める地)は 地紋の薄い光(3% ほど)だけを除く uV.x
+#else
   float a = (1.0 - exp(-max(A - uV.x, 0.0) * uG.x)) * (1.0 - smoothstep(uF.w, 1.0, ag0)) * 0.5 * on; // 尾の先は 年齢で なめらかに 0 へ。面には 1/2 で入れ、重ねる時に 地ごとの強さを掛ける
+#endif
   o = vec4(vec3(u, age, uD.w > 0.5 ? tN : edge) * a, a);
 }`;
 export const MB6B_FS = `#version 300 es
