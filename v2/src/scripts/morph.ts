@@ -71,7 +71,9 @@ export function mountMorph(root: HTMLElement) {
   const FS_E3 = END3D ? FS.replace('precision highp float;\n', 'precision highp float;\n#define END3D 1\n') : FS;
   // (試作 ?mb=1。2026-12-05 本人「試作の表現自体はいいと思う。試しに他にも組み込んでみて」)?sp=3 の 動きのブラーを 全場面に。この時だけ、シェーダーに その式(MB4)を入れる(?sp=3 と一緒には使わない)
   // (試作 ?mb=2。2026-12-05 本人「色あるのかっこいいじゃん」)?mb=1 の続き: 網・焼けた紙・毛のクラドニ・管・銀河 だけに、色の順を参照どおりに。シェーダーの式(MB4)は ?mb=1 と同じ物を使う
-  const MBQ = new URLSearchParams(location.search).get('mb');
+  // ?nav=1(入口の試作)は、動きのブラー(?mb=3&mball=1)も一緒に入れる。&mb=0 で外す / &mb=… や &mball=… を書けば そちらが先
+  const NAV1 = new URLSearchParams(location.search).get('nav') === '1';
+  const MBQ = new URLSearchParams(location.search).get('mb') ?? (NAV1 ? '3' : null);
   const MB = root.dataset.set === '3d' && !SP3 && (MBQ === '1' || MBQ === '2'), MB2 = MB && MBQ === '2';
   // (試作 ?mb=3。2026-12-05 本人 ?mb=2 に「新しい動画のやつなんか弱くなっちゃったな」)?mb=2 の場面・入り出・形を守る作りのまま、強さ・長さ・色の濃さを ?mb=1 以上に戻した版。
   // 重さ: ふつうの描画は 既定のシェーダー(MB4 なし)。入れる区間の中だけ MB4 入りのプログラムへ入れ替える(VS_MB。uniform は 札で付け替える)
@@ -79,7 +81,7 @@ export function mountMorph(root: HTMLElement) {
   // (試作 ?mb=3&mball=1・2。2026-12-05 本人「全体にかけるとどうなる？…なんか一部だけにかかっているようにも見えるんだよな」)?mb=3 の残像を 明るい所だけでなく 動いている形の全体に。
   // mball=1: 明るさのしきい と「いまの場所より明るい分だけ」を外し、残像の濃さを 形の明るさ(白地では墨の濃さ)に比例させる(頭打ちの曲線をやめて 直線)。速さのしきいも下げる(遅い物にも短く)。
   // mball=2: 中間(明るさのしきい th だけ半分。速さのしきいは ?mb=3 のまま)。色の順・形の画素を守る作り・区間は ?mb=3 と同じ
-  const MBALLQ = new URLSearchParams(location.search).get('mball');
+  const MBALLQ = new URLSearchParams(location.search).get('mball') ?? (NAV1 ? '1' : null);
   const MBALL = MB3 && (MBALLQ === '1' || MBALLQ === '2') ? (MBALLQ === '1' ? 1 : 2) : 0;
   const VS_FULL = SP3 ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB3 1\n') : MB ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB4 1\n') : VS_E3;
   const FS_FULL = SP3 ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB3 1\n') : MB ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n') : FS_E3;

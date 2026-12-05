@@ -281,12 +281,12 @@ export function mountNav(root: HTMLElement): () => void {
 
   const pa = new Float32Array(NP * 4);
   const t0 = now();
-  let raf = 0, idleCleared = false;
+  let raf = 0, idleCleared = false, lastF = performance.now() / 1000;
   const frame = () => {
     raf = requestAnimationFrame(frame);
     const t = now();
-    if (hook && !exiting && fr++ % 8 === 0) hook(sample);
-    dark += (darkT - dark) * 0.25;
+    if (hook && !exiting && fr++ % 4 === 0) hook(sample);
+    { const pn = performance.now() / 1000; dark += (darkT - dark) * Math.min(1, (pn - lastF) / 0.12); lastF = pn; }
     ghost(t);
     while (pts.length && t - pts[0].t > 1.7) pts.shift();
     for (let i = 0; i < boxes.length; i++) if (lit(i, t) > 0.32) litAt[i] = t;
