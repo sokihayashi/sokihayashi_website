@@ -24,7 +24,7 @@ import type { TypeForm } from './typeForm';
 
 import {
   M, SEG, NV, NU, TILES, HOLD, RAMP, SPREAD, STATE_LEN, ACOLS, AROWS, CELL, NAMES,
-  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS, BKT_FS, SP_VS, SP_FS, SP3_FS, MB4P_FS, MB4A_FS, MB4B_FS, MB5P_FS, MB5A_FS, MB5B_FS,
+  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS, BKT_FS, SP_VS, SP_FS, SP3_FS, MB4P_FS, MB4A_FS, MB4B_FS, MB5P_FS, MB5A_FS, MB5B_FS, MB6A_FS, MB6B_FS,
 } from './morphShaders';
 
 export function mountMorph(root: HTMLElement) {
@@ -73,8 +73,12 @@ export function mountMorph(root: HTMLElement) {
   // (試作 ?mb=2。2026-12-05 本人「色あるのかっこいいじゃん」)?mb=1 の続き: 網・焼けた紙・毛のクラドニ・管・銀河 だけに、色の順を参照どおりに。シェーダーの式(MB4)は ?mb=1 と同じ物を使う
   const MBQ = new URLSearchParams(location.search).get('mb');
   const MB = root.dataset.set === '3d' && !SP3 && (MBQ === '1' || MBQ === '2'), MB2 = MB && MBQ === '2';
+  // (試作 ?mb=3。2026-12-05 本人 ?mb=2 に「新しい動画のやつなんか弱くなっちゃったな」)?mb=2 の場面・入り出・形を守る作りのまま、強さ・長さ・色の濃さを ?mb=1 以上に戻した版。
+  // 重さ: ふつうの描画は 既定のシェーダー(MB4 なし)。入れる区間の中だけ MB4 入りのプログラムへ入れ替える(VS_MB。uniform は 札で付け替える)
+  const MB3 = root.dataset.set === '3d' && !SP3 && MBQ === '3';
   const VS_FULL = SP3 ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB3 1\n') : MB ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB4 1\n') : VS_E3;
   const FS_FULL = SP3 ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB3 1\n') : MB ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n') : FS_E3;
+  const VS_MB = MB3 ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB4 1\n') : '', FS_MB = MB3 ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n') : ''; // ?mb=3: 区間の中だけ使う
   // 軽量化(2026-11-30): 頂点シェーダーを 2本に分ける仕組み(展開の流れ = /lab/morph-3d/ だけ)。**既定では使わない(前のとおり 1本)。?vs=split の時だけ**。
   // 既定にしていない理由: (1) 最初の場面用で描いている間、検証環境で 35画素ほどが 1/255 だけ違った(式は同じだが、コンパイラーの丸めが 1本の時と そろわない)。
   // (2) 実機で 最初の絵が どれだけ早くなるか、入れ替えの時に どれだけ止まるかを、まだ測っていない。実機で ?perf=1 と ?perf=1&vs=split の 3行目(longest)を比べてから決める。
@@ -177,15 +181,16 @@ export function mountMorph(root: HTMLElement) {
   let sp3L: { mb: WebGLUniformLocation | null, mb2: WebGLUniformLocation | null, mb3: WebGLUniformLocation | null } | null = null;
   // ---- ?mb=1 の試作(2026-12-05): ?sp=3 と同じ方式の 動きのブラーを 全場面に(粒は いま と 少し前 を 同じ式で求め、差を速さの面に書く)。直し2つ: 色ごとに別の長さで なぞる / なぞる元の絵を 先に ぼかす。
   // 浮動小数の面に描けない端末(EXT_color_buffer_float なし)では 何もしない(既定の絵のまま)。既定では プログラムも面も作らない
-  const mbOk = MB && !!gl.getExtension('EXT_color_buffer_float');
-  const mbPP = mbOk ? build(FADE_VS, MB2 ? MB5P_FS : MB4P_FS) : null, mbPA = mbOk ? build(FADE_VS, MB2 ? MB5A_FS : MB4A_FS) : null, mbPB = mbOk ? build(FADE_VS, MB2 ? MB5B_FS : MB4B_FS) : null; // ?mb=2 は 地の決め方・なぞり方・重ね方が別のシェーダー(速さの面は同じ)
+  const mbOk = (MB || MB3) && !!gl.getExtension('EXT_color_buffer_float');
+  const MB23 = MB2 || MB3; // ?mb=2 と ?mb=3 で 同じ所(地の決め方 MB5P_FS・画面の写しを同じ大きさで・区間)
+  const mbPP = mbOk ? build(FADE_VS, MB23 ? MB5P_FS : MB4P_FS) : null, mbPA = mbOk ? build(FADE_VS, MB3 ? MB6A_FS : MB2 ? MB5A_FS : MB4A_FS) : null, mbPB = mbOk ? build(FADE_VS, MB3 ? MB6B_FS : MB2 ? MB5B_FS : MB4B_FS) : null; // ?mb=2 は 地の決め方・なぞり方・重ね方が別のシェーダー(速さの面は同じ)
   const mbT = mbPA ? { vel: gl.createTexture(), bl: gl.createTexture(), tr: gl.createTexture(), pol: gl.createTexture(), scr: gl.createTexture() } : null;
   const mbF = mbPA ? { vel: gl.createFramebuffer(), bl: gl.createFramebuffer(), tr: gl.createFramebuffer(), pol: gl.createFramebuffer(), scr: gl.createFramebuffer() } : null;
   const mbUA = mbPA ? { v: gl.getUniformLocation(mbPA, 'uV'), l: gl.getUniformLocation(mbPA, 'uL'), d: gl.getUniformLocation(mbPA, 'uD'), g: gl.getUniformLocation(mbPA, 'uG'), c: gl.getUniformLocation(mbPA, 'uC'), f: gl.getUniformLocation(mbPA, 'uF') } : null;
   const mbUB = mbPB ? { m: gl.getUniformLocation(mbPB, 'uM'), p: gl.getUniformLocation(mbPB, 'uP'), kw: gl.getUniformLocation(mbPB, 'uKw'), b: gl.getUniformLocation(mbPB, 'uB'), a: gl.getUniformLocation(mbPB, 'uA'), bw: gl.getUniformLocation(mbPB, 'uBw'), aw: gl.getUniformLocation(mbPB, 'uAw') } : null;
   // 借りる番(10 = 仕上げの後の画面の写し / 11 = 速さの面 / 12 = ぼかした絵 / 14 = 残像の縮めた面 / 15 = 地の明るさ)。10〜15番は 機材の表の番なので、借りる前の物を覚えておき、描き終えたら 必ず元へ戻す
   if (mbPP && mbPA && mbPB) {
-    gl.useProgram(mbPP); gl.uniform1i(gl.getUniformLocation(mbPP, 'uBl'), 12); if (MB2) gl.uniform1i(gl.getUniformLocation(mbPP, 'uScr'), 10);
+    gl.useProgram(mbPP); gl.uniform1i(gl.getUniformLocation(mbPP, 'uBl'), 12); if (MB23) gl.uniform1i(gl.getUniformLocation(mbPP, 'uScr'), 10);
     gl.useProgram(mbPA); gl.uniform1i(gl.getUniformLocation(mbPA, 'uBl'), 12); gl.uniform1i(gl.getUniformLocation(mbPA, 'uVel'), 11); gl.uniform1i(gl.getUniformLocation(mbPA, 'uPol'), 15);
     gl.useProgram(mbPB); gl.uniform1i(gl.getUniformLocation(mbPB, 'uImg'), 2); gl.uniform1i(gl.getUniformLocation(mbPB, 'uTr'), 14); gl.uniform1i(gl.getUniformLocation(mbPB, 'uPol'), 15); gl.uniform1i(gl.getUniformLocation(mbPB, 'uScr'), 10); gl.uniform1i(gl.getUniformLocation(mbPB, 'uBl'), 12);
     gl.useProgram(post);
@@ -198,6 +203,18 @@ export function mountMorph(root: HTMLElement) {
   //   C = 色ごとの 強さの戻し / b0・b1 = 色の帯の切り替わりの端(黒地)/ bw = 同じ(白地)/ gn・gr = 粒 / ramp = 場面の入り・出で 量を上げ下げする秒 / win = 入れる区間(展開の秒)
   const MB2P = { L: [0.14, 0.3, 0.55, 1.0], D: [0.5, 1.0, 1.6, 2.2], C: [1.0, 1.2, 1.5, 2.0], N: 14, K: 8, fd: 0.7, fp: 1, fe: 0.1, th: 0.08, gB: 0.6, gW: 0.35, bw: [0.0, 1.0], lmax: 0.06, A: [0.6, 0.75, 0.9], Aw: [0.32, 0.55, 0.85], W: 14, s0: 5, s1: 20, b0: 0.0, b1: 1.0, gn: 0.06, gr: 1, ramp: 0.8,
     win: [[17.5, 27.5], [56.0, 84.0]] as number[][] }; // 焼けた紙 17.5〜21 + 毛のクラドニ 19.6〜27.5 / 管 56〜62 + 銀河 62〜72 + 網 72〜84
+  // ?mb=3 の数値(window.__morph.mb3): N = なぞる回数 / Dn・Dw = 細い・太い ぼかしの段(mip)/ kap = いまの場所に 元から有る光を 引く割合 / beta = 新しい光を どれだけ優先して 年齢を決めるか /
+  //   Cw = 太い方の強さ / ge = 横の縁 → 尾の色 の効き / ga = 年齢 → 尾の色 の効き / reach = 年齢を この長さ(割合)で 1 にする / K = 濃さ / fd・fp = 尾の先へ薄める量・形 / f0 = 尾の先を 消しはじめる年齢 / gam = 色の数の曲げ(大きいほど 芯 白青が長い)/ pc = 芯 白青の続く所(色の数)/ th = しきい / s0・s1 = 出しはじめる・出しきる 動き(CSS px)/
+  //   W = 速さの面の 道の外へ広げる幅(CSS px)/ lmax = 動きの長さの上限(画面の高さの割合)/ gB・gW = 黒地・白地の 濃さの倍率 / cap = 白地の 墨の濃さの上限(紙の白を残す)/ uf = 尾の先の 明るさ(黒地)/ gn・gr = 粒 / ramp・win = ?mb=2 と同じ
+  //   &mbs=2 = もう一段強い(gB・gW・cap・K・lmax を上げる)
+  const MB3S = new URLSearchParams(location.search).get('mbs') === '2' ? 2 : 1;
+  const MB3P = { N: 16, Dn: 0.6, Dw: 2.2, kap: 1.0, beta: 4, Cw: 0.9, ge: 1.0, ga: 1.0, reach: 0.9, gam: 1.0, pc: 0.3, f0: 0.8, K: 6, fd: 0.5, fp: 1, th: 0.04, s0: 5, s1: 18, W: 10, lmax: 0.12, gB: 1.0, gW: 0.85, cap: 0.78, uf: 0.6, gn: 0.06, gr: 1, ramp: 0.8, dbgc: 0,
+    win: [[17.5, 27.5], [56.0, 84.0]] as number[][] };
+  if (MB3S === 2) Object.assign(MB3P, { gB: 1.5, gW: 1.2, cap: 0.88, K: 8, lmax: 0.16 });
+  const mb3Env = (t: number) => { // ?mb=2 と同じ形(区間の外は 0)
+    for (const [a, b] of MB3P.win) if (t > a && t < b) { const r = MB3P.ramp, u = Math.min(1, (t - a) / r, (b - t) / r); return u * u * (3 - 2 * u); }
+    return 0;
+  };
   const mb2Env = (t: number) => { // 入れる区間の中で、入り・出の ramp 秒で 0 → 1 → 0(区間の外は 0 = 何も描かない)
     for (const [a, b] of MB2P.win) if (t > a && t < b) { const r = MB2P.ramp, u = Math.min(1, (t - a) / r, (b - t) / r); return u * u * (3 - 2 * u); }
     return 0;
@@ -220,7 +237,7 @@ export function mountMorph(root: HTMLElement) {
   type UH = { uh: true; n: string; l: WebGLUniformLocation | null; k: number; x: number; y: number; z: number; w: number; a: Float32List | null; g: string; r: unknown[] };
   const uhAll: UH[] = [], uhBy = new Map<string, UH>();
   const U = (n: string): WebGLUniformLocation | null => {
-    if (!progFirst) return gl.getUniformLocation(prog, n);
+    if (!progFirst && !MB3) return gl.getUniformLocation(prog, n); // (?mb=3 も 札を使う: 区間の出入りで プログラムを入れ替えるため)
     let h = uhBy.get(n);
     if (!h) { h = { uh: true, n, l: gl.getUniformLocation(prog, n), k: 0, x: 0, y: 0, z: 0, w: 0, a: null, g: '', r: [] }; uhBy.set(n, h); uhAll.push(h); }
     return h as unknown as WebGLUniformLocation;
@@ -229,7 +246,7 @@ export function mountMorph(root: HTMLElement) {
   const o1f = gl.uniform1f.bind(gl), o2f = gl.uniform2f.bind(gl), o3f = gl.uniform3f.bind(gl), o4f = gl.uniform4f.bind(gl), o1i = gl.uniform1i.bind(gl), o1fv = gl.uniform1fv.bind(gl), o4fv = gl.uniform4fv.bind(gl);
   const glAny = gl as unknown as Record<string, (...a: unknown[]) => void>;
   const uhRest: Record<string, (...a: unknown[]) => void> = {};
-  if (progFirst) {
+  if (progFirst || MB3) {
     gl.uniform1f = (l, x) => { const h = uhOf(l); if (h) { h.k = 1; h.x = x; o1f(h.l, x); } else o1f(l, x); };
     gl.uniform2f = (l, x, y) => { const h = uhOf(l); if (h) { h.k = 2; h.x = x; h.y = y; o2f(h.l, x, y); } else o2f(l, x, y); };
     gl.uniform3f = (l, x, y, z) => { const h = uhOf(l); if (h) { h.k = 3; h.x = x; h.y = y; h.z = z; o3f(h.l, x, y, z); } else o3f(l, x, y, z); };
@@ -272,6 +289,32 @@ export function mountMorph(root: HTMLElement) {
       return;
     }
     prog = vsNext;
+    gl.useProgram(prog);
+    for (const h of uhAll) { h.l = gl.getUniformLocation(prog, h.n); uhPlay(h); }
+  };
+  // ?mb=3: 入れる区間の中だけ MB4 入りのプログラムで描く(速さの面を描くため)。外は 既定のプログラム(既定と同じ重さ・同じ画素)。
+  // MB4 入りは 最初の絵を 3コマ描いた後に 作りはじめ(結果は聞かない = 止まらない)、はじめて要る時に できあがりを聞く
+  let mb3Prog: WebGLProgram | null = null, mb3Base: WebGLProgram | null = null, mb3In = false, mb3Ok = 0, mb3Fr = 0;
+  const mb3Sh: WebGLShader[] = [];
+  const mb3Use = (on: boolean) => {
+    if (!MB3 || !mbOk || vsFirstOn) return;
+    if (!mb3Prog && (on || ++mb3Fr >= 3)) {
+      const p = gl.createProgram()!;
+      for (const [type, src] of [[gl.VERTEX_SHADER, VS_MB], [gl.FRAGMENT_SHADER, FS_MB]] as const) { const sh = gl.createShader(type)!; gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh); mb3Sh.push(sh); }
+      gl.linkProgram(p);
+      mb3Prog = p;
+    }
+    if (on === mb3In || !mb3Prog || mb3Ok < 0) return;
+    if (on && mb3Ok === 0) {
+      if (!gl.getProgramParameter(mb3Prog, gl.LINK_STATUS)) {
+        for (const sh of mb3Sh) if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) console.error('morph shader', gl.getShaderInfoLog(sh));
+        console.error('morph link', gl.getProgramInfoLog(mb3Prog));
+        mb3Ok = -1; return;
+      }
+      mb3Ok = 1;
+    }
+    if (on) { mb3Base = prog; prog = mb3Prog; } else { prog = mb3Base!; }
+    mb3In = on;
     gl.useProgram(prog);
     for (const h of uhAll) { h.l = gl.getUniformLocation(prog, h.n); uhPlay(h); }
   };
@@ -2887,20 +2930,20 @@ export function mountMorph(root: HTMLElement) {
     let cut = -1; for (const c of MB_CUTS) if (t >= c) cut = c;
     const dT = MBP.sh * devSpeed(t), dTe = cut < 0 ? dT : Math.min(dT, t - cut);
     if (t < 1.2 || dTe < dT * 0.2) return; // 切り替わりの直後(さかのぼれる長さが短すぎる)と、帯の間は 出さない
-    const env2 = MB2 ? mb2Env(t) : 1; // ?mb=2: 入れる場面の外は 何もしない(既定と画素まで同じ)。入り・出は なめらかに
+    const env2 = MB2 ? mb2Env(t) : MB3 ? (mb3In ? mb3Env(t) : 0) : 1; // ?mb=2: 入れる場面の外は 何もしない(既定と画素まで同じ)。入り・出は なめらかに
     if (env2 <= 0) return;
-    const cutK = MB2 ? Math.min(1, (dTe / dT - 0.2) / 0.5) : 1; // ?mb=2: 切り替わりの直後は さかのぼれる長さに合わせて 量を上げる(急に入らない)
+    const cutK = MB23 ? Math.min(1, (dTe / dT - 0.2) / 0.5) : 1; // ?mb=2: 切り替わりの直後は さかのぼれる長さに合わせて 量を上げる(急に入らない)
     const t0 = performance.now();
     if (MBP.dbg) gl!.getError();
     // 面を用意する(大きさが変わった時だけ)
     const vw2 = Math.max(1, Math.round(cv.width * MBP.vres)), vh2 = Math.max(1, Math.round(cv.height * MBP.vres));
     const tw = Math.max(1, Math.round(cv.width * MBP.tres)), th = Math.max(1, Math.round(cv.height * MBP.tres));
     if (vw2 !== mbVW || vh2 !== mbVH) { mbVW = vw2; mbVH = vh2; mbTex(mbT.vel, mbF.vel, vw2, vh2, true, false); }
-    if (tw !== mbTW || th !== mbTH || (MB2 && (cv.width !== mbSW || cv.height !== mbSH))) {
+    if (tw !== mbTW || th !== mbTH || (MB23 && (cv.width !== mbSW || cv.height !== mbSH))) {
       mbSW = cv.width; mbSH = cv.height;
       mbTW = tw; mbTH = th;
       for (const k of ['bl', 'tr', 'pol', 'scr'] as const) { gl!.deleteTexture(mbT[k]); mbT[k] = gl!.createTexture(); }
-      mbTex(mbT.bl, mbF.bl, tw, th, false, true); mbTex(mbT.tr, mbF.tr, tw, th, false, false); mbTex(mbT.pol, mbF.pol, 1, 1, false, false); mbTex(mbT.scr, mbF.scr, MB2 ? cv.width : tw, MB2 ? cv.height : th, false, false); // ?mb=2: 画面の写しは 同じ大きさ(形の画素を 画素ごとに守るため)
+      mbTex(mbT.bl, mbF.bl, tw, th, false, true); mbTex(mbT.tr, mbF.tr, tw, th, false, false); mbTex(mbT.pol, mbF.pol, 1, 1, false, false); mbTex(mbT.scr, mbF.scr, MB23 ? cv.width : tw, MB23 ? cv.height : th, false, false); // ?mb=2: 画面の写しは 同じ大きさ(形の画素を 画素ごとに守るため)
     }
     const mbU = [gl!.TEXTURE10, gl!.TEXTURE11, gl!.TEXTURE12, gl!.TEXTURE14, gl!.TEXTURE15], mbPv = mbU.map((u) => { gl!.activeTexture(u); return gl!.getParameter(gl!.TEXTURE_BINDING_2D) as WebGLTexture | null; }); // 借りる前の物
     gl!.activeTexture(gl!.TEXTURE2);
@@ -2915,7 +2958,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.useProgram(prog);
     gl!.bindVertexArray(null); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad);
     gl!.uniform4f(mbL.q, 1, dTe, MBP.sh * dTe / dT, 1);
-    gl!.uniform4f(mbL.q2, MB2 ? MB2P.W : MBP.W, (MB2 ? MB2P.lmax : MBP.lmax) * vh, MBP.skip, dT / dTe); // ?mb=2: 道の外へ広げる幅を広く(面の縁を やわらかく)
+    gl!.uniform4f(mbL.q2, MB3 ? MB3P.W : MB2 ? MB2P.W : MBP.W, (MB3 ? MB3P.lmax : MB2 ? MB2P.lmax : MBP.lmax) * vh, MBP.skip, dT / dTe); // ?mb=2: 道の外へ広げる幅を広く(面の縁を やわらかく)
     gl!.uniform4f(mbL.q3, MBP.rcap, MBP.jump, MBP.rlong, 0);
     { // JS が 毎コマ 積み重ねて動かしている値の、少し前との差(その速さ × さかのぼる秒)。管・クライン = 4次元の回り / 4次元の輪 = 切る面 / 網 = 潜る深さ / クライン = 流れの深さ
       const shR = MBP.sh * dTe / dT, nf = 1 - fingOn, tl4 = Math.max(0, t - 43.0);
@@ -2933,7 +2976,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.blitFramebuffer(0, 0, cv.width, cv.height, 0, 0, tw, th, gl!.COLOR_BUFFER_BIT, gl!.LINEAR);
     gl!.activeTexture(gl!.TEXTURE12); gl!.bindTexture(gl!.TEXTURE_2D, mbT.bl); gl!.generateMipmap(gl!.TEXTURE_2D);
     gl!.activeTexture(gl!.TEXTURE11); gl!.bindTexture(gl!.TEXTURE_2D, mbT.vel);
-    if (MB2) { // ?mb=2: 仕上げの後の画面を 同じ大きさで写す(地の白黒を 画面全体で決める / 形の画素を 画素ごとに守る)
+    if (MB23) { // ?mb=2: 仕上げの後の画面を 同じ大きさで写す(地の白黒を 画面全体で決める / 形の画素を 画素ごとに守る)
       gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, null); gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, mbF.scr);
       gl!.blitFramebuffer(0, 0, cv.width, cv.height, 0, 0, cv.width, cv.height, gl!.COLOR_BUFFER_BIT, gl!.NEAREST);
       gl!.activeTexture(gl!.TEXTURE10); gl!.bindTexture(gl!.TEXTURE_2D, mbT.scr);
@@ -2945,7 +2988,13 @@ export function mountMorph(root: HTMLElement) {
     // 4) 残像(縮めた面)
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbF.tr); gl!.viewport(0, 0, tw, th);
     gl!.useProgram(mbPA);
-    if (MB2) {
+    if (MB3) { // ?mb=3: 色を 1つの数(0 = 芯 白青 … 1 = 尾の先 赤)で なめらかに決める(MB6A_FS)
+      gl!.uniform4f(mbUA.v, MB3P.th, tw / Math.max(1, vw), MB3P.N, t);
+      gl!.uniform4f(mbUA.l, MB3P.Dn, MB3P.Dw, MB3P.kap, MB3P.beta);
+      gl!.uniform4f(mbUA.d, MB3P.Cw, MB3P.ge, MB3P.ga, MB3P.dbgc > 1 ? 1 : 0);
+      gl!.uniform4f(mbUA.g, MB3P.K, MB3P.fd, MB3P.s0, MB3P.s1);
+      gl!.uniform4f(mbUA.f, MB3P.fp, MB3P.reach, MB3P.gam, MB3P.f0);
+    } else if (MB2) {
       gl!.uniform4f(mbUA.v, MB2P.th, tw / Math.max(1, vw), MB2P.N, t);
       gl!.uniform4f(mbUA.l, MB2P.L[0], MB2P.L[1], MB2P.L[2], MB2P.L[3]);
       gl!.uniform4f(mbUA.d, MB2P.D[0], MB2P.D[1], MB2P.D[2], MB2P.D[3]);
@@ -2959,7 +3008,7 @@ export function mountMorph(root: HTMLElement) {
     }
     gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
     // 5) 画面へ: 黒地の回(明るいほうを取る)と 白地の回(暗いほうを取る)。地の白黒は シェーダーが 仕上げの前の絵の縁の明るさ(1画素の面)と、画素ごとに 仕上げの後の画面と比べた反転から決め、合わない回は 何も変えない色を出す
-    if (!MB2) {
+    if (!MB23) {
     gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, null); gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, mbF.scr); // 仕上げの後の画面を 縮めて写す(画素ごとの 地の白黒を決めるため)
     gl!.blitFramebuffer(0, 0, cv.width, cv.height, 0, 0, tw, th, gl!.COLOR_BUFFER_BIT, gl!.LINEAR);
     }
@@ -2968,7 +3017,13 @@ export function mountMorph(root: HTMLElement) {
     gl!.activeTexture(gl!.TEXTURE14); gl!.bindTexture(gl!.TEXTURE_2D, mbT.tr);
     gl!.activeTexture(gl!.TEXTURE2); gl!.bindTexture(gl!.TEXTURE_2D, keepTex);
     gl!.useProgram(mbPB);
-    if (MB2) { // ?mb=2: 黒地 = 明るいほうを取る / 白地 = 掛け合わせる(色の付いた墨。紙の明るさを保ったまま 色が乗る)
+    if (MB3) { // ?mb=3: 黒地 = 明るいほうを取る(光)/ 白地 = 掛け合わせる(透ける色の墨。濃さの上限 cap で 紙の白を残す)
+      gl!.uniform4f(mbUB.m, env2 * cutK, 0, MB3P.gn, t);
+      gl!.uniform4f(mbUB.b, MB3P.pc, 0, MB3P.gB, MB3P.gW); gl!.uniform4f(mbUB.a, 0, MB3P.cap, MB3P.uf, MB3P.dbgc);
+      gl!.enable(gl!.BLEND); gl!.blendFunc(gl!.ONE, gl!.ONE);
+      gl!.blendEquation(gl!.MAX); gl!.uniform4f(mbUB.p, 0, 0, 0, MB3P.gr); gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+      gl!.blendEquation(gl!.FUNC_ADD); gl!.blendFunc(gl!.DST_COLOR, gl!.ZERO); gl!.uniform4f(mbUB.p, 0, 1, 0, MB3P.gr); gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+    } else if (MB2) { // ?mb=2: 黒地 = 明るいほうを取る / 白地 = 掛け合わせる(色の付いた墨。紙の明るさを保ったまま 色が乗る)
       gl!.uniform4f(mbUB.m, env2 * cutK, 0, MB2P.gn, t);
       gl!.uniform4f(mbUB.b, MB2P.b0, MB2P.b1, MB2P.gB, MB2P.gW); gl!.uniform4f(mbUB.a, MB2P.A[0], MB2P.A[1], MB2P.A[2], 0); gl!.uniform4f(mbUB.bw, MB2P.bw[0], MB2P.bw[1], 0, 0); gl!.uniform4f(mbUB.aw, MB2P.Aw[0], MB2P.Aw[1], MB2P.Aw[2], 0);
       gl!.enable(gl!.BLEND); gl!.blendFunc(gl!.ONE, gl!.ONE);
@@ -2995,7 +3050,7 @@ export function mountMorph(root: HTMLElement) {
       gl!.bindFramebuffer(gl!.FRAMEBUFFER, null);
       mbLast.vfast = nf / (vw2 * vh2); mbLast.vmax = vm; mbLast.tcov = nt / (tw * th); mbLast.pol = pb[0] / 255; mbLast.pol2 = pb[1] / 255;
     }
-    mbLast.on = MB2 ? env2 * cutK : 1; mbLast.dT = dTe; mbLast.sc = dT / dTe; mbLast.w = tw; mbLast.h = th; mbLast.ms = performance.now() - t0;
+    mbLast.on = MB23 ? env2 * cutK : 1; mbLast.dT = dTe; mbLast.sc = dT / dTe; mbLast.w = tw; mbLast.h = th; mbLast.ms = performance.now() - t0;
   };
   const isUI = (t: EventTarget | null) => t instanceof Element && !!t.closest('a,button,[data-panel]');
   let downX = 0;
@@ -3435,6 +3490,7 @@ export function mountMorph(root: HTMLElement) {
       const [dtl, dn] = devLoop(devT);
       gl!.uniform2f(u.dev, dtl, dn);
       bkT = devOn ? dtl : -1;
+      if (MB3) mb3Use(devOn && mb3Env(dtl) > 0); // ?mb=3: 区間の中だけ MB4 入りのプログラムへ(外は 既定のプログラム)
       // 指の速さ
       const ddx = ptX - lastPX, ddy = ptY - lastPY; lastPX = ptX; lastPY = ptY;
       penVX = drawing ? ddx : 0; penVY = drawing ? ddy : 0;
@@ -4286,7 +4342,7 @@ export function mountMorph(root: HTMLElement) {
     sfx, // 確認用: 音(?sfxrec で録れる)
     e3: E3V >= 2 ? E3Q : E3P, // 確認用: 網の別の版(?end=3d = 第3版 / ?end=3d2 = 第2版 / ?end=3d1 = 第1版)の数値
     sp3: SP3P, sp3Last, // 確認用(?sp=3): 動きのブラーの数値と、直前のコマの値
-    mb: MBP, mb2: MB2P, mbLast, // 確認用(?mb=1): 全場面の 動きのブラーの数値と、直前のコマの値
+    mb: MBP, mb2: MB2P, mb3: MB3P, mbLast, // 確認用(?mb=1): 全場面の 動きのブラーの数値と、直前のコマの値
     sp: SPP, spLast, // 確認用(?sp=1 / ?sp=2): 光の尾の数値と、直前のコマの尾の数
     bk: BKP, bkLast, // 確認用(?blur=1): ボケの数値と、直前のコマの ぼけ具合
     rot4, rv4, // 確認用: 4次元の向き(管が投影の極を通る所を、撮って確かめる)

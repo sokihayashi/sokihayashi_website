@@ -6632,3 +6632,99 @@ void main(){
   c = mix(c, vec3(180.0, 234.0, 255.0) / 255.0, kb);
   o = vec4(c * a, 1.0);
 }`;
+// (2026-12-05 試作 ?mb=3)?mb=2 の続き。本人「新しい動画のやつなんか弱くなっちゃったな」(?mb=1 には「色あるのかっこいいじゃん」)。場面・入り出・形の画素を守る作りは ?mb=2 のまま、強さ・長さ・色を ?mb=1 以上に。
+// 1) MB6A_FS(縮めた面): 速さに沿って なぞり、色を 1つの数 u(0 = 芯 白青 … 1 = 尾の先・外の縁 赤)で決める。色の帯を 別々に数えない(境の縞を作らない)。
+//    u = 年齢(いちばん新しい光が どれだけ前か。新しい光を優先した重み付きの平均)と 横の縁らしさ(細いぼかしには無く 太いぼかしにだけ有る光)の 合わせ。どちらも なめらかに変わる。
+//    出す物: r = u × 濃さ / g = 年齢 × 濃さ / b = 縁 × 濃さ / a = 濃さ(広げる時に 濃さで割り戻す: 残像の外の 0 と混ざって 縁が芯の色にならないように)
+// 2) MB6B_FS(画面の解像度): u を 参照の色の並び(白青 → 水色 → 緑 → 橙 → 赤)に なめらかに当てて重ねる。黒地 = 光(明るいほうを取る)/ 白地 = 透ける色の墨(掛け合わせ。濃さに上限)。形の画素は ?mb=2 と同じく 何も変えない
+export const MB6A_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uBl;
+uniform sampler2D uVel;
+uniform sampler2D uPol;
+uniform vec4 uV;   // x = しきい / y = CSS px → 縮めた面の画素 / z = なぞる回数 / w = 時刻
+uniform vec4 uL;   // x・y = 細い・太い ぼかしの段(mip)/ z = いまの場所に 元から有る光を 引く割合 / w = 新しい光を 優先する強さ
+uniform vec4 uD;   // x = 太い方の強さ / y = 縁 → 尾の色 の効き / z = 年齢 → 尾の色 の効き
+uniform vec4 uG;   // x = 濃さ / y = 尾の先へ 薄める量 / z・w = 出しはじめる・出しきる 動きの長さ(CSS px)
+uniform vec4 uF;   // x = 尾の先へ薄める形 / y = 年齢を この長さで 1 にする / z = 色の数 u の曲げ(1 より大きいと 芯 白青の所が長い)/ w = 尾の先を 消しはじめる年齢(そこから 1 で 0。濃さの頭打ちの後に掛けるので 尾の端が硬くならない)
+in vec2 vUv;
+out vec4 o;
+float kw;
+float h2(vec2 p){ p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float sig(vec3 c){ float l = dot(c, vec3(0.299, 0.587, 0.114)); return kw > 0.5 ? clamp(1.0 - l / 0.92, 0.0, 1.0) : l; }
+void main(){
+  vec4 V = texture(uVel, vUv);
+  if (V.b < 1e-3) { o = vec4(0.0); return; }
+  vec2 v = V.rg / V.b; float sp = length(v);
+  float on = smoothstep(uG.z, uG.w, sp) * smoothstep(0.0, 0.6, V.b);
+  if (on <= 0.0) { o = vec4(0.0); return; }
+  kw = step(0.5, texelFetch(uPol, ivec2(0), 0).r);
+  vec2 isz = vec2(textureSize(uBl, 0));
+  vec2 du = vec2(v.x, -v.y) * uV.y / isz;            // なぞる向き(物が いま居る向き)。uv の上で、動き1回分
+  float N = uV.z, jt = h2(gl_FragCoord.xy + uV.w * 13.0);
+  float hn = sig(textureLod(uBl, vUv, uL.x).rgb) * uL.z, hw = sig(textureLod(uBl, vUv, uL.y).rgb) * uL.z;
+  float Pn = 0.0, Pw = 0.0, sN = 0.0, sD = 0.0, tN = 0.0;
+  vec2 q = vUv + du * (jt / N), dq = du / N, vp = v; // 速さの向きを 1歩ずつ たどる(回る物では 弧に沿って なぞる。まっすぐ動く物では ?mb=2 と同じ まっすぐ)
+  for (int k = 0; k < 24; k++) {
+    if (float(k) >= N) break;
+    float tau = (float(k) + jt) / N;                   // 0 = いま … 1 = いちばん古い
+    vec4 Vq = texture(uVel, q);
+    vec2 vl = Vq.b > 1e-3 ? Vq.rg / Vq.b : vp;
+    float sim = Vq.b > 1e-3 ? smoothstep(0.5, 0.85, dot(vl, vp) / max(dot(vp, vp), 1e-4)) * smoothstep(0.0, 0.5, Vq.b) : 0.0; // 続いて 同じ向きに動いている物の光だけ
+    vec2 qs = q;
+    if (sim > 0.0) { vp = vl; dq = vec2(vl.x, -vl.y) * uV.y / isz / N; }
+    q += dq;
+    if (sim <= 0.0) continue;
+    float f = sim * (1.0 - uG.y * pow(tau, uF.x)); // 古い光ほど 薄く
+    float pn = max(sig(textureLod(uBl, qs, uL.x).rgb) - hn, 0.0) * f;
+    float pw = max(sig(textureLod(uBl, qs, uL.y).rgb) - hw, 0.0) * f * uD.x;
+    if (pn > Pn) tN = tau;
+    Pn = max(Pn, pn); Pw = max(Pw, pw);
+    float e = max(pn, pw) * exp(-uL.w * tau);          // 新しい光ほど 重く(いちばん新しい光の 年齢に寄せる)
+    sN += e * tau; sD += e;
+  }
+  float A = max(Pn, Pw);
+  if (A <= 1e-4) { o = vec4(0.0); return; }
+  float ag0 = sN / max(sD, 1e-5), age = clamp(ag0 / uF.y, 0.0, 1.0);
+  float edge = clamp(1.0 - Pn / max(Pw, 1e-4), 0.0, 1.0);
+  float u = pow(clamp(1.0 - (1.0 - age * uD.z) * (1.0 - edge * uD.y), 0.0, 1.0), uF.z);
+  float a = (1.0 - exp(-max(A - uV.x, 0.0) * uG.x)) * (1.0 - smoothstep(uF.w, 1.0, ag0)) * 0.5 * on; // 尾の先は 年齢で なめらかに 0 へ。面には 1/2 で入れ、重ねる時に 地ごとの強さを掛ける
+  o = vec4(vec3(u, age, uD.w > 0.5 ? tN : edge) * a, a);
+}`;
+export const MB6B_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uTr;
+uniform sampler2D uPol;
+uniform sampler2D uScr; // 仕上げの後の画面(同じ大きさの写し)
+uniform vec4 uM;   // x = 場面の入り・出の度合い / z = 粒の強さ / w = 時刻
+uniform vec4 uP;   // y = 0 = 黒地の回(明るいほうを取る)・1 = 白地の回(掛け合わせ)/ w = 粒の大きさ(画素)
+uniform vec4 uB;   // x = 芯 白青の続く所(色の数 u がこれより小さい所は ほぼ芯。そこから 1 まで なめらかに 水色 → 緑 → 橙 → 赤)/ z・w = 濃さの倍率(黒地・白地)
+uniform vec4 uA;   // y = 白地の 墨の濃さの上限(紙の白を残す)/ z = 尾の先の明るさ(黒地。芯 = 1)
+in vec2 vUv;
+out vec4 o;
+float h2(vec2 p){ p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float lum(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec3 ramp5(float u, vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 c4){ // 5つの色を 等しい間で 直線につなぐ(段を作らない)
+  float x = clamp(u, 0.0, 1.0) * 4.0;
+  return x < 1.0 ? mix(c0, c1, x) : x < 2.0 ? mix(c1, c2, x - 1.0) : x < 3.0 ? mix(c2, c3, x - 2.0) : mix(c3, c4, x - 3.0);
+}
+void main(){
+  float neu = uP.y > 0.5 ? 1.0 : 0.0;
+  vec4 T = texture(uTr, vUv);
+  float sw = step(0.5, texelFetch(uPol, ivec2(0), 0).g); // 画面の地が白いか(画面全体で 1つ)
+  if (T.a < 0.5 / 255.0 || abs(sw - uP.y) > 0.5) { o = vec4(vec3(neu), 1.0); return; }
+  float S = lum(texelFetch(uScr, ivec2(gl_FragCoord.xy), 0).rgb);
+  float m = sw > 0.5 ? smoothstep(0.78, 0.88, S) : 1.0 - smoothstep(0.18, 0.3, S); // 形の画素(黒地で 0.3 以上 / 白地で 0.78 以下)は 何も変えない
+  float n = 1.0 + uM.z * (2.0 * h2(floor(gl_FragCoord.xy / uP.w) + floor(uM.w * 24.0) * vec2(17.0, 31.0)) - 1.0);
+  float u = clamp((T.r / T.a - uB.x) / (1.0 - uB.x), 0.0, 1.0); // 直線で(両端に 平たい所を作らない)
+  float a = clamp(T.a * 2.0 * (sw > 0.5 ? uB.w : uB.z) * m * n * uM.x, 0.0, 1.0);
+  if (uA.w > 0.5) { o = uP.y > 0.5 ? vec4(1.0) : vec4(vec3(u, T.g / T.a, T.b / T.a) * step(0.02, T.a), 1.0); return; } // 確かめ用(dbgc = 1): r = 色の数 / g = 年齢 / b = 縁
+  if (sw > 0.5) { // 白地: 透ける色の墨。芯 = 藍 → 水色 → 緑 → 橙 → 尾の先・外の縁 = 朱
+    vec3 c = ramp5(u, vec3(28.0, 64.0, 156.0) / 255.0, vec3(0.0, 150.0, 196.0) / 255.0, vec3(24.0, 166.0, 96.0) / 255.0, vec3(242.0, 130.0, 40.0) / 255.0, vec3(222.0, 50.0, 40.0) / 255.0);
+    o = vec4(mix(vec3(1.0), c, a * uA.y), 1.0);
+    return;
+  }
+  // 黒地: 光の残像(参照 streak_zoom の並び): 芯 白青 → 水色 → 緑 → 橙 → 尾の先・外の縁 = 赤。尾の先ほど 暗い
+  vec3 c = ramp5(u, vec3(176.0, 234.0, 255.0) / 255.0, vec3(52.0, 182.0, 214.0) / 255.0, vec3(66.0, 198.0, 112.0) / 255.0, vec3(226.0, 126.0, 66.0) / 255.0, vec3(212.0, 56.0, 48.0) / 255.0);
+  o = vec4(c * a * mix(1.0, uA.z, u), 1.0);
+}`;
