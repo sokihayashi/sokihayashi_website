@@ -1,0 +1,22 @@
+# Wix の多言語版 en の /blank-3 本文(削除前の控え、2026-12-04 取得、?lang=en)
+
+top of page
+Soki Hayashi Works
+Home
+Menu
+Close
+ご連絡はこちらからお願いいたします
+姓
+*
+名
+*
+メールアドレス
+*
+お問い合わせ内容
+*
+添付ファイル等ございましたら、お手数ですが
+soki.haya@gmail.com
+までご連絡ください。
+送信
+Home
+bottom of page

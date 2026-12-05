@@ -1,18 +1,58 @@
 ---
 import '../styles/global.css';
 import { ClientRouter } from 'astro:transitions';
+import { pageGraph, person, studio } from '../data/seo/facts.mjs';
 
+// SEO / LLMO(2026-12-04): 事実は src/data/seo/facts.mjs が正本。ここでは組み立てて head に出すだけ。
 interface Props {
   title?: string;
   description?: string;
+  /** JSON-LD の種類: home / profile / works / work / contact / page */
+  kind?: 'home' | 'profile' | 'works' | 'work' | 'contact' | 'page';
+  /** パンくず [名前, パス] の並び(先頭の Home は自動) */
+  crumbs?: [string, string][];
+  /** kind=work のときの作品 */
+  work?: { title: string; summary?: string; client?: string; year?: number; image?: string; genre?: string[] };
+  /** kind=works のときの一覧 [{ title, path }] */
+  items?: { title: string; path: string }[];
+  /** 共有用の画像(パス)。無ければ og.jpg */
+  image?: string;
+  /** 見た目には出さない h1(見出しの無いページ用。検索と読み上げのため) */
+  srH1?: string;
+  noindex?: boolean;
 }
 
 const {
-  title = 'Soki Hayashi — Designer',
-  description = 'グラフィック / ブランディング / 3DCG を横断するデザイナー、林 創生のポートフォリオ。',
+  title = `${person.nameJa} Soki Hayashi | デザイナー / クリエイティブディレクター`,
+  description = `${person.nameJa}(Soki Hayashi)のポートフォリオ。${person.oneLineJa}`,
+  kind = 'page',
+  crumbs = [],
+  work,
+  items = [],
+  image,
+  srH1,
+  noindex: noindexProp = false,
 } = Astro.props;
 
 const canonical = new URL(Astro.url.pathname, Astro.site).href;
+const baseForUrl = import.meta.env.BASE_URL.replace(/\/$/, '');
+const origin = new URL(`${baseForUrl}/`, Astro.site).href.replace(/\/$/, '');
+const abs = (p: string) => new URL(`${baseForUrl}${p}`, Astro.site).href;
+// 本番のドメインでビルドした時だけ検索に出す。確認用(GitHub Pages)と試作(/lab/)は出さない。
+const isProd = /(^|\.)soki-hayashi\.com$/.test(new URL(Astro.site ?? 'http://x').hostname);
+const isLab = Astro.url.pathname.replace(baseForUrl, '').startsWith('/lab');
+const noindex = noindexProp || !isProd || isLab;
+const ogImage = image ? new URL(image, Astro.site).href : abs('/og.jpg');
+const ld = pageGraph({
+  origin,
+  url: canonical,
+  title,
+  description,
+  kind,
+  crumbs: crumbs.length ? [['Home', `${origin}/`], ...crumbs.map(([n, p]) => [n, abs(p)] as [string, string])] : [],
+  work: work ? { ...work, image: work.image ? new URL(work.image, Astro.site).href : undefined } : undefined,
+  items: items.map((i) => ({ title: i.title, url: abs(i.path) })),
+});
 
 // base を考慮したリンク生成 + 現在地判定
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -23,14 +63,6 @@ const nav = [
   { href: '/contact', label: 'Contact' },
 ];
 
-const personLd = {
-  '@context': 'https://schema.org',
-  '@type': 'Person',
-  name: 'Soki Hayashi',
-  alternateName: '林 創生',
-  jobTitle: 'Designer',
-  url: Astro.site?.href,
-};
 ---
 
 <!doctype html>
@@ -42,14 +74,24 @@ const personLd = {
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
+    {noindex && <meta name="robots" content="noindex, nofollow" />}
+    <meta name="author" content={`${person.nameJa} (${person.nameEn})`} />
+    <meta name="theme-color" content="#000000" />
 
-    <meta property="og:type" content="website" />
+    <meta property="og:type" content={kind === 'work' ? 'article' : kind === 'profile' ? 'profile' : 'website'} />
+    <meta property="og:site_name" content={studio.name} />
+    <meta property="og:locale" content="ja_JP" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@woodwood_s" />
+    <meta name="twitter:image" content={ogImage} />
 
-    <script type="application/ld+json" set:html={JSON.stringify(personLd)} />
+    <link rel="alternate" type="text/plain" title="llms.txt" href={abs('/llms.txt')} />
+    <link rel="sitemap" type="application/xml" href={abs('/sitemap.xml')} />
+    <script type="application/ld+json" set:html={JSON.stringify(ld)} />
 
     <!-- ページ間をリロードなしで滑らかに繋ぐ -->
     <ClientRouter />
@@ -83,35 +125,65 @@ const personLd = {
     </header>
 
     <main transition:animate="fade">
+      {srH1 && <h1 class="sr-only">{srH1}</h1>}
       <slot />
     </main>
 
     <footer class="site-foot" transition:persist="foot">
       <span>© {new Date().getFullYear()} Soki Hayashi</span>
       <address>
-        Graphic / Branding / 3DCG<br />
-        Based in Japan
+        Branding / Graphic / Photo / Movie / 3D / UIUX<br />
+        Based in Tokyo
       </address>
     </footer>
 
+    <!-- ページの移り変わり: 押した場所から28°の帯がひらく(全ページ共通)。 -->
     <script>
-      import Lenis from 'lenis';
-      import { gsap } from 'gsap';
-      import { ScrollTrigger } from 'gsap/ScrollTrigger';
+      import '../scripts/band';
+    </script>
+
+    <script>
+      // 軽量化(2026-11-30): Lenis・GSAP・ScrollTrigger(gzip で 約50KB)は、頁の最初の JS に入れず、後から読む(動的 import)。
+      // ふつうの頁では すぐ読みはじめる。ヒーローの試作の頁([data-morph-root])では、最初の絵を先に出すため、少し待ってから読む
+      // (それまでの送りは ブラウザーそのままの送り。ヒーローは 送りを自分で決めていて、Lenis が無ければ ブラウザーの なめらかな送りを使う)。
+      import type LenisT from 'lenis';
+      type Libs = { Lenis: typeof LenisT; gsap: typeof import('gsap').gsap; ScrollTrigger: typeof import('gsap/ScrollTrigger').ScrollTrigger };
+      let libs: Libs | null = null;
+      let libsP: Promise<Libs> | null = null;
+      const loadLibs = () =>
+        (libsP ??= Promise.all([import('lenis'), import('gsap'), import('gsap/ScrollTrigger')]).then(
+          ([l, g, s]) => (libs = { Lenis: l.default, gsap: g.gsap, ScrollTrigger: s.ScrollTrigger }),
+        ));
 
       const reduce = window.matchMedia(
         '(prefers-reduced-motion: reduce)'
       ).matches;
 
-      // Lenis は一度だけ初期化(遷移をまたいで使い回す)
-      function initLenisOnce() {
-        if (reduce || (window as any).__lenis) return;
+      // Lenis はふつうのページでだけ使う。
+      // トップ(斜めスクロールのステージ)は自前でスクロールを握るので、そこでは止める。
+      let tickerBound = false;
+      function syncLenis() {
+        const onStage = !!document.querySelector('[data-stage-root]');
+        const w = window as any;
+        if (reduce || onStage) {
+          if (w.__lenis) {
+            w.__lenis.destroy();
+            w.__lenis = undefined;
+          }
+          return;
+        }
+        const { Lenis, gsap, ScrollTrigger } = libs!;
         gsap.registerPlugin(ScrollTrigger);
-        const lenis = new Lenis({ lerp: 0.1 });
-        (window as any).__lenis = lenis;
-        lenis.on('scroll', ScrollTrigger.update);
-        gsap.ticker.add((t) => lenis.raf(t * 1000));
-        gsap.ticker.lagSmoothing(0);
+        if (!w.__lenis) {
+          const lenis = new Lenis({ lerp: 0.1 });
+          w.__lenis = lenis;
+          lenis.on('scroll', ScrollTrigger.update);
+        }
+        if (!tickerBound) {
+          tickerBound = true;
+          gsap.ticker.add((t) => (window as any).__lenis?.raf(t * 1000));
+          gsap.ticker.lagSmoothing(0);
+        }
       }
 
       // reveal は遷移のたびに作り直す
@@ -122,6 +194,7 @@ const personLd = {
             .forEach((el) => (el.style.opacity = '1'));
           return;
         }
+        const { gsap, ScrollTrigger } = libs!;
         gsap.registerPlugin(ScrollTrigger);
         ScrollTrigger.getAll().forEach((t) => t.kill());
         gsap.utils.toArray<HTMLElement>('[data-reveal]').forEach((el) => {
@@ -152,12 +225,23 @@ const personLd = {
         (window as any).__clock = window.setInterval(tick, 1000);
       }
 
+      let loadN = 0;
       function onLoad() {
-        initLenisOnce();
-        setupReveals();
         startClock();
-        const l = (window as any).__lenis;
-        if (l) l.scrollTo(0, { immediate: true });
+        const n = ++loadN;
+        const late = !libs && !!document.querySelector('[data-morph-root]'); // ヒーローの頁を最初に開いた時だけ、後から読む
+        const run = () =>
+          loadLibs().then(() => {
+            if (n !== loadN) return; // 読んでいる間に 別の頁へ移った
+            syncLenis();
+            setupReveals();
+            const l = (window as any).__lenis;
+            if (l && !late) l.scrollTo(0, { immediate: true });
+          });
+        if (late) {
+          if (!reduce) window.scrollTo(0, 0); // 前は Lenis が ここで先頭へ戻していた
+          window.setTimeout(run, 2500);
+        } else run();
       }
 
       // 初回ロード + View Transitions のたびに走る

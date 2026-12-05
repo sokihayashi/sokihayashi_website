@@ -1,0 +1,12 @@
+# 旧 Wix の URL → 新サイト(scripts/seo-gen.mjs が facts.mjs から作る。手で直さない)
+/blank / 301
+/blank-1 /works/ 301
+/blank-2 /about/ 301
+/blank-3 /contact/ 301
+/works/7%E3%81%A4%E3%81%AE%E7%B5%B5%E7%94%BB%E3%81%A8%E9%9A%A0%E3%81%95%E3%82%8C%E3%81%9F%E3%83%92%E3%83%9F%E3%83%84 /works/seven-paintings/ 301
+/en/* / 301
+/fr/* / 301
+/it/* / 301
+/ko/* / 301
+/ru/* / 301
+/zh/* / 301
