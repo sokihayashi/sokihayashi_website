@@ -79,7 +79,10 @@ const allCount = (await getCollection('works', ({ data }) => !data.draft)).lengt
     import { mountMorph } from '../../scripts/morph';
 
     let dispose: (() => void) | undefined;
+    let navOff: (() => void) | undefined; // 試作(?nav=1): いつでも他のページへ行ける層
     const off = () => {
+      navOff?.();
+      navOff = undefined;
       dispose?.();
       dispose = undefined;
       document.documentElement.classList.remove('morph-on');
@@ -93,6 +96,7 @@ const allCount = (await getCollection('works', ({ data }) => !data.draft)).lengt
       document.documentElement.classList.add('morph-on');
       root.classList.add('is-live');
       dispose = mountMorph(root);
+      if (new URLSearchParams(location.search).get('nav') === '1') import('../../scripts/heroNav').then((m) => { if (dispose) navOff = m.mountNav(root); });
     });
     document.addEventListener('astro:before-swap', off);
   </script>

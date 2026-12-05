@@ -97,6 +97,18 @@ const nav = [
     <ClientRouter />
   </head>
   <body>
+    <!-- 試作(ヒーローの ?nav=1 から来た時だけ): 1本の横線から、上下にひらいて このページが現れる。ふだんは何もしない -->
+    <script is:inline>
+      (function () {
+        var v; try { v = sessionStorage.getItem('heroNavLine'); if (v) sessionStorage.removeItem('heroNavLine'); } catch (e) {}
+        if (!v) return;
+        var o; try { o = JSON.parse(v); } catch (e) { return; }
+        var g = o.dark ? '#000' : '#f0efeb', l = o.dark ? '#f5f5f5' : '#0d0d0d', y = Math.max(0, Math.min(1, +o.y || 0.5)) * 100;
+        var mk = function (top) { var d = document.createElement('div'); d.style.cssText = 'position:fixed;left:0;right:0;z-index:2147483000;pointer-events:none;background:' + g + ';transition:transform .75s cubic-bezier(.7,0,.2,1);' + (top ? 'top:0;height:' + y + 'vh;box-shadow:0 0.5px 0 ' + l : 'bottom:0;height:' + (100 - y) + 'vh;box-shadow:0 -0.5px 0 ' + l); document.body.appendChild(d); return d; };
+        var a = mk(true), b = mk(false);
+        requestAnimationFrame(function () { requestAnimationFrame(function () { setTimeout(function () { a.style.transform = 'translateY(-101%)'; b.style.transform = 'translateY(101%)'; setTimeout(function () { a.remove(); b.remove(); }, 900); }, 120); }); });
+      })();
+    </script>
     <!-- 固定ヘッダー(全ページ共通・遷移で保持) -->
     <header class="site-bar" transition:persist="bar">
       <a class="logo" href={`${base}/`} aria-label="Soki Hayashi — Home">

@@ -1,0 +1,345 @@
+// 試作(?nav=1): ヒーローのどの場面でも同じ操作で、いつでも他のページへ行ける層。
+// - 指(PC はマウス)でなぞると、色のついた光の残像が走る(新しい所から 白青 → 水色 → 緑 → 橙 → 赤)。
+// - WORKS / ABOUT / CONTACT の字が 画面の決まった位置に 見えないまま置いてある。光が近くを通ると、その所だけ 粒で字が浮く。
+// - 浮いている字を押すと(指なら: 1回目で浮き、続けてもう1回で入る)、どの場面でも同じ出口: 絵が 1本の横線に吸い込まれ、次のページは その線から上下にひらく。
+// - 上の帯のメニュー(Works / About / Contact)を押しても、同じ出口を通る。
+// - しばらく触らないと、光が ひとりで ゆっくり漂って、字の在りかを ちらっと見せる(&idle=0 で止める)。
+// 場面の動き・つなぎ・見え方には手を入れない(絵の上に重ねる層だけ)。既定(?nav なし)では読み込まれない。
+
+const VS = `#version 300 es
+in vec2 aP; void main(){ gl_Position = vec4(aP, 0.0, 1.0); }`;
+
+const NP = 48;
+const FS = `#version 300 es
+precision highp float;
+uniform vec2 uRes; uniform float uS; uniform vec2 uCss;
+uniform vec4 uP[${NP}]; uniform int uN;
+uniform sampler2D uMask; uniform sampler2D uSnap;
+uniform float uDark, uTime, uR;
+uniform vec3 uExit; // x: 出口の途中か / y: 進み 0..1 / z: 線の高さ(CSS px、上が 0)
+out vec4 o;
+float hs(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+vec3 rampD(float k){ // 黒地: 光
+  vec3 c0 = vec3(0.86, 0.93, 1.0), c1 = vec3(0.25, 0.85, 1.0), c2 = vec3(0.3, 1.0, 0.45), c3 = vec3(1.0, 0.58, 0.12), c4 = vec3(1.0, 0.16, 0.1);
+  k = clamp(k, 0.0, 1.0) * 4.0;
+  return k < 1.0 ? mix(c0, c1, k) : k < 2.0 ? mix(c1, c2, k - 1.0) : k < 3.0 ? mix(c2, c3, k - 2.0) : mix(c3, c4, k - 3.0);
+}
+vec3 rampL(float k){ // 白地: 透けるインク(藍 → 水色 → 緑 → 橙 → 朱)
+  vec3 c0 = vec3(0.16, 0.18, 0.58), c1 = vec3(0.1, 0.62, 0.8), c2 = vec3(0.2, 0.68, 0.35), c3 = vec3(0.95, 0.5, 0.1), c4 = vec3(0.9, 0.24, 0.14);
+  k = clamp(k, 0.0, 1.0) * 4.0;
+  return k < 1.0 ? mix(c0, c1, k) : k < 2.0 ? mix(c1, c2, k - 1.0) : k < 3.0 ? mix(c2, c3, k - 2.0) : mix(c3, c4, k - 3.0);
+}
+void main(){
+  vec2 q = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uS; // CSS px、上が 0
+  vec3 ground = uDark > 0.5 ? vec3(0.0) : vec3(0.94, 0.935, 0.92);
+  vec3 lineC = uDark > 0.5 ? vec3(0.96) : vec3(0.05);
+  if (uExit.x > 0.5) {
+    float p = clamp(uExit.y, 0.0, 1.0);
+    float pp = p * p * (3.0 - 2.0 * p);
+    float s = mix(1.0, 0.0025, pow(pp, 0.8));
+    float dy = q.y - uExit.z;
+    vec3 acc = vec3(0.0);
+    for (int j = 0; j < 6; j++) { // 吸い込まれる向きに のびる(動きの残像)
+      float sj = s * (1.0 + 0.55 * pp * float(j) / 5.0);
+      float sy = uExit.z + dy / sj;
+      vec3 c = (sy < 0.0 || sy > uCss.y) ? ground : texture(uSnap, vec2(q.x / uCss.x, sy / uCss.y)).rgb;
+      acc += c;
+    }
+    vec3 col = acc / 6.0;
+    col = uDark > 0.5 ? min(col * mix(1.0, 2.4, pp), vec3(1.0)) : max(col - (1.0 - col) * 1.4 * pp, vec3(0.0));
+    float ln = exp(-dy * dy / 1.1);
+    vec3 fin = mix(ground, lineC, ln);
+    col = mix(col, fin, smoothstep(0.72, 1.0, p));
+    o = vec4(col, 1.0);
+    return;
+  }
+  // 光の残像
+  float best = 0.0, bk = 1.0, L = 0.0;
+  for (int i = 0; i < ${NP}; i++) {
+    if (i >= uN) break;
+    vec4 b = uP[i];
+    // 字を浮かせる光(点ごと)
+    float fa = 1.0 - smoothstep(0.35, 1.6, b.z);
+    vec2 db = q - b.xy;
+    L = max(L, exp(-dot(db, db) / (uR * uR)) * fa * (b.w > 1.75 ? 0.75 : 1.0));
+    if (i == 0) continue;
+    vec4 a = uP[i - 1];
+    if (fract(b.w) > 0.25 || b.w > 1.75) continue; // 線の始まり / ひとりで漂う光は 残像を出さない
+    vec2 ab = b.xy - a.xy; float l2 = max(dot(ab, ab), 1e-4);
+    float h = clamp(dot(q - a.xy, ab) / l2, 0.0, 1.0);
+    vec2 dd = q - (a.xy + ab * h);
+    float age = mix(a.z, b.z, h), k = age / 0.95;
+    if (k >= 1.0) continue;
+    float r = mix(2.6, 24.0, pow(k, 0.7));
+    float d2 = dot(dd, dd);
+    float I = exp(-d2 / (r * r)) * pow(1.0 - k, 1.25) * mix(1.15, 0.6, k);
+    if (I > best) { best = I; bk = clamp(k + sqrt(d2) / r * 0.35, 0.0, 1.0); } // 幅の外ほど 先の色(帯が並ぶ)
+  }
+  vec2 cell = floor(q / 2.0);
+  float gr = 0.82 + 0.36 * hs(cell + floor(uTime * 24.0));
+  best = min(best * gr, 1.0);
+  // 字: 光の当たった所だけ、粒で浮く
+  vec4 mk = texture(uMask, q / uCss);
+  float m = mk.r, halo = mk.g;
+  float dens = clamp(m * L * 1.7 + halo * L * 0.22, 0.0, 1.0);
+  float st = hs(cell * 1.37 + 3.1), fl = hs(cell + floor(uTime * 9.0) * 1.91);
+  float dotOn = step(1.0 - dens, mix(st, fl, 0.45));
+  float word = dotOn * (0.6 + 0.4 * st) + m * smoothstep(0.55, 0.95, L) * 0.22;
+  word = min(word, 1.0);
+  vec3 col;
+  if (uDark > 0.5) col = rampD(bk) * best + vec3(word) * 0.95; // 重ね方: スクリーン
+  else col = (vec3(1.0) - best * (vec3(1.0) - rampL(bk))) * (1.0 - word * 0.9); // 重ね方: 乗算
+  o = vec4(col, 1.0);
+}`;
+
+type Pt = { x: number; y: number; t: number; w: number };
+
+export function mountNav(root: HTMLElement): () => void {
+  const base = (root.dataset.base ?? '').replace(/\/$/, '');
+  const qs = new URLSearchParams(location.search);
+  const IDLE = qs.get('idle') !== '0';
+  const WORDS = [
+    { label: 'WORKS', href: `${base}/works/` },
+    { label: 'ABOUT', href: `${base}/about/` },
+    { label: 'CONTACT', href: `${base}/contact/` },
+  ];
+  const cv = document.createElement('canvas');
+  cv.setAttribute('aria-hidden', 'true');
+  cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;mix-blend-mode:screen;';
+  root.appendChild(cv);
+  const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, premultipliedAlpha: false });
+  if (!gl) { cv.remove(); return () => {}; }
+  const sh = (t: number, s: string) => { const x = gl.createShader(t)!; gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) console.warn('[nav]', gl.getShaderInfoLog(x)); return x; };
+  const pr = gl.createProgram()!;
+  gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS));
+  gl.bindAttribLocation(pr, 0, 'aP'); gl.linkProgram(pr); gl.useProgram(pr);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const U = (n: string) => gl.getUniformLocation(pr, n);
+  const u = { res: U('uRes'), s: U('uS'), css: U('uCss'), p: U('uP'), n: U('uN'), mask: U('uMask'), snap: U('uSnap'), dark: U('uDark'), time: U('uTime'), r: U('uR'), exit: U('uExit') };
+  const tex = () => { const t = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])); return t; };
+  const maskT = tex(), snapT = tex();
+  gl.uniform1i(u.mask, 0); gl.uniform1i(u.snap, 1);
+
+  // 字の在りか(CSS px)と、字の型(r: 字 / g: 字のまわりの にじみ)
+  let W = 1, H = 1, S = 1, R = 120;
+  let boxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  const mc = document.createElement('canvas');
+  const layout = () => {
+    const r = root.getBoundingClientRect();
+    W = Math.max(1, r.width); H = Math.max(1, r.height);
+    S = Math.min(window.devicePixelRatio || 1, 1.25);
+    cv.width = Math.round(W * S); cv.height = Math.round(H * S);
+    R = Math.max(70, Math.min(180, Math.min(W, H) * 0.22));
+    const k = 0.5;
+    mc.width = Math.round(W * k); mc.height = Math.round(H * k);
+    const c = mc.getContext('2d')!;
+    c.setTransform(k, 0, 0, k, 0, 0);
+    c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
+    const fam = getComputedStyle(document.body).fontFamily || 'sans-serif';
+    let f = Math.max(44, Math.min(200, Math.min(W, H) * 0.16));
+    c.font = `700 ${f}px ${fam}`;
+    const wMax = Math.max(...WORDS.map((w) => c.measureText(w.label).width));
+    if (wMax > W * 0.84) { f *= (W * 0.84) / wMax; c.font = `700 ${f}px ${fam}`; }
+    c.textBaseline = 'middle';
+    const pos: [number, number, CanvasTextAlign][] = [[0.08, 0.3, 'left'], [0.92, 0.55, 'right'], [0.08, 0.79, 'left']];
+    boxes = WORDS.map((w, i) => {
+      const [px, py, al] = pos[i];
+      const tw = c.measureText(w.label).width, x = px * W, y = py * H;
+      const x0 = al === 'left' ? x : x - tw;
+      return { x0, y0: y - f * 0.42, x1: x0 + tw, y1: y + f * 0.42 };
+    });
+    const draw = (fill: string) => WORDS.forEach((w, i) => { c.fillStyle = fill; c.textAlign = 'left'; c.fillText(w.label, boxes[i].x0, (boxes[i].y0 + boxes[i].y1) / 2); });
+    // にじみ(g): 影だけを置く(字は画面の外へ)
+    c.save(); c.shadowColor = '#0f0'; c.shadowBlur = 28 * k; c.shadowOffsetX = 10000 * k; c.translate(-10000, 0); draw('#0f0'); c.restore();
+    c.globalCompositeOperation = 'lighter'; draw('#f00'); c.globalCompositeOperation = 'source-over';
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, maskT);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mc);
+  };
+  layout();
+  const ro = new ResizeObserver(() => layout()); ro.observe(root);
+
+  // 地が黒か白か: 下の絵を ときどき小さく読んで決める
+  type ShotHook = (fn: (c: HTMLCanvasElement) => void) => void;
+  const hook = (window as unknown as { __morphShot?: ShotHook }).__morphShot;
+  const sc = document.createElement('canvas'); sc.width = 8; sc.height = 8;
+  const scx = sc.getContext('2d', { willReadFrequently: true })!;
+  let dark = 1, darkT = 1, fr = 0;
+  const sample = (c: HTMLCanvasElement) => {
+    scx.drawImage(c, 0, 0, 8, 8);
+    const d = scx.getImageData(0, 0, 8, 8).data;
+    let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] * 0.2126 + d[i + 1] * 0.7152 + d[i + 2] * 0.0722;
+    darkT = s / 64 / 255 < 0.5 ? 1 : 0;
+  };
+
+  // 光の点(古い → 新しい)
+  const pts: Pt[] = [];
+  let lastIn = -1e9, lastPt = 0;
+  let tFix: number | null = null; // 確認用(__nav): 時刻を止める
+  const now = () => tFix ?? performance.now() / 1000;
+  const push = (x: number, y: number, ghost: boolean, start: boolean) => {
+    const t = now(), l = pts[pts.length - 1];
+    if (!start && l && Math.hypot(l.x - x, l.y - y) < 2 && t - l.t < 0.05) return;
+    const gap = !l || t - l.t > 0.25;
+    pts.push({ x, y, t, w: (ghost ? 2 : 1) + (start || gap ? 0.5 : 0) });
+    if (pts.length > NP) pts.shift();
+  };
+  const loc = (e: { clientX: number; clientY: number }) => { const r = root.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] as const; };
+  const onUI = (t: EventTarget | null) => t instanceof Element && !!t.closest('button, a, input, .site-bar, [data-lp]');
+  const inHero = () => window.scrollY < H * 0.5;
+
+  // 字が いま光っているか(押す前に浮いていた字だけ 入口になる)
+  const litAt = [-1e9, -1e9, -1e9];
+  const lit = (i: number, t: number) => {
+    const b = boxes[i]; let v = 0;
+    for (const p of pts) {
+      const fa = 1 - Math.min(1, Math.max(0, (t - p.t - 0.35) / 1.25));
+      const dx = Math.max(b.x0 - p.x, 0, p.x - b.x1), dy = Math.max(b.y0 - p.y, 0, p.y - b.y1);
+      v = Math.max(v, Math.exp(-(dx * dx + dy * dy) / (R * R)) * fa * (p.w >= 1.75 ? 0.75 : 1));
+    }
+    return v;
+  };
+  const hit = (x: number, y: number) => boxes.findIndex((b) => x > b.x0 - 14 && x < b.x1 + 14 && y > b.y0 - 14 && y < b.y1 + 14);
+
+  let down: { x: number; y: number; t: number; lit: boolean[]; id: number } | null = null;
+  let touching = false;
+  const onDown = (e: PointerEvent) => {
+    if (exiting || !inHero() || onUI(e.target)) return;
+    const [x, y] = loc(e), t = now();
+    down = { x, y, t, lit: boxes.map((_, i) => t - litAt[i] < 1.2), id: e.pointerId };
+    touching = e.pointerType !== 'mouse';
+    lastIn = t; push(x, y, false, true);
+  };
+  const onMove = (e: PointerEvent) => {
+    if (exiting || !inHero()) return;
+    if (e.pointerType !== 'mouse' && !touching) return;
+    const [x, y] = loc(e); lastIn = now();
+    const cl = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
+    if (cl.length > 1) for (const q of cl) { const [a, b] = loc(q); push(a, b, false, false); }
+    else push(x, y, false, false);
+  };
+  const onUp = (e: PointerEvent) => {
+    touching = false;
+    const d = down; down = null;
+    if (!d || d.id !== e.pointerId || exiting) return;
+    const [x, y] = loc(e), t = now();
+    if (Math.hypot(x - d.x, y - d.y) > 10 || t - d.t > 0.45) return;
+    const i = hit(x, y);
+    if (i >= 0 && (d.lit[i] || e.pointerType === 'mouse' && t - litAt[i] < 0.3)) exit(WORDS[i].href);
+  };
+  const onTouchMove = (e: TouchEvent) => { // 縦に送り始めて pointercancel になった後も 跡を拾う
+    if (exiting || !inHero()) return;
+    const tt = e.touches[0]; if (!tt) return;
+    const [x, y] = loc(tt); lastIn = now(); push(x, y, false, false);
+  };
+  // 上の帯のメニューも、同じ出口を通す
+  const onClick = (e: MouseEvent) => {
+    const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('.site-bar a') : null;
+    if (!a || exiting || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    exit(a.href);
+  };
+  window.addEventListener('pointerdown', onDown, { capture: true, passive: true });
+  window.addEventListener('pointermove', onMove, { capture: true, passive: true });
+  window.addEventListener('pointerup', onUp, { capture: true, passive: true });
+  window.addEventListener('pointercancel', onUp, { capture: true, passive: true });
+  window.addEventListener('touchmove', onTouchMove, { capture: true, passive: true });
+  window.addEventListener('click', onClick, { capture: true });
+
+  // 出口: 絵を1枚とって、1本の横線へ吸い込む → 線のまま次のページへ
+  let exiting = false, exitT = 0, exitY = 0, snapOk = false, hold = false;
+  const EXIT = 0.95, HOLD = 0.22;
+  let target = '';
+  const exit = (href: string) => {
+    if (exiting) return;
+    exiting = true; target = href; exitT = now() + 0.02; exitY = H * 0.5;
+    const take = (c: HTMLCanvasElement) => {
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, snapT);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      snapOk = true;
+    };
+    if (hook) hook(take); else snapOk = true;
+    cv.style.mixBlendMode = 'normal';
+    const bar = document.querySelector<HTMLElement>('.site-bar');
+    if (bar) { bar.style.transition = 'opacity .3s'; bar.style.opacity = '0'; }
+  };
+
+  // ひとりで漂う光: 触らずに 5 秒たつと、6 秒 漂って 7 秒 休む
+  const ghost = (t: number) => {
+    if (!IDLE || exiting || !inHero()) return;
+    const idle = t - Math.max(lastIn, t0);
+    if (idle < 5) return;
+    const ph = (idle - 5) % 13;
+    if (ph > 6) return;
+    const g = t * 0.55;
+    const x = W * (0.5 + 0.4 * Math.sin(g * 0.71 + 0.6) * Math.cos(g * 0.23));
+    const y = H * (0.52 + 0.34 * Math.sin(g * 0.53 + 1.9));
+    if (t - lastPt > 1 / 30) { push(x, y, true, ph < 0.05); lastPt = t; }
+  };
+
+  const pa = new Float32Array(NP * 4);
+  const t0 = now();
+  let raf = 0, idleCleared = false;
+  const frame = () => {
+    raf = requestAnimationFrame(frame);
+    const t = now();
+    if (hook && !exiting && fr++ % 8 === 0) hook(sample);
+    dark += (darkT - dark) * 0.25;
+    ghost(t);
+    while (pts.length && t - pts[0].t > 1.7) pts.shift();
+    for (let i = 0; i < boxes.length; i++) if (lit(i, t) > 0.32) litAt[i] = t;
+    const dk = dark > 0.5 ? 1 : 0;
+    if (!exiting) cv.style.mixBlendMode = dk ? 'screen' : 'multiply';
+    if (!exiting && !pts.length) { // 何も無い間は 描かない(地の色だけ1度)
+      if (idleCleared) return;
+      idleCleared = true;
+    } else idleCleared = false;
+    gl.viewport(0, 0, cv.width, cv.height);
+    for (let i = 0; i < NP; i++) {
+      const p = pts[i];
+      pa.set(p ? [p.x, p.y, t - p.t, p.w] : [0, 0, 99, 0], i * 4);
+    }
+    gl.uniform2f(u.res, cv.width, cv.height); gl.uniform1f(u.s, S); gl.uniform2f(u.css, W, H);
+    gl.uniform4fv(u.p, pa); gl.uniform1i(u.n, pts.length);
+    gl.uniform1f(u.dark, dk); gl.uniform1f(u.time, t - t0); gl.uniform1f(u.r, R);
+    const ep = exiting && snapOk ? Math.max(0, (t - exitT) / EXIT) : 0;
+    gl.uniform3f(u.exit, exiting && snapOk ? 1 : 0, ep, exitY);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, maskT);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, snapT);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (exiting && snapOk && !hold && t - exitT > EXIT + HOLD && target) {
+      try { sessionStorage.setItem('heroNavLine', JSON.stringify({ y: exitY / H, dark: dk })); } catch { /* 保存できなくても移る */ }
+      const go = target; target = '';
+      location.assign(go);
+    }
+  };
+  raf = requestAnimationFrame(frame);
+  // 戻る操作で このページに帰ってきた時(bfcache)は、出口の途中のまま止まっているので 元に戻す
+  const onShow = (e: PageTransitionEvent) => {
+    if (!e.persisted) return;
+    exiting = false; snapOk = false; cv.style.mixBlendMode = 'screen';
+    const bar = document.querySelector<HTMLElement>('.site-bar'); if (bar) bar.style.opacity = '';
+  };
+  window.addEventListener('pageshow', onShow);
+  // 確認用: 光の点を置く / 時刻を止める / 出口の途中で止める
+  (window as unknown as Record<string, unknown>).__nav = {
+    inject: (a: [number, number, number, number][]) => { tFix = tFix ?? performance.now() / 1000; pts.length = 0; for (const [x, y, age, w] of a) pts.push({ x: x * W, y: y * H, t: tFix - age, w }); },
+    freeze: (on: boolean) => { tFix = on ? performance.now() / 1000 : null; },
+    exitAt: (p: number) => { if (!exiting) { hold = true; exit(`${base}/works/`); } tFix = performance.now() / 1000; exitT = tFix - p * EXIT; },
+    state: () => ({ dark, darkT, n: pts.length, boxes, W, H }),
+  };
+
+  return () => {
+    cancelAnimationFrame(raf); ro.disconnect();
+    window.removeEventListener('pointerdown', onDown, { capture: true });
+    window.removeEventListener('pointermove', onMove, { capture: true });
+    window.removeEventListener('pointerup', onUp, { capture: true });
+    window.removeEventListener('pointercancel', onUp, { capture: true });
+    window.removeEventListener('touchmove', onTouchMove, { capture: true });
+    window.removeEventListener('click', onClick, { capture: true });
+    window.removeEventListener('pageshow', onShow);
+    cv.remove();
+  };
+}
