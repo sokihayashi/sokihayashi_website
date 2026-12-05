@@ -59,9 +59,11 @@ void main(){
     if (i >= uN) break;
     vec4 b = uP[i];
     // 字を浮かせる光(点ごと)
-    float fa = 1.0 - smoothstep(0.35, 1.6, b.z);
-    vec2 db = q - b.xy;
-    L = max(L, exp(-dot(db, db) / (uR * uR)) * fa * (b.w > 1.75 ? 0.75 : 1.0));
+    if ((i & 1) == 0 || i == uN - 1) { // 字を浮かせる光は 1つおきの点で足りる(半径が大きい)
+      float fa = 1.0 - smoothstep(0.35, 1.6, b.z);
+      vec2 db = q - b.xy;
+      L = max(L, exp(-dot(db, db) / (uR * uR)) * fa * (b.w > 1.75 ? 0.75 : 1.0));
+    }
     if (i == 0) continue;
     vec4 a = uP[i - 1];
     if (fract(b.w) > 0.25 || b.w > 1.75) continue; // 線の始まり / ひとりで漂う光は 残像を出さない
@@ -107,7 +109,7 @@ export function mountNav(root: HTMLElement): () => void {
   cv.setAttribute('aria-hidden', 'true');
   cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;mix-blend-mode:screen;';
   root.appendChild(cv);
-  const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, premultipliedAlpha: false });
+  const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, premultipliedAlpha: false, preserveDrawingBuffer: true }); // 光の届く範囲だけ描くので、外は前のコマのまま残す
   if (!gl) { cv.remove(); return () => {}; }
   const sh = (t: number, s: string) => { const x = gl.createShader(t)!; gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) console.warn('[nav]', gl.getShaderInfoLog(x)); return x; };
   const pr = gl.createProgram()!;
@@ -129,7 +131,7 @@ export function mountNav(root: HTMLElement): () => void {
   const layout = () => {
     const r = root.getBoundingClientRect();
     W = Math.max(1, r.width); H = Math.max(1, r.height);
-    S = 1; // 粒は 2 CSS px の升なので 1 で足りる(軽さのため)
+    S = 0.5; // 軽さのため 半分の細かさで描いて引きのばす(粒は 2 CSS px の升 = この面の 1画素)
     cv.width = Math.round(W * S); cv.height = Math.round(H * S);
     R = Math.max(70, Math.min(180, Math.min(W, H) * 0.22));
     const k = 0.5;
@@ -294,7 +296,7 @@ export function mountNav(root: HTMLElement): () => void {
 
   const pa = new Float32Array(NP * 4);
   const t0 = now();
-  let raf = 0, shown = true;
+  let raf = 0, shown = true, lastDk = -1, prevBox = [0, 0, 0, 0];
   const frame = () => {
     raf = requestAnimationFrame(frame);
     const t = now();
@@ -307,9 +309,20 @@ export function mountNav(root: HTMLElement): () => void {
     if (!exiting) cv.style.mixBlendMode = dk ? 'screen' : 'multiply';
     // 何も無い間は 層ごと消す(重ねる層が画面にあるだけで、合成の手間が毎コマかかるため。iPhone で重い)
     const vis = exiting || pts.length > 0;
-    if (vis !== shown) { cv.style.visibility = vis ? 'visible' : 'hidden'; shown = vis; }
+    if (vis !== shown) { cv.style.visibility = vis ? 'visible' : 'hidden'; shown = vis; if (vis) lastDk = -1; }
     if (!vis) return;
     gl.viewport(0, 0, cv.width, cv.height);
+    // 光の届く範囲だけ描く(外は前のコマの地の色のまま。地の色は 重ね方が変わった時と 出口では 全面を描き直す)
+    if (!exiting && dk === lastDk && pts.length) {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (const p of pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+      const m = R * 1.6 + 30, bx0 = Math.max(0, Math.floor((x0 - m) * S)), bx1 = Math.min(cv.width, Math.ceil((x1 + m) * S));
+      const by0 = Math.max(0, Math.floor((H - y1 - m) * S)), by1 = Math.min(cv.height, Math.ceil((H - y0 + m) * S));
+      const sx0 = Math.min(bx0, prevBox[0]), sy0 = Math.min(by0, prevBox[1]), sx1 = Math.max(bx1, prevBox[2]), sy1 = Math.max(by1, prevBox[3]); // 前のコマの範囲も消す
+      prevBox = [bx0, by0, bx1, by1];
+      gl.enable(gl.SCISSOR_TEST); gl.scissor(sx0, sy0, Math.max(0, sx1 - sx0), Math.max(0, sy1 - sy0));
+    } else { gl.disable(gl.SCISSOR_TEST); prevBox = [0, 0, cv.width, cv.height]; }
+    lastDk = dk;
     for (let i = 0; i < NP; i++) {
       const p = pts[i];
       pa.set(p ? [p.x, p.y, t - p.t, p.w] : [0, 0, 99, 0], i * 4);
