@@ -3,7 +3,7 @@
 // - WORKS / ABOUT / CONTACT の字が 画面の決まった位置に 見えないまま置いてある。光が近くを通ると、その所だけ 粒で字が浮く。
 // - 浮いている字を押すと(指なら: 1回目で浮き、続けてもう1回で入る)、どの場面でも同じ出口: 絵が 1本の横線に吸い込まれ、次のページは その線から上下にひらく。
 // - 上の帯のメニュー(Works / About / Contact)を押しても、同じ出口を通る。
-// - しばらく触らないと、光が ひとりで ゆっくり漂って、字の在りかを ちらっと見せる(&idle=0 で止める)。
+// - 9 秒 触らないと、光が ひとりで ゆっくり漂って、字の在りかを ちらっと見せる(&idle=0 で止める)。
 // 場面の動き・つなぎ・見え方には手を入れない(絵の上に重ねる層だけ)。既定(?nav なし)では読み込まれない。
 
 const VS = `#version 300 es
@@ -160,17 +160,30 @@ export function mountNav(root: HTMLElement): () => void {
   layout();
   const ro = new ResizeObserver(() => layout()); ro.observe(root);
 
-  // 地が黒か白か: 下の絵を ときどき小さく読んで決める
+  // 地が黒か白か: 下の絵の 16点を、待たずに読む(読み出しを GPU に頼んでおき、終わった分だけ 次の回に受け取る。
+  // 絵を丸ごと写して読むと iPhone で止まるため、それはしない)
   type ShotHook = (fn: (c: HTMLCanvasElement) => void) => void;
   const hook = (window as unknown as { __morphShot?: ShotHook }).__morphShot;
-  const sc = document.createElement('canvas'); sc.width = 8; sc.height = 8;
-  const scx = sc.getContext('2d', { willReadFrequently: true })!;
-  let dark = 1, darkT = 1, fr = 0;
+  let dark = 1, darkT = 1, fr = 0, lumV = -1, nS = 0;
+  let pbo: WebGLBuffer | null = null, fence: WebGLSync | null = null, eg: WebGL2RenderingContext | null = null;
+  const rb = new Uint8Array(64);
   const sample = (c: HTMLCanvasElement) => {
-    scx.drawImage(c, 0, 0, 8, 8);
-    const d = scx.getImageData(0, 0, 8, 8).data;
-    let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] * 0.2126 + d[i + 1] * 0.7152 + d[i + 2] * 0.0722;
-    darkT = s / 64 / 255 < 0.5 ? 1 : 0;
+    nS++; const g = eg ?? (c.getContext('webgl2') as WebGL2RenderingContext | null);
+    if (!g) return;
+    eg = g;
+    if (!pbo) { pbo = g.createBuffer(); g.bindBuffer(g.PIXEL_PACK_BUFFER, pbo); g.bufferData(g.PIXEL_PACK_BUFFER, 64, g.STREAM_READ); g.bindBuffer(g.PIXEL_PACK_BUFFER, null); }
+    if (fence) {
+      if (g.clientWaitSync(fence, 0, 0) === g.TIMEOUT_EXPIRED) return; // まだ終わっていない: 待たない
+      g.deleteSync(fence); fence = null;
+      g.bindBuffer(g.PIXEL_PACK_BUFFER, pbo); g.getBufferSubData(g.PIXEL_PACK_BUFFER, 0, rb); g.bindBuffer(g.PIXEL_PACK_BUFFER, null);
+      let s = 0; for (let i = 0; i < 64; i += 4) s += rb[i] * 0.2126 + rb[i + 1] * 0.7152 + rb[i + 2] * 0.0722;
+      lumV = s / 16 / 255; darkT = lumV < 0.5 ? 1 : 0;
+    }
+    const prev = g.getParameter(g.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    g.bindFramebuffer(g.READ_FRAMEBUFFER, null); g.bindBuffer(g.PIXEL_PACK_BUFFER, pbo);
+    for (let i = 0; i < 16; i++) g.readPixels(Math.floor(((i % 4) + 0.5) * c.width / 4), Math.floor((Math.floor(i / 4) + 0.5) * c.height / 4), 1, 1, g.RGBA, g.UNSIGNED_BYTE, i * 4);
+    g.bindBuffer(g.PIXEL_PACK_BUFFER, null); g.bindFramebuffer(g.READ_FRAMEBUFFER, prev);
+    fence = g.fenceSync(g.SYNC_GPU_COMMANDS_COMPLETE, 0);
   };
 
   // 光の点(古い → 新しい)
@@ -266,12 +279,12 @@ export function mountNav(root: HTMLElement): () => void {
     if (bar) { bar.style.transition = 'opacity .3s'; bar.style.opacity = '0'; }
   };
 
-  // ひとりで漂う光: 触らずに 5 秒たつと、6 秒 漂って 7 秒 休む
+  // ひとりで漂う光: 触らずに 9 秒たつと、6 秒 漂って 7 秒 休む
   const ghost = (t: number) => {
     if (!IDLE || exiting || !inHero()) return;
     const idle = t - Math.max(lastIn, t0);
-    if (idle < 5) return;
-    const ph = (idle - 5) % 13;
+    if (idle < 9) return;
+    const ph = (idle - 9) % 13;
     if (ph > 6) return;
     const g = t * 0.55;
     const x = W * (0.5 + 0.4 * Math.sin(g * 0.71 + 0.6) * Math.cos(g * 0.23));
@@ -281,21 +294,22 @@ export function mountNav(root: HTMLElement): () => void {
 
   const pa = new Float32Array(NP * 4);
   const t0 = now();
-  let raf = 0, idleCleared = false, lastF = performance.now() / 1000;
+  let raf = 0, idleCleared = false, lastDk = -1;
   const frame = () => {
     raf = requestAnimationFrame(frame);
     const t = now();
-    if (hook && !exiting && fr++ % 4 === 0) hook(sample);
-    { const pn = performance.now() / 1000; dark += (darkT - dark) * Math.min(1, (pn - lastF) / 0.12); lastF = pn; }
+    if (hook && !exiting && fr++ % 3 === 0) hook(sample);
+    dark = darkT;
     ghost(t);
     while (pts.length && t - pts[0].t > 1.7) pts.shift();
     for (let i = 0; i < boxes.length; i++) if (lit(i, t) > 0.32) litAt[i] = t;
     const dk = dark > 0.5 ? 1 : 0;
     if (!exiting) cv.style.mixBlendMode = dk ? 'screen' : 'multiply';
-    if (!exiting && !pts.length) { // 何も無い間は 描かない(地の色だけ1度)
-      if (idleCleared) return;
+    if (!exiting && !pts.length) { // 何も無い間は 描かない(地の色だけ1度。重ね方が変わった時は 描き直す: 黒のまま乗算になると 画面が黒くなる)
+      if (idleCleared && dk === lastDk) return;
       idleCleared = true;
     } else idleCleared = false;
+    lastDk = dk;
     gl.viewport(0, 0, cv.width, cv.height);
     for (let i = 0; i < NP; i++) {
       const p = pts[i];
@@ -328,7 +342,7 @@ export function mountNav(root: HTMLElement): () => void {
     inject: (a: [number, number, number, number][]) => { tFix = tFix ?? performance.now() / 1000; pts.length = 0; for (const [x, y, age, w] of a) pts.push({ x: x * W, y: y * H, t: tFix - age, w }); },
     freeze: (on: boolean) => { tFix = on ? performance.now() / 1000 : null; },
     exitAt: (p: number) => { if (!exiting) { hold = true; exit(`${base}/works/`); } tFix = performance.now() / 1000; exitT = tFix - p * EXIT; },
-    state: () => ({ dark, darkT, n: pts.length, boxes, W, H }),
+    state: () => ({ dark, lumV, nS, fence: !!fence, n: pts.length, boxes, W, H }),
   };
 
   return () => {
