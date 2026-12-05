@@ -241,7 +241,7 @@ export function mountMorph(root: HTMLElement) {
   const mbLast = { on: 0, dT: 0, sc: 0, ms: 0, err: 0, w: 0, h: 0, vfast: 0, vmax: 0, tcov: 0, pol: 0, pol2: 0 }; // pol2 = (?mb=2)画面全体の明るさ // vfast・vmax・tcov・pol は dbg = 3 の時だけ(読み出すので遅い): 速さの面で s1 を超える画素の割合 / 速さの最大(CSS px)/ 残像が 0.05 を超える画素の割合 / 縁の明るさ
   let mbVW = 0, mbVH = 0, mbTW = 0, mbTH = 0, mbSW = 0, mbSH = 0, mbProg: WebGLProgram | null = null, mbWarm = false, mbWarmed = false;
   const mbCur = [0, 0, 0, 0, 0, 0, 0, 0], mbHist: number[][] = []; // 機材の移り・分解・回す角・傾き / 視点のずれ x・y / 傾き x・y
-  const mbPast = (ago: number) => { const tt = now - ago; let b = mbHist[0]; for (const hh of mbHist) { if (hh[0] > tt) break; b = hh; } return b; };
+  const mbPast = (ago: number) => { const tt = now - ago; let b = mbHist[0]; if (!b) return [now, ...mbCur]; for (const hh of mbHist) { if (hh[0] > tt) break; b = hh; } return b; };
   let mbL: { q: WebGLUniformLocation | null, q2: WebGLUniformLocation | null, q3: WebGLUniformLocation | null, r: WebGLUniformLocation | null, c: WebGLUniformLocation | null, g: WebGLUniformLocation | null, o: WebGLUniformLocation | null, v: WebGLUniformLocation | null } | null = null;
   const pu = { beat: gl.getUniformLocation(post, 'uBeat'), dark: gl.getUniformLocation(post, 'uDark'), glare: gl.getUniformLocation(post, 'uGlare'), cine: gl.getUniformLocation(post, 'uCine'), sunG: gl.getUniformLocation(post, 'uSunG'), droste: gl.getUniformLocation(post, 'uDroste'), inv: gl.getUniformLocation(post, 'uInv'), boost: gl.getUniformLocation(post, 'uBoost'), dpr: gl.getUniformLocation(post, 'uDpr'), grade: gl.getUniformLocation(post, 'uGrade'), analog: gl.getUniformLocation(post, 'uAnalog'), time: gl.getUniformLocation(post, 'uTime'), res: gl.getUniformLocation(post, 'uRes'), lpn: gl.getUniformLocation(post, 'uLPn'), car: gl.getUniformLocation(post, 'uCar'), carL: gl.getUniformLocation(post, 'uCarL'), carW: gl.getUniformLocation(post, 'uCarW') };
   const fl = { view: gl.getUniformLocation(floor, 'uView'), light: gl.getUniformLocation(floor, 'uLight'), solid: gl.getUniformLocation(floor, 'uSolid') };
@@ -317,7 +317,7 @@ export function mountMorph(root: HTMLElement) {
   const mb3Sh: WebGLShader[] = [];
   // 固まらないように(2026-12-06): できあがりを 止まらずに聞ける端末では、できるまで 入れない(その間は ブラーなし)。聞けない端末では 作りはじめて 90コマ待つ
   const mbPar = MB3 ? gl.getExtension('KHR_parallel_shader_compile') : null;
-  const mb3Ready = () => !!mb3Prog && (mbPar ? !!gl.getProgramParameter(mb3Prog, mbPar.COMPLETION_STATUS_KHR) : mb3Age >= 90);
+  const mb3Ready = () => !!mb3Prog && (mbPar ? !!gl.getProgramParameter(mb3Prog, mbPar.COMPLETION_STATUS_KHR) : mb3Age >= 480); // iPhone(Safari)は聞けない。大きなシェーダーの仕上がりを待って止まらないよう、約8秒 待つ
   const mb3Use = (on: boolean) => {
     if (!MB3 || !mbOk || vsFirstOn) return;
     if (mb3Prog) mb3Age++;
@@ -2268,7 +2268,7 @@ export function mountMorph(root: HTMLElement) {
     for (let i = 1; i < DEV_OBJ_ORDER.length; i++) { const x = subs.find((q) => q.idx === DEV_OBJ_ORDER[(k + i) % DEV_OBJ_ORDER.length]); if (x) return x; }
     return sb;
   };
-  const carSet = (a: Subj) => { carA = a; carB = carNext(a); applySubject(carA, carB); carM = 0; carMorph = false; carLast = now; carSwapAt = now - 9; objYaw = 0.55; objYawV = 0; objPit = 0; };
+  const carSet = (a: Subj) => { carA = a; carB = carNext(a); applySubject(carA, carB); carM = 0; carMorph = false; carLast = now; carSwapAt = now - 9; objYaw = 0.55; objYawV = 0; objPit = 0; mbHist.length = 0; }; // 機材が替わった時は 角度が跳ぶので、ブラーの さかのぼりを捨てる
   let lnPost = 0; // 機材(線の磨き): 仕上げで外の輪郭を出すか
   let carOn = false, carLX = 0, carLY = 0, carWX = 0, carWY = 0, carWR = -1, carDev = 1, carCd = 6;
   let carOX = -1, carOY = -1; // 移る波の起点(画面の座標)。タップした所。ひとりでに移るときは、機材の真ん中
@@ -4254,16 +4254,17 @@ export function mountMorph(root: HTMLElement) {
     }
     gl!.useProgram(prog);
     // 描いた直後の画面を渡す(ページの移り変わりが、この画面を粒にするため)。
-    if (shotFn) {
-      const f = shotFn;
-      shotFn = null;
-      f(cv);
+    if (shotFns.length) {
+      const fs = shotFns;
+      shotFns = [];
+      for (const f of fs) f(cv);
     }
   }
-  let shotFn: ((c: HTMLCanvasElement) => void) | null = null;
+  let shotFns: ((c: HTMLCanvasElement) => void)[] = []; // 頼んだ物すべてに渡す(ページの移り変わりと ?nav=1 の層が 同時に頼んでも 取りこぼさない)
   (window as unknown as Record<string, unknown>).__morphShot = (fn: (c: HTMLCanvasElement) => void) => {
-    shotFn = fn;
+    if (!shotFns.includes(fn)) shotFns.push(fn);
   };
+  cv.addEventListener('webglcontextlost', () => { (window as unknown as Record<string, unknown>).__morphLost = performance.now(); });
   size(true);
   lpLayout();
   raf = requestAnimationFrame(tickR);

@@ -294,12 +294,32 @@ export function mountNav(root: HTMLElement): () => void {
     if (t - lastPt > 1 / 30) { push(x, y, true, ph < 0.05); lastPt = t; }
   };
 
+  // 確かめ用(?nav=1 の間だけ): 止まり・エラー・GPU の喪失を 画面の左下に出す(何も起きなければ 出さない。&diag=1 で 常に)
+  const diag = document.createElement('div');
+  diag.style.cssText = 'position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 40px);z-index:2147483001;font:10px/1.4 ui-monospace,Menlo,monospace;color:#fff;background:rgba(0,0,0,.72);padding:4px 6px;white-space:pre;pointer-events:none;max-width:90vw;overflow:hidden;display:none';
+  document.body.appendChild(diag);
+  const dg = { err: [] as string[], lost: '', stalls: [] as string[], always: qs.get('diag') === '1', lastF: 0 };
+  const devT = () => { const m = (window as unknown as { __morph?: { devT?: number[] } }).__morph; return m?.devT ? m.devT[0] : -1; };
+  const onErr = (e: ErrorEvent) => { dg.err.push(String(e.message).slice(0, 90)); };
+  const onRej = (e: PromiseRejectionEvent) => { dg.err.push('rej ' + String(e.reason).slice(0, 86)); };
+  window.addEventListener('error', onErr); window.addEventListener('unhandledrejection', onRej);
+  const engCv = root.querySelector('canvas[data-canvas]');
+  const onLost = () => { dg.lost = `GPU喪失(本体) @${devT().toFixed(1)}s`; };
+  engCv?.addEventListener('webglcontextlost', onLost);
+  cv.addEventListener('webglcontextlost', () => { dg.lost += ` GPU喪失(入口の層) @${devT().toFixed(1)}s`; });
+  const showDiag = () => {
+    const lines = [...(dg.lost ? [dg.lost] : []), ...dg.stalls.slice(-4), ...dg.err.slice(-3)];
+    if (dg.always) lines.unshift(`t ${devT().toFixed(1)}s  ${(navigator.userAgent.match(/(iPhone|Mac|Android)[^;)]*/)?.[0] ?? '')}`);
+    diag.style.display = lines.length ? 'block' : 'none';
+    diag.textContent = lines.join('\n');
+  };
   const pa = new Float32Array(NP * 4);
   const t0 = now();
   let raf = 0, shown = true, lastDk = -1, prevBox = [0, 0, 0, 0];
   const frame = () => {
     raf = requestAnimationFrame(frame);
     const t = now();
+    { const pn = performance.now(); if (dg.lastF && pn - dg.lastF > 700 && document.visibilityState === 'visible') dg.stalls.push(`止まり ${((pn - dg.lastF) / 1000).toFixed(1)}秒 @${devT().toFixed(1)}s`); dg.lastF = pn; if (fr % 15 === 0 || dg.always) showDiag(); }
     if (hook && !exiting && fr++ % 3 === 0) hook(sample);
     dark = darkT;
     ghost(t);
@@ -366,6 +386,7 @@ export function mountNav(root: HTMLElement): () => void {
     window.removeEventListener('touchmove', onTouchMove, { capture: true });
     window.removeEventListener('click', onClick, { capture: true });
     window.removeEventListener('pageshow', onShow);
+    window.removeEventListener('error', onErr); window.removeEventListener('unhandledrejection', onRej); engCv?.removeEventListener('webglcontextlost', onLost); diag.remove();
     cv.remove();
   };
 }
