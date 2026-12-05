@@ -129,7 +129,7 @@ export function mountNav(root: HTMLElement): () => void {
   const layout = () => {
     const r = root.getBoundingClientRect();
     W = Math.max(1, r.width); H = Math.max(1, r.height);
-    S = Math.min(window.devicePixelRatio || 1, 1.25);
+    S = 1; // 粒は 2 CSS px の升なので 1 で足りる(軽さのため)
     cv.width = Math.round(W * S); cv.height = Math.round(H * S);
     R = Math.max(70, Math.min(180, Math.min(W, H) * 0.22));
     const k = 0.5;
@@ -294,7 +294,7 @@ export function mountNav(root: HTMLElement): () => void {
 
   const pa = new Float32Array(NP * 4);
   const t0 = now();
-  let raf = 0, idleCleared = false, lastDk = -1;
+  let raf = 0, shown = true;
   const frame = () => {
     raf = requestAnimationFrame(frame);
     const t = now();
@@ -305,11 +305,10 @@ export function mountNav(root: HTMLElement): () => void {
     for (let i = 0; i < boxes.length; i++) if (lit(i, t) > 0.32) litAt[i] = t;
     const dk = dark > 0.5 ? 1 : 0;
     if (!exiting) cv.style.mixBlendMode = dk ? 'screen' : 'multiply';
-    if (!exiting && !pts.length) { // 何も無い間は 描かない(地の色だけ1度。重ね方が変わった時は 描き直す: 黒のまま乗算になると 画面が黒くなる)
-      if (idleCleared && dk === lastDk) return;
-      idleCleared = true;
-    } else idleCleared = false;
-    lastDk = dk;
+    // 何も無い間は 層ごと消す(重ねる層が画面にあるだけで、合成の手間が毎コマかかるため。iPhone で重い)
+    const vis = exiting || pts.length > 0;
+    if (vis !== shown) { cv.style.visibility = vis ? 'visible' : 'hidden'; shown = vis; }
+    if (!vis) return;
     gl.viewport(0, 0, cv.width, cv.height);
     for (let i = 0; i < NP; i++) {
       const p = pts[i];

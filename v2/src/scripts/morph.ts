@@ -217,6 +217,8 @@ export function mountMorph(root: HTMLElement) {
   const MB3S = new URLSearchParams(location.search).get('mbs') === '2' ? 2 : 1;
   const MB3P = { N: 16, Dn: 0.6, Dw: 2.2, kap: 1.0, beta: 4, Cw: 0.9, ge: 1.0, ga: 1.0, reach: 0.9, gam: 1.0, pc: 0.3, f0: 0.8, K: 6, fd: 0.5, fp: 1, th: 0.04, s0: 5, s1: 18, W: 10, lmax: 0.12, gB: 1.0, gW: 0.85, cap: 0.78, uf: 0.6, gn: 0.06, gr: 1, ramp: 0.8, dbgc: 0,
     thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][] };
+  // ?nav=1: 全場面にかける(本人 2026-12-06「一部しかブラーがついてない」)。&mbscn=5 で 前の5場面だけに戻す
+  if (NAV1 && new URLSearchParams(location.search).get('mbscn') !== '5') MB3P.win = [[1.3, 99.4]];
   if (MB3S === 2) Object.assign(MB3P, { gB: 1.5, gW: 1.2, cap: 0.88, K: 8, lmax: 0.16 });
   // mball=1: th = 0。濃さは いまの場所の光を引かない値(シェーダーの MBALL。色を決める年齢・縁は kap = 1 のまま引いた値 = ?mb=3 と同じ色の順)/ K = 形の明るさに対する 残像の濃さの割合(直線)/ s0・s1 = 遅い物にも出す
   //   thw = 白地だけの しきい(紙の地紋の薄い墨。0 にすると 紙全体が 薄く色づいて濁る: 20.5秒で 画面の 7割の画素が変わった)。黒地は しきい 0
@@ -233,7 +235,7 @@ export function mountMorph(root: HTMLElement) {
   if (new URLSearchParams(location.search).get('mbw') === '1') MBP.ink = 1; // 確認用(?mb=1&mbw=1): 白地の残像を「光の残像の反転」で
   const MB_CUTS = [1.2, 36.0, 43.0, 54.0, 61.5, 72.0, 84.0]; // 絵を切り替える時刻(展開の秒)。この直後は さかのぼりを 切り替わりまでに縮める(前の場面の位置との差を 動きにしない)
   const mbLast = { on: 0, dT: 0, sc: 0, ms: 0, err: 0, w: 0, h: 0, vfast: 0, vmax: 0, tcov: 0, pol: 0, pol2: 0 }; // pol2 = (?mb=2)画面全体の明るさ // vfast・vmax・tcov・pol は dbg = 3 の時だけ(読み出すので遅い): 速さの面で s1 を超える画素の割合 / 速さの最大(CSS px)/ 残像が 0.05 を超える画素の割合 / 縁の明るさ
-  let mbVW = 0, mbVH = 0, mbTW = 0, mbTH = 0, mbSW = 0, mbSH = 0, mbProg: WebGLProgram | null = null;
+  let mbVW = 0, mbVH = 0, mbTW = 0, mbTH = 0, mbSW = 0, mbSH = 0, mbProg: WebGLProgram | null = null, mbWarm = false, mbWarmed = false;
   let mbL: { q: WebGLUniformLocation | null, q2: WebGLUniformLocation | null, q3: WebGLUniformLocation | null, r: WebGLUniformLocation | null, c: WebGLUniformLocation | null, g: WebGLUniformLocation | null } | null = null;
   const pu = { beat: gl.getUniformLocation(post, 'uBeat'), dark: gl.getUniformLocation(post, 'uDark'), glare: gl.getUniformLocation(post, 'uGlare'), cine: gl.getUniformLocation(post, 'uCine'), sunG: gl.getUniformLocation(post, 'uSunG'), droste: gl.getUniformLocation(post, 'uDroste'), inv: gl.getUniformLocation(post, 'uInv'), boost: gl.getUniformLocation(post, 'uBoost'), dpr: gl.getUniformLocation(post, 'uDpr'), grade: gl.getUniformLocation(post, 'uGrade'), analog: gl.getUniformLocation(post, 'uAnalog'), time: gl.getUniformLocation(post, 'uTime'), res: gl.getUniformLocation(post, 'uRes'), lpn: gl.getUniformLocation(post, 'uLPn'), car: gl.getUniformLocation(post, 'uCar'), carL: gl.getUniformLocation(post, 'uCarL'), carW: gl.getUniformLocation(post, 'uCarW') };
   const fl = { view: gl.getUniformLocation(floor, 'uView'), light: gl.getUniformLocation(floor, 'uLight'), solid: gl.getUniformLocation(floor, 'uSolid') };
@@ -305,10 +307,15 @@ export function mountMorph(root: HTMLElement) {
   };
   // ?mb=3: 入れる区間の中だけ MB4 入りのプログラムで描く(速さの面を描くため)。外は 既定のプログラム(既定と同じ重さ・同じ画素)。
   // MB4 入りは 最初の絵を 3コマ描いた後に 作りはじめ(結果は聞かない = 止まらない)、はじめて要る時に できあがりを聞く
-  let mb3Prog: WebGLProgram | null = null, mb3Base: WebGLProgram | null = null, mb3In = false, mb3Ok = 0, mb3Fr = 0;
+  let mb3Prog: WebGLProgram | null = null, mb3Base: WebGLProgram | null = null, mb3In = false, mb3Ok = 0, mb3Fr = 0, mb3Age = 0;
   const mb3Sh: WebGLShader[] = [];
+  // 固まらないように(2026-12-06): できあがりを 止まらずに聞ける端末では、できるまで 入れない(その間は ブラーなし)。聞けない端末では 作りはじめて 90コマ待つ
+  const mbPar = MB3 ? gl.getExtension('KHR_parallel_shader_compile') : null;
+  const mb3Ready = () => !!mb3Prog && (mbPar ? !!gl.getProgramParameter(mb3Prog, mbPar.COMPLETION_STATUS_KHR) : mb3Age >= 90);
   const mb3Use = (on: boolean) => {
     if (!MB3 || !mbOk || vsFirstOn) return;
+    if (mb3Prog) mb3Age++;
+    if (on && !mb3In && mb3Ok === 0 && !mb3Ready()) on = false;
     if (!mb3Prog && (on || ++mb3Fr >= 3)) {
       const p = gl.createProgram()!;
       for (const [type, src] of [[gl.VERTEX_SHADER, VS_MB], [gl.FRAGMENT_SHADER, FS_MB]] as const) { const sh = gl.createShader(type)!; gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh); mb3Sh.push(sh); }
@@ -2941,7 +2948,7 @@ export function mountMorph(root: HTMLElement) {
     let cut = -1; for (const c of MB_CUTS) if (t >= c) cut = c;
     const dT = MBP.sh * devSpeed(t), dTe = cut < 0 ? dT : Math.min(dT, t - cut);
     if (t < 1.2 || dTe < dT * 0.2) return; // 切り替わりの直後(さかのぼれる長さが短すぎる)と、帯の間は 出さない
-    const env2 = MB2 ? mb2Env(t) : MB3 ? (mb3In ? mb3Env(t) : 0) : 1; // ?mb=2: 入れる場面の外は 何もしない(既定と画素まで同じ)。入り・出は なめらかに
+    const env2 = MB2 ? mb2Env(t) : MB3 ? (mb3In ? Math.max(mb3Env(t), mbWarm ? 1e-4 : 0) : 0) : 1; // ?mb=2: 入れる場面の外は 何もしない(既定と画素まで同じ)。入り・出は なめらかに
     if (env2 <= 0) return;
     const cutK = MB23 ? Math.min(1, (dTe / dT - 0.2) / 0.5) : 1; // ?mb=2: 切り替わりの直後は さかのぼれる長さに合わせて 量を上げる(急に入らない)
     const t0 = performance.now();
@@ -3501,7 +3508,10 @@ export function mountMorph(root: HTMLElement) {
       const [dtl, dn] = devLoop(devT);
       gl!.uniform2f(u.dev, dtl, dn);
       bkT = devOn ? dtl : -1;
-      if (MB3) mb3Use(devOn && mb3Env(dtl) > 0); // ?mb=3: 区間の中だけ MB4 入りのプログラムへ(外は 既定のプログラム)
+      // 慣らし(2026-12-06): はじめて ブラーで描く時の 準備(GPU が その描き方を用意する、約1秒の止まり)を、区間に入る前の 動きの少ない所(線・林の 1.35〜16秒)で 1コマだけ済ませる。区間が 1.3秒から始まる時は 不要
+      mbWarm = MB3 && !mbWarmed && devOn && MB3P.win[0][0] > 2 && dtl > 1.35 && dtl < 16 && mb3Ready();
+      if (MB3) mb3Use(devOn && (mb3Env(dtl) > 0 || mbWarm)); // ?mb=3: 区間の中だけ MB4 入りのプログラムへ(外は 既定のプログラム)
+      if (mbWarm && mb3In) mbWarmed = true;
       // 指の速さ
       const ddx = ptX - lastPX, ddy = ptY - lastPY; lastPX = ptX; lastPY = ptY;
       penVX = drawing ? ddx : 0; penVY = drawing ? ddy : 0;
