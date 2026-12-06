@@ -2939,6 +2939,9 @@ export function mountMorph(root: HTMLElement) {
     let cut = -1; for (const c of MB_CUTS) if (t >= c) cut = c;
     const dT = MBP.sh * devSpeed(t), dTe = cut < 0 ? dT : Math.min(dT, t - cut);
     if (!mbWarm && (t < 1.2 || dTe < dT * 0.2)) return; // 切り替わりの直後(さかのぼれる長さが短すぎる)と、帯の間は 出さない(準備の1コマは 通す: 見えない濃さ)
+    // ?nav=1(軽さ 2026-12-07): 速さを書く粒の間引きを 場面の密度で変える。粒が画面を埋める場面ほど 少なくて足りる(速さの面は 幅を持たせて塗るので すき間が出ない)。
+    //   Mac の実測: 銀河で 4つに1つ → 16に1つ で 約4ms 軽く、見た目は 並べて見ても 変わらない。線・機材(粒が まばら)は 4つに1つのまま
+    if (MB3P.light) MBP.skip = t >= 62 && t < 72 ? 16 : t >= 9.5 && t < 34.5 ? 8 : 4;
     const env2 = MB2 ? mb2Env(t) : MB3 ? (mb3In ? Math.max(mb3Env(t), mbWarm ? 1e-4 : 0) : 0) : 1; // ?mb=2: 入れる場面の外は 何もしない(既定と画素まで同じ)。入り・出は なめらかに
     if (env2 <= 0) return;
     // ?nav=1: 露光を ごく短くしている間(場面の移りで 画面中が飛んでいる時)は、残像の濃さも 薄める(短い筋でも 画面中を覆うと 色の霧になった)
