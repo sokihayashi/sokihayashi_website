@@ -224,8 +224,9 @@ export function mountMorph(root: HTMLElement) {
   if (NAV1 && new URLSearchParams(location.search).get('mbscn') !== '5') MB3P.win = [[1.3, 99.4]];
   // ?nav=1(2026-12-06 本人「3Dオブジェクトはブラーでてない。大きく動いたら大きくブラーが出るはず」): 長い線(機材・網・4次元の輪の線)も書く / 長さの上限を 画面の高さの 12% → 40% / 飛んだと見なすのは その 2.5倍から
   //   (カメラの露光と同じく、残像の長さ = 画面の上の速さ × 露光の秒。上限で切ると 速い物ほど 短く見える)。&mbx=0 で 前のまま
-  if (NAV1) MBP.skip = 4; // ?nav=1(軽さ): 速さを書く粒を 3つに1つ → 4つに1つ
-  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1, zt: 1, auto: 1, e0: 0.045, noCut: 1, scr: 1, acc: 1, tau: 0.17, light: 1 }); // zt: 奥行きで隠す + 揺れの抑え // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
+  const MB_SKIPS = new URLSearchParams(location.search).get('mbskip') === '1';
+  const TAU_Q = parseFloat(new URLSearchParams(location.search).get('tau') ?? ''); // 残像が半分になるまでの秒 ×1.44(試し &tau=0.3 など)
+  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1, zt: 1, auto: 1, e0: 0.045, noCut: 1, scr: 1, acc: 1, tau: TAU_Q > 0 ? TAU_Q : 0.17, light: 1 }); // zt: 奥行きで隠す + 揺れの抑え // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
   if (MB3S === 2) Object.assign(MB3P, { gB: 1.5, gW: 1.2, cap: 0.88, K: 8, lmax: 0.16 });
   // mball=1: th = 0。濃さは いまの場所の光を引かない値(シェーダーの MBALL。色を決める年齢・縁は kap = 1 のまま引いた値 = ?mb=3 と同じ色の順)/ K = 形の明るさに対する 残像の濃さの割合(直線)/ s0・s1 = 遅い物にも出す
   //   thw = 白地だけの しきい(紙の地紋の薄い墨。0 にすると 紙全体が 薄く色づいて濁る: 20.5秒で 画面の 7割の画素が変わった)。黒地は しきい 0
@@ -1658,7 +1659,7 @@ export function mountMorph(root: HTMLElement) {
   // ?q=auto: 1.5秒ごとに、22ms を超えたコマの割合を見る。3割を超える区間が 2回 続いたら 1段 下げる。下げても割合が ほとんど減らなければ(低電力モードの 30コマ上限 など)、元の段に戻して それ以上 触らない。上げ戻しは しない。
   // 250ms を超えて止まった所(シェーダーの準備・読み込み・裏のタブ)と、開いてから 3秒は 数えない
   const Q_CAP = [Infinity, 1.5, 1.25, 1.0];
-  const qQ = new URLSearchParams(location.search).get('q') ?? '', Q_AUTO = qQ === 'auto' || (NAV1 && qQ === ''); // ?nav=1: 重い端末では 画素の細かさを自動で下げる(既定は そのまま)
+  const qQ = new URLSearchParams(location.search).get('q') ?? '', Q_AUTO = qQ === 'auto'; // (2026-12-07 ?nav=1 で既定にしたが、iPhone では 画素の細かさが途中で半分に落ち、色・ブラーの質・残像の消え方が変わって見えたので 戻した)
   let qLv = qQ === '1' ? 1 : qQ === '2' ? 2 : qQ === '3' ? 3 : 0;
   let qLast = 0, qT0 = 0, qN = 0, qOver = 0, qBad = 0, qJust = false, qFracAt = 0, qLock = false;
   const qStep = (t: number) => {
@@ -2941,7 +2942,7 @@ export function mountMorph(root: HTMLElement) {
     if (!mbWarm && (t < 1.2 || dTe < dT * 0.2)) return; // 切り替わりの直後(さかのぼれる長さが短すぎる)と、帯の間は 出さない(準備の1コマは 通す: 見えない濃さ)
     // ?nav=1(軽さ 2026-12-07): 速さを書く粒の間引きを 場面の密度で変える。粒が画面を埋める場面ほど 少なくて足りる(速さの面は 幅を持たせて塗るので すき間が出ない)。
     //   Mac の実測: 銀河で 4つに1つ → 16に1つ で 約4ms 軽く、見た目は 並べて見ても 変わらない。線・機材(粒が まばら)は 4つに1つのまま
-    if (MB3P.light) MBP.skip = t >= 62 && t < 72 ? 16 : t >= 9.5 && t < 34.5 ? 8 : 4;
+    if (MB3P.light && MB_SKIPS) MBP.skip = t >= 62 && t < 72 ? 16 : t >= 9.5 && t < 34.5 ? 8 : 4; // (2026-12-07 本人「異なる形のブラー」「ブラーの質が悪い」→ 既定から外し、&mbskip=1 の時だけ)
     const env2 = MB2 ? mb2Env(t) : MB3 ? (mb3In ? Math.max(mb3Env(t), mbWarm ? 1e-4 : 0) : 0) : 1; // ?mb=2: 入れる場面の外は 何もしない(既定と画素まで同じ)。入り・出は なめらかに
     if (env2 <= 0) return;
     // ?nav=1: 露光を ごく短くしている間(場面の移りで 画面中が飛んでいる時)は、残像の濃さも 薄める(短い筋でも 画面中を覆うと 色の霧になった)
