@@ -2894,7 +2894,7 @@ export function mountMorph(root: HTMLElement) {
       const ez = Math.min(1, Math.max(0, (t - 73.5) / 2.5)), gD = t >= 72 && t < 84 && !GASK_OLD ? -gkSpd * ez * ez * (3 - 2 * ez) * shR / GKLN_JS : 0;
       gl!.uniform4f(mbL.g, 0, gD, gD, 0);
     }
-    gl!.uniform4f(mbL.q4, IK, MB3P.zt ? 1 : 0, 0, 0);
+    gl!.uniform4f(mbL.q4, IK, MB3P.zt ? 1 : 0, MB3P.zt ? 1 : 0, 0); // z = 線に沿って滑る分を除く
     if (MB3P.zt) { // ?nav=1: 手前の物が 奥の物の速さを隠す。まず いまの粒の奥行きだけを書き、速さの面は それより奥なら書かない
       const q0 = [1, dTe / IK, MBP.sh * dTe / dT / IK, 2];
       gl!.clear(gl!.DEPTH_BUFFER_BIT); gl!.enable(gl!.DEPTH_TEST); gl!.depthFunc(gl!.LESS); gl!.depthMask(true); gl!.colorMask(false, false, false, false);

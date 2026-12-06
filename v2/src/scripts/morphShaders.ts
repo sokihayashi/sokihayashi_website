@@ -4497,6 +4497,7 @@ void mbVel(O A, O P, O F, float sc, bool skip){
     vec2 en = h + (mbProj(A.corner, zk) - h) * sc, ep = p + (pc - p) * sc;
     vec2 ve = (en - ep) * uMq2.w; float Le = length(ve);
     if (fOk) { float lf = length(en - (pf + (pcf - pf) * sc)) * uMq2.w / uMq4.x * 1.6; if (Le > lf) { ve *= lf / max(Le, 1e-4); Le = lf; } }
+    if (uMq4.z > 0.5) { vec2 ax = en - h; float la = length(ax); if (la > 1e-3) { ax /= la; ve -= dot(ve, ax) * ax; Le = length(ve); } } // 線が 線に沿って滑る分は 目に見えない(線は止まって見える)ので 残像にしない
     if (Le < 0.5 || Le > uMq2.y * uMq3.y) return;
     if (Le > uMq2.y) { ve *= uMq2.y / Le; Le = uMq2.y; }
     vec2 q = aQ.y < 0.0 ? en + ve / Le * uMq2.x : en - ve - ve / Le * uMq2.x;
@@ -4507,6 +4508,8 @@ void mbVel(O A, O P, O F, float sc, bool skip){
   float r = min(r0, uMq3.x); // 粒の大きさ
   vec2 v = (h - p) * uMq2.w; float L = length(v);
   if (fOk) { float lf = length(h - pf) * uMq2.w / uMq4.x * 1.6; if (L > lf) { v *= lf / max(L, 1e-4); L = lf; } }
+  // 細長い粒(線の切れ端): 線に沿って滑る分は 目に見えない(2026-12-06 本人「出方として変」= 4次元の輪の網目が 切る面の動きで 線に沿って流れ、網目に沿った長い筋と ぼやけた面になっていた)。線に直角の分だけ残す
+  if (uMq4.z > 0.5 && A.shape.x > 2.5 * A.shape.y) { vec2 ax = mbProj(A.corner, zk) - h; ax -= vec2(0.0); float la = length(ax); if (la > 1e-3) { ax /= la; v -= dot(v, ax) * ax; L = length(v); } }
   if (L < 0.5 || L > uMq2.y * uMq3.y) return; // 止まっている粒 / 場面の切り替わりで 飛んだ粒
   if (L > uMq2.y) { v *= uMq2.y / L; L = uMq2.y; }
   float W = uMq2.x + r;
