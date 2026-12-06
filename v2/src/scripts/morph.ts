@@ -2900,17 +2900,18 @@ export function mountMorph(root: HTMLElement) {
       const ez = Math.min(1, Math.max(0, (t - 73.5) / 2.5)), gD = t >= 72 && t < 84 && !GASK_OLD ? -gkSpd * ez * ez * (3 - 2 * ez) * shR / GKLN_JS : 0;
       gl!.uniform4f(mbL.g, 0, gD, gD, 0);
     }
-    gl!.uniform4f(mbL.q4, IK, MB3P.zt ? 1 : 0, MB3P.zt ? 1 : 0, 0); // z = 線に沿って滑る分を除く
-    if (MB3P.zt) { // ?nav=1: 手前の物が 奥の物の速さを隠す。まず いまの粒の奥行きだけを書き、速さの面は それより奥なら書かない
-      const q0 = [1, dTe / IK, MBP.sh * dTe / dT / IK, 2];
+    // 軽さ(2026-12-06): 奥行きで隠すのは 立体の場面(機材〜銀河 34.5〜72秒)だけ、揺れの抑えは 平らな場面(しずく〜植物 4.6〜34.5秒)だけ
+    const zOn = MB3P.zt && t >= 34.5 && t < 72, jOn = MB3P.zt && t >= 4.6 && t < 34.5;
+    gl!.uniform4f(mbL.q4, IK, jOn ? 1 : 0, MB3P.zt ? 1 : 0, 0); // y = 揺れの抑え / z = 線に沿って滑る分を除く
+    if (zOn) { // ?nav=1: 手前の物が 奥の物の速さを隠す。まず いまの粒の奥行きだけを書き、速さの面は それより奥なら書かない
       gl!.clear(gl!.DEPTH_BUFFER_BIT); gl!.enable(gl!.DEPTH_TEST); gl!.depthFunc(gl!.LESS); gl!.depthMask(true); gl!.colorMask(false, false, false, false);
       gl!.uniform4f(mbL.q, 2, 0, 0, 0);
       gl!.drawArraysInstanced(gl!.TRIANGLE_STRIP, 0, 4, TILES - 4096);
       gl!.colorMask(true, true, true, true); gl!.depthMask(false); gl!.depthFunc(gl!.LEQUAL);
-      gl!.uniform4f(mbL.q, q0[0], q0[1], q0[2], q0[3]); // w = 2: 露光の全部 前の形も求める(揺れだけの粒の 長さを抑える)
     }
+    gl!.uniform4f(mbL.q, 1, dTe / IK, MBP.sh * dTe / dT / IK, jOn ? 2 : 1); // w = 2: 露光の全部 前の形も求める(揺れだけの粒の 長さを抑える)
     gl!.drawArraysInstanced(gl!.TRIANGLE_STRIP, 0, 4, TILES - 4096); // 紙の升目(最後の 4096)は 通さない
-    if (MB3P.zt) { gl!.disable(gl!.DEPTH_TEST); gl!.depthMask(true); }
+    if (zOn) { gl!.disable(gl!.DEPTH_TEST); gl!.depthMask(true); }
     gl!.uniform4f(mbL.q, 0, 0, 0, 0); // 次のコマの ふつうの描画は 1回だけ通る
     if (MB3P.auto) { // 画面全体の動きの量を 1画素へまとめ、待たずに読む(前に頼んだ分が届いていれば受け取る)
       if (!mbRP) {
