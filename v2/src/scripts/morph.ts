@@ -217,12 +217,12 @@ export function mountMorph(root: HTMLElement) {
   //   &mbs=2 = もう一段強い(gB・gW・cap・K・lmax を上げる)
   const MB3S = new URLSearchParams(location.search).get('mbs') === '2' ? 2 : 1;
   const MB3P = { N: 16, Dn: 0.6, Dw: 2.2, kap: 1.0, beta: 4, Cw: 0.9, ge: 1.0, ga: 1.0, reach: 0.9, gam: 1.0, pc: 0.3, f0: 0.8, K: 6, fd: 0.5, fp: 1, th: 0.04, s0: 5, s1: 18, W: 10, lmax: 0.12, gB: 1.0, gW: 0.85, cap: 0.78, uf: 0.6, gn: 0.06, gr: 1, ramp: 0.8, dbgc: 0,
-    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined, inst: 1, pre: 0, zt: 0, auto: 0, e0: 0.1, noCut: 0 };
+    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined, inst: 1, pre: 0, zt: 0, auto: 0, e0: 0.1, noCut: 0, scr: 0 };
   // ?nav=1: 全場面にかける(本人 2026-12-06「一部しかブラーがついてない」)。&mbscn=5 で 前の5場面だけに戻す
   if (NAV1 && new URLSearchParams(location.search).get('mbscn') !== '5') MB3P.win = [[1.3, 99.4]];
   // ?nav=1(2026-12-06 本人「3Dオブジェクトはブラーでてない。大きく動いたら大きくブラーが出るはず」): 長い線(機材・網・4次元の輪の線)も書く / 長さの上限を 画面の高さの 12% → 40% / 飛んだと見なすのは その 2.5倍から
   //   (カメラの露光と同じく、残像の長さ = 画面の上の速さ × 露光の秒。上限で切ると 速い物ほど 短く見える)。&mbx=0 で 前のまま
-  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1, zt: 1, auto: 1, e0: 0.1, noCut: 1 }); // zt: 奥行きで隠す + 揺れの抑え // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
+  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1, zt: 1, auto: 1, e0: 0.1, noCut: 1, scr: 1 }); // zt: 奥行きで隠す + 揺れの抑え // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
   if (MB3S === 2) Object.assign(MB3P, { gB: 1.5, gW: 1.2, cap: 0.88, K: 8, lmax: 0.16 });
   // mball=1: th = 0。濃さは いまの場所の光を引かない値(シェーダーの MBALL。色を決める年齢・縁は kap = 1 のまま引いた値 = ?mb=3 と同じ色の順)/ K = 形の明るさに対する 残像の濃さの割合(直線)/ s0・s1 = 遅い物にも出す
   //   thw = 白地だけの しきい(紙の地紋の薄い墨。0 にすると 紙全体が 薄く色づいて濁る: 20.5秒で 画面の 7割の画素が変わった)。黒地は しきい 0
@@ -2944,7 +2944,8 @@ export function mountMorph(root: HTMLElement) {
     }
     // 2) なぞる元の絵: 仕上げの前の絵を 半分に縮め、段々に ぼかす(細い筋の束ではなく、幅のある なめらかな帯にするため)
     gl!.disable(gl!.BLEND);
-    gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, keepFbo); gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, mbF.bl);
+    // ?nav=1: なぞる元は 仕上げた後の画面(仕上げで 消える・暗くなる物は 残像も出さない。2026-12-06 本人「花がちらつく」= 植物の暗い拍で 見えない花の 暗い影だけが 残像として ちらついていた)
+    gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, MB3P.scr ? null : keepFbo); gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, mbF.bl);
     gl!.blitFramebuffer(0, 0, cv.width, cv.height, 0, 0, tw, th, gl!.COLOR_BUFFER_BIT, gl!.LINEAR);
     gl!.activeTexture(gl!.TEXTURE12); gl!.bindTexture(gl!.TEXTURE_2D, mbT.bl); gl!.generateMipmap(gl!.TEXTURE_2D);
     gl!.activeTexture(gl!.TEXTURE11); gl!.bindTexture(gl!.TEXTURE_2D, mbT.vel);
