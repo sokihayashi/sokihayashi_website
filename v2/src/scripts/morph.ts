@@ -217,12 +217,12 @@ export function mountMorph(root: HTMLElement) {
   //   &mbs=2 = もう一段強い(gB・gW・cap・K・lmax を上げる)
   const MB3S = new URLSearchParams(location.search).get('mbs') === '2' ? 2 : 1;
   const MB3P = { N: 16, Dn: 0.6, Dw: 2.2, kap: 1.0, beta: 4, Cw: 0.9, ge: 1.0, ga: 1.0, reach: 0.9, gam: 1.0, pc: 0.3, f0: 0.8, K: 6, fd: 0.5, fp: 1, th: 0.04, s0: 5, s1: 18, W: 10, lmax: 0.12, gB: 1.0, gW: 0.85, cap: 0.78, uf: 0.6, gn: 0.06, gr: 1, ramp: 0.8, dbgc: 0,
-    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined, inst: 1 };
+    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined, inst: 1, pre: 0 };
   // ?nav=1: 全場面にかける(本人 2026-12-06「一部しかブラーがついてない」)。&mbscn=5 で 前の5場面だけに戻す
   if (NAV1 && new URLSearchParams(location.search).get('mbscn') !== '5') MB3P.win = [[1.3, 99.4]];
   // ?nav=1(2026-12-06 本人「3Dオブジェクトはブラーでてない。大きく動いたら大きくブラーが出るはず」): 長い線(機材・網・4次元の輪の線)も書く / 長さの上限を 画面の高さの 12% → 40% / 飛んだと見なすのは その 2.5倍から
   //   (カメラの露光と同じく、残像の長さ = 画面の上の速さ × 露光の秒。上限で切ると 速い物ほど 短く見える)。&mbx=0 で 前のまま
-  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8 }); // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
+  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1 }); // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
   if (MB3S === 2) Object.assign(MB3P, { gB: 1.5, gW: 1.2, cap: 0.88, K: 8, lmax: 0.16 });
   // mball=1: th = 0。濃さは いまの場所の光を引かない値(シェーダーの MBALL。色を決める年齢・縁は kap = 1 のまま引いた値 = ?mb=3 と同じ色の順)/ K = 形の明るさに対する 残像の濃さの割合(直線)/ s0・s1 = 遅い物にも出す
   //   thw = 白地だけの しきい(紙の地紋の薄い墨。0 にすると 紙全体が 薄く色づいて濁る: 20.5秒で 画面の 7割の画素が変わった)。黒地は しきい 0
@@ -321,7 +321,7 @@ export function mountMorph(root: HTMLElement) {
   const mb3Use = (on: boolean) => {
     if (!MB3 || !mbOk || vsFirstOn) return;
     if (mb3Prog) mb3Age++;
-    if (on && !mb3In && mb3Ok === 0 && !mb3Ready()) on = false;
+    if (on && !mb3In && mb3Ok === 0 && !mb3Ready() && !(MB3P.pre && mbWarm)) on = false;
     if (!mb3Prog && (on || ++mb3Fr >= 3)) {
       const p = gl.createProgram()!;
       for (const [type, src] of [[gl.VERTEX_SHADER, VS_MB], [gl.FRAGMENT_SHADER, FS_MB]] as const) { const sh = gl.createShader(type)!; gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh); mb3Sh.push(sh); }
@@ -2848,7 +2848,7 @@ export function mountMorph(root: HTMLElement) {
     if (!mbPP || !mbPA || !mbPB || !mbT || !mbF || !mbUA || !mbUB) return;
     let cut = -1; for (const c of MB_CUTS) if (t >= c) cut = c;
     const dT = MBP.sh * devSpeed(t), dTe = cut < 0 ? dT : Math.min(dT, t - cut);
-    if (t < 1.2 || dTe < dT * 0.2) return; // 切り替わりの直後(さかのぼれる長さが短すぎる)と、帯の間は 出さない
+    if (!mbWarm && (t < 1.2 || dTe < dT * 0.2)) return; // 切り替わりの直後(さかのぼれる長さが短すぎる)と、帯の間は 出さない(準備の1コマは 通す: 見えない濃さ)
     const env2 = MB2 ? mb2Env(t) : MB3 ? (mb3In ? Math.max(mb3Env(t), mbWarm ? 1e-4 : 0) : 0) : 1; // ?mb=2: 入れる場面の外は 何もしない(既定と画素まで同じ)。入り・出は なめらかに
     if (env2 <= 0) return;
     const cutK = MB23 ? Math.min(1, (dTe / dT - 0.2) / 0.5) : 1; // ?mb=2: 切り替わりの直後は さかのぼれる長さに合わせて 量を上げる(急に入らない)
@@ -3416,7 +3416,9 @@ export function mountMorph(root: HTMLElement) {
       gl!.uniform2f(u.dev, dtl, dn);
       bkT = devOn ? dtl : -1;
       // 慣らし(2026-12-06): はじめて ブラーで描く時の 準備(GPU が その描き方を用意する、約1秒の止まり)を、区間に入る前の 動きの少ない所(線・林の 1.35〜16秒)で 1コマだけ済ませる。区間が 1.3秒から始まる時は 不要
-      mbWarm = MB3 && !mbWarmed && devOn && MB3P.win[0][0] > 2 && dtl > 1.35 && dtl < 16 && mb3Ready();
+      // ?nav=1(2026-12-06 iPhone で 1.3秒で止まった): ブラー用の描き方の準備(大きなシェーダーの仕上げ。iPhone では数秒〜)を、最初のコマを出す前に まとめて済ませる。
+      //   動いている最中に止まるより、出だしが少し遅れる方がよい。準備が終わるまで 最初の絵は出ない
+      mbWarm = MB3 && !mbWarmed && devOn && (MB3P.pre ? true : MB3P.win[0][0] > 2 && dtl > 1.35 && dtl < 16 && mb3Ready());
       if (MB3) mb3Use(devOn && (mb3Env(dtl) > 0 || mbWarm)); // ?mb=3: 区間の中だけ MB4 入りのプログラムへ(外は 既定のプログラム)
       if (mbWarm && mb3In) mbWarmed = true;
       // 指の速さ
