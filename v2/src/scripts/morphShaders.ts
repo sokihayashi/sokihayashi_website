@@ -4496,7 +4496,7 @@ void mbVel(O A, O P, O F, float sc, bool skip){
     // (2026-12-06 本人「3Dオブジェクトはブラーでてない」)長い線も書く: 線の この端の いまの位置と 少し前の位置を結んで、線が通った面を覆う(端ごとに 速さが違ってよい = 回る線)
     vec2 en = h + (mbProj(A.corner, zk) - h) * sc, ep = p + (pc - p) * sc;
     vec2 ve = (en - ep) * uMq2.w; float Le = length(ve);
-    if (fOk) { float lf = length(en - (pf + (pcf - pf) * sc)) * uMq2.w / uMq4.x * 1.6; if (Le > lf) { ve *= lf / max(Le, 1e-4); Le = lf; } }
+    if (fOk) { float lf = (length(en - ep) + length(ep - (pf + (pcf - pf) * sc))) * uMq2.w / uMq4.x * 1.3; if (Le > lf) { ve *= lf / max(Le, 1e-4); Le = lf; } } // 実際に通った道のり(いま→少し前→露光の始め)より 長くしない
     if (uMq4.z > 0.5) { vec2 ax = en - h; float la = length(ax); if (la > 1e-3) { ax /= la; ve -= dot(ve, ax) * ax; Le = length(ve); } } // 線が 線に沿って滑る分は 目に見えない(線は止まって見える)ので 残像にしない
     if (Le < 0.5 || Le > uMq2.y * uMq3.y) return;
     if (Le > uMq2.y) { ve *= uMq2.y / Le; Le = uMq2.y; }
@@ -4507,7 +4507,9 @@ void mbVel(O A, O P, O F, float sc, bool skip){
   }
   float r = min(r0, uMq3.x); // 粒の大きさ
   vec2 v = (h - p) * uMq2.w; float L = length(v);
-  if (fOk) { float lf = length(h - pf) * uMq2.w / uMq4.x * 1.6; if (L > lf) { v *= lf / max(L, 1e-4); L = lf; } }
+  // (2026-12-07 本人「速い速度で動かすと、軌跡ではないところにブラーが出る」)いまの速さを 露光の長さぶん まっすぐ後ろへ伸ばすと、急に動き出した粒・曲がる粒では
+  //   粒が 実際には いなかった所まで 残像が伸びる。実際に通った道のり(いま→少し前→露光の始め)より 長くしない。全場面で
+  if (fOk) { float lf = (length(h - p) + length(p - pf)) * uMq2.w / uMq4.x * 1.3; if (L > lf) { v *= lf / max(L, 1e-4); L = lf; } }
   // 細長い粒(線の切れ端): 線に沿って滑る分は 目に見えない(2026-12-06 本人「出方として変」= 4次元の輪の網目が 切る面の動きで 線に沿って流れ、網目に沿った長い筋と ぼやけた面になっていた)。線に直角の分だけ残す
   if (uMq4.z > 0.5 && A.shape.x > 2.5 * A.shape.y) { vec2 ax = mbProj(A.corner, zk) - h; ax -= vec2(0.0); float la = length(ax); if (la > 1e-3) { ax /= la; v -= dot(v, ax) * ax; L = length(v); } }
   if (L < 0.5 || L > uMq2.y * uMq3.y) return; // 止まっている粒 / 場面の切り替わりで 飛んだ粒
