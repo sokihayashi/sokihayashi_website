@@ -4479,7 +4479,7 @@ vec2 mbProj(vec3 wp, float zk){ const float F = 1500.0; vec2 ctr = uView * 0.5; 
 // (?mb=1)速さの面: 粒の いまの中心(h)と 少し前の中心(p)の差を、粒の通った道(いまの位置から 後ろへ)を覆う面に書く。色も形も ここでは描かない(?sp=3 の mbMain と同じ形の面)
 void mbVel(O A, O P, O F, float sc, bool skip){
   float zMain = gl_Position.z / gl_Position.w; // いまの粒の奥行き(ふつうの描画と同じ)。速さの面は 手前の物が 奥の物を隠す(2026-12-06 本人「動きと違う方向にブラー」= 輪の裏側の動きが 透けていた)
-  if (uMq.x > 1.5) { vAlt = vec4(1.0, 0.0, 0.0, 0.0); vRib = vec2(0.5, 0.0); vShape = vec2(1.0); return; } // 奥行きだけ書く回: いまの粒の形のまま
+  if (uMq.x > 1.5) { vAlt = vec4(1.0, 0.0, 0.0, 0.0); vRib = vec2(0.5, 0.0); vShape = vec2(1.0); if (skip) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } // 奥行きだけ書く回: いまの粒の形のまま(間引いた粒は 書かない)
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vAlt = vec4(0.0); vRib = vec2(0.0); vShape = vec2(1.0);
   if (skip || sc < 0.02 || max(A.shape.x, A.shape.y) < 1e-3 || max(P.shape.x, P.shape.y) < 1e-3) return; // 見えていない粒・いま現れた粒は 書かない
@@ -4629,7 +4629,7 @@ void main(){
   int idA = int(uFrom + 0.5); int idB = int(uTo + 0.5);
 #ifdef MB4
   // (?mb=1)速さの面を描く時は、少し前(k = 1)と いま(k = 0)の 2回、同じ式を通す(式は 1か所だけ書く。2か所に書くと シェーダーが倍になる)。ふつうの描画は 1回だけ(既定と同じ)
-  bool mbSkip = uMq.x > 0.5 && uMq.x < 1.5 && ((uMq2.z > 1.5 && hsh(uint(gI) * 37U + 11U) * uMq2.z >= 1.0) || gI >= ${NU} * NVi - 4096); // 奥行きだけ書く回(x = 2)は 間引かない
+  bool mbSkip = uMq.x > 0.5 && ((uMq2.z > 1.5 && hsh(uint(gI) * 37U + 11U) * uMq2.z * (uMq.x > 1.5 ? 0.5 : 1.0) >= 1.0) || gI >= ${NU} * NVi - 4096); // 奥行きだけ書く回(x = 2)は 半分だけ間引く(軽さ)
   O A = base(), Ap = A, Af = A;
   // k = 2: 露光の全部 前(?nav=1。揺れているだけの粒を見分ける)/ k = 1: 少し前 / k = 0: いま
   for (int k = mbSkip ? -1 : int(uMq.w + 0.5); k >= 0; k--) {
