@@ -149,7 +149,7 @@ export function mountNav(root: HTMLElement): () => void {
     c.setTransform(k, 0, 0, k, 0, 0);
     c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
     const fam = getComputedStyle(document.body).fontFamily || 'sans-serif';
-    let f = Math.max(44, Math.min(200, Math.min(W, H) * 0.16));
+    let f = Math.max(40, Math.min(200, Math.min(W, H) * (W > H ? 0.095 : 0.16))); // 横長(PC)は 小さめ(2026-12-06 本人「PCだと Works とかの文字 デカいかも」)
     c.font = `700 ${f}px ${fam}`;
     const wMax = Math.max(...WORDS.map((w) => c.measureText(w.label).width));
     if (wMax > W * 0.84) { f *= (W * 0.84) / wMax; c.font = `700 ${f}px ${fam}`; }
