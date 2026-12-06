@@ -2901,7 +2901,7 @@ export function mountMorph(root: HTMLElement) {
       gl!.uniform4f(mbL.g, 0, gD, gD, 0);
     }
     // 軽さ(2026-12-06): 奥行きで隠すのは 立体の場面(機材〜銀河 34.5〜72秒)だけ、揺れの抑えは 平らな場面(しずく〜植物 4.6〜34.5秒)だけ
-    const zOn = MB3P.zt && t >= 34.5 && t < 72, jOn = MB3P.zt && t >= 4.6 && t < 34.5;
+    const zOn = MB3P.zt && ((t >= 34.5 && t < 72) || mbWarm), jOn = MB3P.zt && t >= 4.6 && t < 34.5;
     gl!.uniform4f(mbL.q4, IK, jOn ? 1 : 0, MB3P.zt ? 1 : 0, 0); // y = 揺れの抑え / z = 線に沿って滑る分を除く
     if (zOn) { // ?nav=1: 手前の物が 奥の物の速さを隠す。まず いまの粒の奥行きだけを書き、速さの面は それより奥なら書かない
       gl!.clear(gl!.DEPTH_BUFFER_BIT); gl!.enable(gl!.DEPTH_TEST); gl!.depthFunc(gl!.LESS); gl!.depthMask(true); gl!.colorMask(false, false, false, false);
