@@ -93,6 +93,7 @@ export function mountMorph(root: HTMLElement) {
   //   前は 全部入り → ブラー入り と 巨大なシェーダーを 2回 仕上げていた(iPhone は 待たずに聞けないので、どちらも 止まって待つ)。uMq = 0 の間は ブラー無しと同じ絵
   const MB_ONE = MB3 && NAV1 && !ST && new URLSearchParams(location.search).get('mbone') === '1'; // (2026-12-07 iPhone で 最初の絵まで 24秒・描画が止まった → 既定から外す)
   const VS_FULL = MB_ONE ? VS_MB : VS_FULL0, FS_FULL = MB_ONE ? FS_MB : FS_FULL0;
+  if (new URLSearchParams(location.search).get('srcdump') === '1') (window as unknown as { __morphSrc: unknown }).__morphSrc = { VS_FULL0, FS_FULL0, VS_MB, FS_MB }; // 確かめ用(シェーダーの仕上げ時間を測る)
   // 軽量化(2026-11-30): 頂点シェーダーを 2本に分ける仕組み(展開の流れ = /lab/morph-3d/ だけ)。**既定では使わない(前のとおり 1本)。?vs=split の時だけ**。
   // 既定にしていない理由: (1) 最初の場面用で描いている間、検証環境で 35画素ほどが 1/255 だけ違った(式は同じだが、コンパイラーの丸めが 1本の時と そろわない)。
   // (2) 実機で 最初の絵が どれだけ早くなるか、入れ替えの時に どれだけ止まるかを、まだ測っていない。実機で ?perf=1 と ?perf=1&vs=split の 3行目(longest)を比べてから決める。
