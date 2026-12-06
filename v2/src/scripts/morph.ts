@@ -91,7 +91,7 @@ export function mountMorph(root: HTMLElement) {
   const VS_MB = MB3 ? VS_E3.replace('precision highp int;\n', ST ? 'precision highp int;\n#define MB4 1\n#define MBST 1\n' : 'precision highp int;\n#define MB4 1\n') : '', FS_MB = MB3 ? (ST ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n#define MBST 1\n').replace('\nout vec4 o;', '\nlayout(location = 0) out vec4 o; layout(location = 1) out vec4 o1;') : FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n')) : ''; // ?mb=3: 区間の中だけ使う
   // ?nav=1(読み込みの速さ 2026-12-07 本人「読み込みが遅すぎる」): ブラーは ほぼ全編(1.3〜99.4秒)なので、ブラー無しの「全部入り」を別に作らず、はじめから ブラー入りを 全部入りにする。
   //   前は 全部入り → ブラー入り と 巨大なシェーダーを 2回 仕上げていた(iPhone は 待たずに聞けないので、どちらも 止まって待つ)。uMq = 0 の間は ブラー無しと同じ絵
-  const MB_ONE = MB3 && NAV1 && !ST && new URLSearchParams(location.search).get('mbone') !== '0';
+  const MB_ONE = MB3 && NAV1 && !ST && new URLSearchParams(location.search).get('mbone') === '1'; // (2026-12-07 iPhone で 最初の絵まで 24秒・描画が止まった → 既定から外す)
   const VS_FULL = MB_ONE ? VS_MB : VS_FULL0, FS_FULL = MB_ONE ? FS_MB : FS_FULL0;
   // 軽量化(2026-11-30): 頂点シェーダーを 2本に分ける仕組み(展開の流れ = /lab/morph-3d/ だけ)。**既定では使わない(前のとおり 1本)。?vs=split の時だけ**。
   // 既定にしていない理由: (1) 最初の場面用で描いている間、検証環境で 35画素ほどが 1/255 だけ違った(式は同じだが、コンパイラーの丸めが 1本の時と そろわない)。
@@ -230,7 +230,7 @@ export function mountMorph(root: HTMLElement) {
   //   (カメラの露光と同じく、残像の長さ = 画面の上の速さ × 露光の秒。上限で切ると 速い物ほど 短く見える)。&mbx=0 で 前のまま
   const MB_SKIPS = new URLSearchParams(location.search).get('mbskip') === '1';
   const TAU_Q = parseFloat(new URLSearchParams(location.search).get('tau') ?? ''); // 残像が半分になるまでの秒 ×1.44(試し &tau=0.3 など)
-  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1, zt: 1, auto: 1, e0: 0.045, noCut: 1, scr: 1, acc: 1, tau: TAU_Q > 0 ? TAU_Q : 0.17, light: 1 }); // zt: 奥行きで隠す + 揺れの抑え // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
+  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1, zt: 1, auto: 1, e0: 0.045, noCut: 1, scr: 1, acc: new URLSearchParams(location.search).get('acc') === '1' ? 1 : 0, tau: TAU_Q > 0 ? TAU_Q : 0.17, light: 1 }); // acc(残像を ためて 薄める)は 2026-12-07 本人「長い状態で減衰では消えない。普通 短くなって消える」で 既定から外した // zt: 奥行きで隠す + 揺れの抑え // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
   if (MB3S === 2) Object.assign(MB3P, { gB: 1.5, gW: 1.2, cap: 0.88, K: 8, lmax: 0.16 });
   // mball=1: th = 0。濃さは いまの場所の光を引かない値(シェーダーの MBALL。色を決める年齢・縁は kap = 1 のまま引いた値 = ?mb=3 と同じ色の順)/ K = 形の明るさに対する 残像の濃さの割合(直線)/ s0・s1 = 遅い物にも出す
   //   thw = 白地だけの しきい(紙の地紋の薄い墨。0 にすると 紙全体が 薄く色づいて濁る: 20.5秒で 画面の 7割の画素が変わった)。黒地は しきい 0
@@ -331,11 +331,11 @@ export function mountMorph(root: HTMLElement) {
   };
   // ?mb=3: 入れる区間の中だけ MB4 入りのプログラムで描く(速さの面を描くため)。外は 既定のプログラム(既定と同じ重さ・同じ画素)。
   // MB4 入りは 最初の絵を 3コマ描いた後に 作りはじめ(結果は聞かない = 止まらない)、はじめて要る時に できあがりを聞く
-  let mb3Prog: WebGLProgram | null = null, mb3Base: WebGLProgram | null = null, mb3In = false, mb3Ok = 0, mb3Fr = 0, mb3Age = 0;
+  let mb3Prog: WebGLProgram | null = null, mb3Base: WebGLProgram | null = null, mb3In = false, mb3Ok = 0, mb3Fr = 0, mb3Age = 0, mb3T0 = 0;
   const mb3Sh: WebGLShader[] = [];
   // 固まらないように(2026-12-06): できあがりを 止まらずに聞ける端末では、できるまで 入れない(その間は ブラーなし)。聞けない端末では 作りはじめて 90コマ待つ
   const mbPar = MB3 ? gl.getExtension('KHR_parallel_shader_compile') : null;
-  const mb3Ready = () => !!mb3Prog && (MB_ONE || (mbPar ? !!gl.getProgramParameter(mb3Prog, mbPar.COMPLETION_STATUS_KHR) : mb3Age >= 480)); // iPhone(Safari)は聞けない。大きなシェーダーの仕上がりを待って止まらないよう、約8秒 待つ
+  const mb3Ready = () => !!mb3Prog && (MB_ONE || (mbPar ? !!gl.getProgramParameter(mb3Prog, mbPar.COMPLETION_STATUS_KHR) : performance.now() - mb3T0 > 7000)); // iPhone(Safari)は聞けない: 作りはじめて 7秒 待つ(前は 480コマ。iPhone の 15コマ/秒 では 30秒 かかっていた) // iPhone(Safari)は聞けない。大きなシェーダーの仕上がりを待って止まらないよう、約8秒 待つ
   const mb3Use = (on: boolean) => {
     if (!MB3 || !mbOk || vsFirstOn) return;
     if (mb3Prog) mb3Age++;
@@ -345,7 +345,7 @@ export function mountMorph(root: HTMLElement) {
       const p = gl.createProgram()!;
       for (const [type, src] of [[gl.VERTEX_SHADER, VS_MB], [gl.FRAGMENT_SHADER, FS_MB]] as const) { const sh = gl.createShader(type)!; gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh); mb3Sh.push(sh); }
       gl.linkProgram(p);
-      mb3Prog = p;
+      mb3Prog = p; mb3T0 = performance.now();
     }
     if (on === mb3In || !mb3Prog || mb3Ok < 0) return;
     if (on && mb3Ok === 0) {
@@ -3603,7 +3603,7 @@ export function mountMorph(root: HTMLElement) {
       // 慣らし(2026-12-06): はじめて ブラーで描く時の 準備(GPU が その描き方を用意する、約1秒の止まり)を、区間に入る前の 動きの少ない所(線・林の 1.35〜16秒)で 1コマだけ済ませる。区間が 1.3秒から始まる時は 不要
       // ?nav=1(2026-12-06 iPhone で 1.3秒で止まった): ブラー用の描き方の準備(大きなシェーダーの仕上げ。iPhone では数秒〜)を、最初のコマを出す前に まとめて済ませる。
       //   動いている最中に止まるより、出だしが少し遅れる方がよい。準備が終わるまで 最初の絵は出ない
-      mbWarm = MB3 && !mbWarmed && devOn && (MB3P.pre ? true : MB3P.win[0][0] > 2 && dtl > 1.35 && dtl < 16 && mb3Ready());
+      mbWarm = MB3 && !mbWarmed && devOn && (MB3P.pre && mbPar ? true : dtl > 1.35 && mb3Ready()); // (2026-12-07)待たずに聞けない端末(iPhone)は 最初の絵の前に 仕上げを待たない(読み込みが 遅すぎた)。仕上がった頃に ブラーが入る
       if (MB3) mb3Use(devOn && (mb3Env(dtl) > 0 || mbWarm)); // ?mb=3: 区間の中だけ MB4 入りのプログラムへ(外は 既定のプログラム)
       if (mbWarm && mb3In) mbWarmed = true;
       // 指の速さ

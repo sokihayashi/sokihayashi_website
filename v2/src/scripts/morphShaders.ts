@@ -4497,6 +4497,7 @@ void mbVel(O A, O P, O F, float sc, bool skip){
     vec2 en = h + (mbProj(A.corner, zk) - h) * sc, ep = p + (pc - p) * sc;
     vec2 ve = (en - ep) * uMq2.w; float Le = length(ve);
     if (fOk) { float lf = (length(en - ep) + length(ep - (pf + (pcf - pf) * sc))) * uMq2.w / uMq4.x * 1.3; if (Le > lf) { ve *= lf / max(Le, 1e-4); Le = lf; } } // 実際に通った道のり(いま→少し前→露光の始め)より 長くしない
+    if (fOk) { vec2 c = (en - (pf + (pcf - pf) * sc)) * uMq2.w / uMq4.x; float Lc = length(c); if (Lc > Le) { ve = c; Le = Lc; } } // 止まりかけは 露光の間に動いた分を残す(縮んで消える)
     if (uMq4.z > 0.5) { vec2 ax = en - h; float la = length(ax); if (la > 1e-3) { ax /= la; ve -= dot(ve, ax) * ax; Le = length(ve); } } // 線が 線に沿って滑る分は 目に見えない(線は止まって見える)ので 残像にしない
     if (Le < 0.5 || Le > uMq2.y * uMq3.y) return;
     if (Le > uMq2.y) { ve *= uMq2.y / Le; Le = uMq2.y; }
@@ -4510,6 +4511,9 @@ void mbVel(O A, O P, O F, float sc, bool skip){
   // (2026-12-07 本人「速い速度で動かすと、軌跡ではないところにブラーが出る」)いまの速さを 露光の長さぶん まっすぐ後ろへ伸ばすと、急に動き出した粒・曲がる粒では
   //   粒が 実際には いなかった所まで 残像が伸びる。実際に通った道のり(いま→少し前→露光の始め)より 長くしない。全場面で
   if (fOk) { float lf = (length(h - p) + length(p - pf)) * uMq2.w / uMq4.x * 1.3; if (L > lf) { v *= lf / max(L, 1e-4); L = lf; } }
+  // (2026-12-07 本人「普通 短くなって減衰して消えないか」)止まりかけた粒は、いまの速さでは 残像が ぱっと消える。露光の間に 実際に動いた分(露光の始め → いま)は 残す。
+  //   止まると 露光の始めが 追いついてくるので、残像は 後ろから 縮んで消える(本物のカメラと同じ)
+  if (fOk) { vec2 c = (h - pf) * uMq2.w / uMq4.x; float Lc = length(c); if (Lc > L) { v = c; L = Lc; } }
   // 細長い粒(線の切れ端): 線に沿って滑る分は 目に見えない(2026-12-06 本人「出方として変」= 4次元の輪の網目が 切る面の動きで 線に沿って流れ、網目に沿った長い筋と ぼやけた面になっていた)。線に直角の分だけ残す
   if (uMq4.z > 0.5 && A.shape.x > 2.5 * A.shape.y) { vec2 ax = mbProj(A.corner, zk) - h; ax -= vec2(0.0); float la = length(ax); if (la > 1e-3) { ax /= la; v -= dot(v, ax) * ax; L = length(v); } }
   if (L < 0.5 || L > uMq2.y * uMq3.y) return; // 止まっている粒 / 場面の切り替わりで 飛んだ粒
