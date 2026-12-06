@@ -158,6 +158,10 @@ out vec2 vScr;   // 画面での位置(px)
 out float vTrans; // 紙の裏から光が当たっている度合い
 out vec4 vGl;     // xyz: 面の向き / w: ガラスとして塗る割合(ガラスの帯)
 out float vClear; // 透明なガラスの割合
+#ifdef MBST
+// (試作 ?st=1。2026-12-07 本人「やってみて」)ふつうの描画の ついでに、粒の 画面の上の位置を 書き残す(速さの面は これを読むだけにして、同じ式を もう一度 通さない)
+out vec2 tfH; out vec2 tfS; out vec4 tfB; // H = 粒の中心 / S = この角 / B = (奥行き, 出ている割合, 大きさ, 細長いか)
+#endif
 out vec3 vTy;      // 管に刷る字(試し ?type=mix): 管に沿う位置(0〜1)・管を巻く角・何本めの管か(負 = 刷らない)
 #ifdef MB4
 // (試作 ?mb=1。2026-12-05 本人「試作の表現自体はいいと思う。試しに他にも組み込んでみて」)全場面の 動きのブラー。?sp=3(銀河だけ)と同じ方式: 粒ごとに いま(t)と 少し前(t − dt)の位置を 同じ式で求め、差を 速さの面に書く
@@ -4701,6 +4705,10 @@ void main(){
   vRib = vec2((mod(float(gJ), SEGf) + 0.5 + gTq) * uDp, gVc * uW);
   vGl = vec4(mix(A.nrm, B.nrm, w), mix(A.glass, B.glass, w));
   vClear = mix(A.clear, B.clear, w);
+#ifdef MBST
+  { vec3 c3 = cc + bulge; vec2 hc = ctr + uCam + (c3.xy - ctr - uCam) * F / (F - c3.z * smoothstep(0.0, 1.4, uPart > 0.5 ? uPartT + float(uPart > 1.5) * 9.0 : 0.0));
+    tfH = hc; tfS = sp; vec2 shp = mix(A.shape, B.shape, w); tfB = vec4(gl_Position.z, sc, max(shp.x, shp.y), shp.x > 2.5 * shp.y ? 1.0 : 0.0); }
+#endif
 #if defined(MB3) && !defined(VS_FIRST)
   if (uMb.x > 0.5) mbMain(); // (?sp=3)動きのブラーの面を描く時は、ここで 位置と受け渡しの値を 上書きする(main の頭で return すると、検証環境で クラインの場面が描かれなくなった)
 #endif
@@ -6807,4 +6815,65 @@ void main(){
   // 黒地: 光の残像(参照 streak_zoom の並び): 芯 白青 → 水色 → 緑 → 橙 → 尾の先・外の縁 = 赤。尾の先ほど 暗い
   vec3 c = ramp5(u, vec3(176.0, 234.0, 255.0) / 255.0, vec3(52.0, 182.0, 214.0) / 255.0, vec3(66.0, 198.0, 112.0) / 255.0, vec3(226.0, 126.0, 66.0) / 255.0, vec3(212.0, 56.0, 48.0) / 255.0);
   o = vec4(c * a * mix(1.0, uA.z, u), 1.0);
+}`;
+
+// (試作 ?st=1。2026-12-07)速さの面を、ふつうの描画が書き残した 粒の位置(いまのコマ と 前のコマ)から描く。粒の形の式は 通さない(軽さ)。
+// 書き方は MB4 の mbVel と同じ(長い線は 端ごと / 線に沿って滑る分は除く / 揺れだけの粒は 露光の全部 前の位置で 長さを抑える / 手前が 奥を隠す)
+export const MBV_VS = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec2 aH; layout(location = 1) in vec2 aS; layout(location = 2) in vec4 aB;
+layout(location = 3) in vec2 pH; layout(location = 4) in vec2 pS; layout(location = 5) in vec4 pB;
+layout(location = 6) in vec2 fH;
+uniform vec2 uView;
+uniform vec4 uMq;  // x = 1 速さ / 2 奥行きだけ, y = 前のコマとの差に掛ける倍率(露光 ÷ コマの間 × 自動の露光), z = -, w = -
+uniform vec4 uMq2; // MB4 と同じ: x = 幅, y = 長さの上限, z = 間引く数
+uniform vec4 uMq3; // MB4 と同じ
+uniform vec4 uMq4; // y = 1 で 揺れの抑え, z = 1 で 線に沿う分を除く, w = 露光の全部 前の位置との差に掛ける倍率
+out vec4 vV; out vec4 vR; // v.xy / s, d, L, W
+float hsh(uint n){ n = (n << 13U) ^ n; n = n * (n * n * 15731U + 789221U) + 1376312589U; return float(n & 0x7fffffffU) / 2147483647.0; }
+const vec2 Q6[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0));
+vec4 clip(vec2 q, float z){ return vec4(q.x / uView.x * 2.0 - 1.0, 1.0 - q.y / uView.y * 2.0, z, 1.0); }
+void main(){
+  int inst = gl_VertexID / 6; vec2 aQ = Q6[gl_VertexID - inst * 6];
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vV = vec4(0.0); vR = vec4(0.0, 0.0, 1.0, 1.0);
+  float sk = uMq2.z > 1.5 ? hsh(uint(inst) * 37U + 11U) * uMq2.z : 0.0;
+  if (aB.y < 0.02 || aB.z < 1e-3) return;
+  if (uMq.x > 1.5) { if (sk * 0.5 >= 1.0) return; gl_Position = clip(aS, aB.x); return; } // 奥行きだけ: いまの粒の形のまま
+  if (sk >= 1.0 || pB.z < 1e-3 || pB.y < 0.02) return; // 間引いた粒 / 前のコマに 見えていなかった粒
+  vec2 h = aH;
+  bool fOk = uMq4.y > 0.5;
+  float r0 = length(aS - h);
+  if (r0 > uMq3.z) {
+    if (uMq3.w < 0.5) return;
+    vec2 en = aS, ve = (en - pS) * uMq.y; float Le = length(ve);
+    if (fOk) { float lf = length(h - fH) * uMq4.w * 1.6; if (Le > lf) { ve *= lf / max(Le, 1e-4); Le = lf; } }
+    if (uMq4.z > 0.5) { vec2 ax = en - h; float la = length(ax); if (la > 1e-3) { ax /= la; ve -= dot(ve, ax) * ax; Le = length(ve); } }
+    if (Le < 0.5 || Le > uMq2.y * uMq3.y) return;
+    if (Le > uMq2.y) { ve *= uMq2.y / Le; Le = uMq2.y; }
+    vec2 q = aQ.y < 0.0 ? en + ve / Le * uMq2.x : en - ve - ve / Le * uMq2.x;
+    vV = vec4(ve, 0.0, 0.0); vR = vec4(0.5, 0.0, 1.0, 1.0);
+    gl_Position = clip(q, aB.x);
+    return;
+  }
+  float r = min(r0, uMq3.x);
+  vec2 v = (h - pH) * uMq.y; float L = length(v);
+  if (fOk) { float lf = length(h - fH) * uMq4.w * 1.6; if (L > lf) { v *= lf / max(L, 1e-4); L = lf; } }
+  if (uMq4.z > 0.5 && aB.w > 0.5) { vec2 ax = aS - h; float la = length(ax); if (la > 1e-3) { ax /= la; v -= dot(v, ax) * ax; L = length(v); } }
+  if (L < 0.5 || L > uMq2.y * uMq3.y) return;
+  if (L > uMq2.y) { v *= uMq2.y / L; L = uMq2.y; }
+  float W = uMq2.x + r;
+  vec2 fw = v / L, nr = vec2(-fw.y, fw.x);
+  float s = mix(-W, L + W, aQ.x * 0.5 + 0.5), d = aQ.y * W;
+  vV = vec4(v, 0.0, 0.0); vR = vec4(s, d, L, W);
+  gl_Position = clip(h - fw * s + nr * d, aB.x);
+}`;
+export const MBV_FS = `#version 300 es
+precision highp float;
+in vec4 vV; in vec4 vR; out vec4 o;
+void main(){
+  float W = vR.w, L = vR.z, s = vR.x, d = vR.y;
+  float a = 1.0 - clamp(abs(d) / W, 0.0, 1.0), b = clamp(min(s + W, L + W - s) / W, 0.0, 1.0);
+  float wt = a * a * (3.0 - 2.0 * a) * b * b * (3.0 - 2.0 * b);
+  o = vec4(vV.xy * wt, wt, length(vV.xy) * wt);
 }`;
