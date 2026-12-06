@@ -2269,7 +2269,7 @@ export function mountMorph(root: HTMLElement) {
   const DEV_OBJ_ORDER = [6, 0, 1, 3, 4, 5, 7, 8, 9, 10, 11, 12]; // α7 IV から、並びの順に。MacBook(2)は外した(本人 2026-11-28「3Dオブジェクトの PC よくわからないかもね」)
   // 機材の場面(34.5〜39.6秒): 届いている立体を、並びの順に次々と移す(A の稜線 → B の稜線)。
   // なぞる = 回す(惰性) / タップ = 次へ / 長押し = 分解図。触っている間は、展開の時計を止める(遊べるように)
-  let carA: Subj | null = null, carB: Subj | null = null, carM = 0, carMorph = false, carLast = 0, carSwapAt = -9, carQ = 0;
+  let carA: Subj | null = null, carB: Subj | null = null, carM = 0, carMorph = false, carLast = 0, carSwapAt = -9, carQ = 0, carLastD = -99, objDrawD = -99; // …D: 展開の時刻で(2026-12-07 本人「機材が二周しちゃってない」= 重い端末では 展開の時刻が ゆっくり進むのに、入れ替えの間を 実時間で数えていたので、1周の機材の間に 何台も 替わっていた)
   let objYaw = 0.55, objYawV = 0, objPit = 0, objEx = 0, objDrawT = -99; // 自転はしない(本人「回るだけは弱い」)。斜め前から見る
   const baseOf = (sb: Subj) => sb.lo - (sb.lo + sb.hi) / 2;
   const sizeOf = (sb: Subj) => Math.min((vw * (vw < vh ? 0.42 : 0.3)) / (sb.hx * 0.92 + sb.hz * 0.39 + 0.1), (vh * 0.3) / ((sb.hi - sb.lo) / 2 + 0.05)); // 画面に読める大きさ(横・縦とも 6割ほどに収める。回したときの遠近と、分解図の開きの分を残す)
@@ -2288,7 +2288,7 @@ export function mountMorph(root: HTMLElement) {
     for (let i = 1; i < DEV_OBJ_ORDER.length; i++) { const x = subs.find((q) => q.idx === DEV_OBJ_ORDER[(k + i) % DEV_OBJ_ORDER.length]); if (x) return x; }
     return sb;
   };
-  const carSet = (a: Subj) => { carA = a; carB = carNext(a); applySubject(carA, carB); carM = 0; carMorph = false; carLast = now; carSwapAt = now - 9; objYaw = 0.55; objYawV = 0; objPit = 0; mbHist.length = 0; }; // 機材が替わった時は 角度が跳ぶので、ブラーの さかのぼりを捨てる
+  const carSet = (a: Subj) => { carA = a; carB = carNext(a); applySubject(carA, carB); carM = 0; carMorph = false; carLast = now; carLastD = bkT; carSwapAt = now - 9; objYaw = 0.55; objYawV = 0; objPit = 0; mbHist.length = 0; }; // 機材が替わった時は 角度が跳ぶので、ブラーの さかのぼりを捨てる
   let lnPost = 0; // 機材(線の磨き): 仕上げで外の輪郭を出すか
   let carOn = false, carLX = 0, carLY = 0, carWX = 0, carWY = 0, carWR = -1, carDev = 1, carCd = 6;
   let carOX = -1, carOY = -1; // 移る波の起点(画面の座標)。タップした所。ひとりでに移るときは、機材の真ん中
@@ -4070,12 +4070,12 @@ export function mountMorph(root: HTMLElement) {
           carM = Math.min(1, carM + dt / (lnOn() ? CLP.dur : CAR_OLD ? 2.4 : 1.5)); // 2026-11-29: 粒が かたまりごとに飛んで組み直るのが見えるように、1.5 → 2.4秒
           if (carM >= 1 && carB) {
             carA = carB; carB = carNext(carA); applySubject(carA, carB);
-            carM = 0; carMorph = false; carSwapAt = now; carLast = now;
+            carM = 0; carMorph = false; carSwapAt = now; carLast = now; carLastD = dtl;
             devObjN = DEV_OBJ_ORDER.indexOf(carA.idx) + 1; // 次の周は、続きの機材から
             if (carQ) { carQ = 0; carGo(); }
           }
-        } else if (!drawing && dtl >= 36.4 && dtl < 39.0 && now - objDrawT > 2.6 && now - carLast > 1.6) carGo();
-        if (lastDevT < 36.0 && dtl >= 36.0) { objDrawT = now; carLast = now; } // 切った瞬間から、稜線を引きはじめる
+        } else if (!drawing && dtl >= 36.4 && dtl < 39.0 && dtl - objDrawD > 2.6 && dtl - carLastD > 1.6) carGo();
+        if (lastDevT < 36.0 && dtl >= 36.0) { objDrawT = now; carLast = now; objDrawD = dtl; carLastD = dtl; } // 切った瞬間から、稜線を引きはじめる
         const inCar = dtl >= 34.5 && dtl < 39.6;
         const turning = inCar && drawing && strayed >= 8, pressing = inCar && drawing && strayed < 8 && now - downT > 0.35;
         if (turning) {
