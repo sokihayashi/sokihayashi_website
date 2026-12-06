@@ -174,6 +174,7 @@ float gMbS = 0.0, gMbR = 0.0, gMbK = 0.0; // 少し前の形を求める間だ�
 #define uKl (uKl + vec3(0.0, 0.0, gMbK * uMqR.w))
 #define uCut4 (uCut4 + gMbK * uMqC)
 #define uGaskN (uGaskN + gMbK * uMqG)
+uniform vec4 uMq4;  // x = 露光の全部と 短い方の比(K。?nav=1)/ y = 1 で 露光の全部の形も求め、揺れだけの粒の残像を抑える
 uniform vec4 uMqO;  // 少し前の値との差: 機材の移り・分解・回す角・傾き(uObjM)
 uniform vec4 uMqV;  // 少し前の値との差: 視点のずれ(uCam)・傾き(uTilt)
 #define uObjM (uObjM + gMbK * uMqO)
@@ -4476,28 +4477,36 @@ O stateOf(int id){
 #ifdef MB4
 vec2 mbProj(vec3 wp, float zk){ const float F = 1500.0; vec2 ctr = uView * 0.5; return ctr + uCam + (wp.xy - ctr - uCam) * F / (F - wp.z * zk); }
 // (?mb=1)速さの面: 粒の いまの中心(h)と 少し前の中心(p)の差を、粒の通った道(いまの位置から 後ろへ)を覆う面に書く。色も形も ここでは描かない(?sp=3 の mbMain と同じ形の面)
-void mbVel(O A, O P, float sc, bool skip){
+void mbVel(O A, O P, O F, float sc, bool skip){
+  float zMain = gl_Position.z / gl_Position.w; // いまの粒の奥行き(ふつうの描画と同じ)。速さの面は 手前の物が 奥の物を隠す(2026-12-06 本人「動きと違う方向にブラー」= 輪の裏側の動きが 透けていた)
+  if (uMq.x > 1.5) { vAlt = vec4(1.0, 0.0, 0.0, 0.0); vRib = vec2(0.5, 0.0); vShape = vec2(1.0); return; } // 奥行きだけ書く回: いまの粒の形のまま
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   vAlt = vec4(0.0); vRib = vec2(0.0); vShape = vec2(1.0);
   if (skip || sc < 0.02 || max(A.shape.x, A.shape.y) < 1e-3 || max(P.shape.x, P.shape.y) < 1e-3) return; // 見えていない粒・いま現れた粒は 書かない
   float zk = smoothstep(0.0, 1.4, uPart > 0.5 ? uPartT + float(uPart > 1.5) * 9.0 : 0.0);
   vec2 h = mbProj(A.centre, zk);
   gMbK = 1.0; vec2 p = mbProj(P.centre, zk), pc = mbProj(P.corner, zk); gMbK = 0.0; // 少し前の形は 少し前の視点で 画面へ(指で動く視点・機材の回りも 動きに入れる)
+  // 揺れているだけの粒(砂のクラドニの線など): 少し前との差を 何倍にもすると、その場の揺れが 長い残像になった(2026-12-06 本人「動いていないのにブラー」)。
+  // 露光の全部 前の位置まで 実際に どれだけ動いたか(fl)で、長さを抑える(揺れは 行って戻るので 小さい。まっすぐ・回る動きは そのまま)
+  bool fOk = uMq4.y > 0.5 && max(F.shape.x, F.shape.y) > 1e-3;
+  gMbK = uMq4.x; vec2 pf = mbProj(F.centre, zk), pcf = mbProj(F.corner, zk); gMbK = 0.0;
   float r0 = length(mbProj(A.corner, zk) - h) * sc;
   if (r0 > uMq3.z) {
     if (uMq3.w < 0.5) return; // 長い線は書かない(?sp=3 と同じ。1本の線の上で 動きが場所ごとに大きく違い、1つの速さで代表できない)
     // (2026-12-06 本人「3Dオブジェクトはブラーでてない」)長い線も書く: 線の この端の いまの位置と 少し前の位置を結んで、線が通った面を覆う(端ごとに 速さが違ってよい = 回る線)
     vec2 en = h + (mbProj(A.corner, zk) - h) * sc, ep = p + (pc - p) * sc;
     vec2 ve = (en - ep) * uMq2.w; float Le = length(ve);
+    if (fOk) { float lf = length(en - (pf + (pcf - pf) * sc)) * uMq2.w / uMq4.x * 1.6; if (Le > lf) { ve *= lf / max(Le, 1e-4); Le = lf; } }
     if (Le < 0.5 || Le > uMq2.y * uMq3.y) return;
     if (Le > uMq2.y) { ve *= uMq2.y / Le; Le = uMq2.y; }
     vec2 q = aQ.y < 0.0 ? en + ve / Le * uMq2.x : en - ve - ve / Le * uMq2.x;
     vAlt = vec4(1.0, ve, 0.0); vRib = vec2(0.5, 0.0); vShape = vec2(1.0, 1.0);
-    gl_Position = vec4(q.x / uView.x * 2.0 - 1.0, 1.0 - q.y / uView.y * 2.0, 0.0, 1.0);
+    gl_Position = vec4(q.x / uView.x * 2.0 - 1.0, 1.0 - q.y / uView.y * 2.0, zMain, 1.0);
     return;
   }
   float r = min(r0, uMq3.x); // 粒の大きさ
   vec2 v = (h - p) * uMq2.w; float L = length(v);
+  if (fOk) { float lf = length(h - pf) * uMq2.w / uMq4.x * 1.6; if (L > lf) { v *= lf / max(L, 1e-4); L = lf; } }
   if (L < 0.5 || L > uMq2.y * uMq3.y) return; // 止まっている粒 / 場面の切り替わりで 飛んだ粒
   if (L > uMq2.y) { v *= uMq2.y / L; L = uMq2.y; }
   float W = uMq2.x + r;
@@ -4505,7 +4514,7 @@ void mbVel(O A, O P, float sc, bool skip){
   float s = mix(-W, L + W, aQ.x * 0.5 + 0.5), d = aQ.y * W;
   vec2 q = h - fw * s + nr * d;
   vAlt = vec4(1.0, v, 0.0); vRib = vec2(s, d); vShape = vec2(L, W);
-  gl_Position = vec4(q.x / uView.x * 2.0 - 1.0, 1.0 - q.y / uView.y * 2.0, 0.0, 1.0);
+  gl_Position = vec4(q.x / uView.x * 2.0 - 1.0, 1.0 - q.y / uView.y * 2.0, zMain, 1.0);
 }
 #endif
 void main(){
@@ -4617,12 +4626,14 @@ void main(){
   int idA = int(uFrom + 0.5); int idB = int(uTo + 0.5);
 #ifdef MB4
   // (?mb=1)速さの面を描く時は、少し前(k = 1)と いま(k = 0)の 2回、同じ式を通す(式は 1か所だけ書く。2か所に書くと シェーダーが倍になる)。ふつうの描画は 1回だけ(既定と同じ)
-  bool mbSkip = uMq.x > 0.5 && ((uMq2.z > 1.5 && hsh(uint(gI) * 37U + 11U) * uMq2.z >= 1.0) || gI >= ${NU} * NVi - 4096);
-  O A = base(), Ap = A;
+  bool mbSkip = uMq.x > 0.5 && uMq.x < 1.5 && ((uMq2.z > 1.5 && hsh(uint(gI) * 37U + 11U) * uMq2.z >= 1.0) || gI >= ${NU} * NVi - 4096); // 奥行きだけ書く回(x = 2)は 間引かない
+  O A = base(), Ap = A, Af = A;
+  // k = 2: 露光の全部 前(?nav=1。揺れているだけの粒を見分ける)/ k = 1: 少し前 / k = 0: いま
   for (int k = mbSkip ? -1 : int(uMq.w + 0.5); k >= 0; k--) {
-    gMbS = k > 0 ? -uMq.y : 0.0; gMbR = k > 0 ? -uMq.z : 0.0; gMbK = k > 0 ? 1.0 : 0.0; gCarLow = 0.0;
+    float km = k == 2 ? uMq4.x : float(k);
+    gMbS = -uMq.y * km; gMbR = -uMq.z * km; gMbK = km; gCarLow = 0.0;
     A = stateOf(idA);
-    if (k > 0) Ap = A;
+    if (k == 2) Af = A; else if (k == 1) Ap = A;
   }
   gMbS = 0.0; gMbR = 0.0; gMbK = 0.0;
 #else
@@ -4691,7 +4702,7 @@ void main(){
   if (uMb.x > 0.5) mbMain(); // (?sp=3)動きのブラーの面を描く時は、ここで 位置と受け渡しの値を 上書きする(main の頭で return すると、検証環境で クラインの場面が描かれなくなった)
 #endif
 #ifdef MB4
-  if (uMq.x > 0.5) mbVel(A, Ap, sc, mbSkip); // (?mb=1)速さの面を描く時は、最後に 位置と受け渡しの値を 上書きする
+  if (uMq.x > 0.5) mbVel(A, Ap, Af, sc, mbSkip); // (?mb=1)速さの面を描く時は、最後に 位置と受け渡しの値を 上書きする
 #endif
 }`;
 
