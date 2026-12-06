@@ -244,7 +244,7 @@ export function mountMorph(root: HTMLElement) {
   const mbLast = { on: 0, dT: 0, sc: 0, ms: 0, err: 0, w: 0, h: 0, vfast: 0, vmax: 0, tcov: 0, pol: 0, pol2: 0 }; // pol2 = (?mb=2)画面全体の明るさ // vfast・vmax・tcov・pol は dbg = 3 の時だけ(読み出すので遅い): 速さの面で s1 を超える画素の割合 / 速さの最大(CSS px)/ 残像が 0.05 を超える画素の割合 / 縁の明るさ
   let mbVW = 0, mbVH = 0, mbTW = 0, mbTH = 0, mbSW = 0, mbSH = 0, mbProg: WebGLProgram | null = null, mbWarm = false, mbWarmed = false;
   let mbZ: WebGLRenderbuffer | null = null;
-  let mbPolN = 0;
+  let mbPolN = 0, mbSw = -1, mbSwB: WebGLBuffer | null = null, mbSwS: WebGLSync | null = null; const mbSwBuf = new Uint8Array(4);
   let mbAccP: WebGLProgram | null = null, mbAccW = 0, mbAccH = 0, mbAccI = 0, mbAccAt = 0, mbAccLastT = -1;
   const mbAccT: (WebGLTexture | null)[] = [null, null], mbAccF: (WebGLFramebuffer | null)[] = [null, null];
   // ?nav=1 自動の露光(2026-12-06 本人「クラドニに毛が生える直前 めっちゃ荒ぶる」= 焼けた紙の大きな切れ端が 画面いっぱいに 速く飛び、画面中が 最大の長さの残像になっていた)。
@@ -3045,7 +3045,14 @@ export function mountMorph(root: HTMLElement) {
     }
     // 3) 地の明るさ(1画素)
     // ?nav=1(軽さ 2026-12-07): 地の明るさは ゆっくりしか変わらないので 4コマに1度(この1画素は 画面全体を読むので 重い。Mac で 約1.3ms)
-    if (!MB3P.light || mbPolN++ % 4 === 0) { gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbF.pol); gl!.viewport(0, 0, 1, 1); gl!.useProgram(mbPP); gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4); }
+    if (!MB3P.light || mbPolN++ % 4 === 0) {
+      gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbF.pol); gl!.viewport(0, 0, 1, 1); gl!.useProgram(mbPP); gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+      if (MB3P.light && MB3) { // ?nav=1(軽さ 2026-12-07): 地が白か黒かを 待たずに読む(1〜2コマ遅れて届く)。分かれば 画面へ重ねる回を 2回 → 1回にできる
+        if (!mbSwB) { mbSwB = gl!.createBuffer(); gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, mbSwB); gl!.bufferData(gl!.PIXEL_PACK_BUFFER, 4, gl!.STREAM_READ); gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, null); }
+        if (mbSwS && gl!.clientWaitSync(mbSwS, 0, 0) !== gl!.TIMEOUT_EXPIRED) { gl!.deleteSync(mbSwS); mbSwS = null; gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, mbSwB); gl!.getBufferSubData(gl!.PIXEL_PACK_BUFFER, 0, mbSwBuf); gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, null); mbSw = mbSwBuf[1] >= 128 ? 1 : 0; }
+        if (!mbSwS) { gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, mbSwB); gl!.readPixels(0, 0, 1, 1, gl!.RGBA, gl!.UNSIGNED_BYTE, 0); gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, null); mbSwS = gl!.fenceSync(gl!.SYNC_GPU_COMMANDS_COMPLETE, 0); }
+      }
+    }
     gl!.activeTexture(gl!.TEXTURE15); gl!.bindTexture(gl!.TEXTURE_2D, mbT.pol);
     // 4) 残像(縮めた面)
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbF.tr); gl!.viewport(0, 0, tw, th);
@@ -3114,8 +3121,9 @@ export function mountMorph(root: HTMLElement) {
       gl!.uniform4f(mbUB.m, env2 * cutK * (MB3P.acc ? 1 : envA), 0, MB3P.gn, t); // ?nav=1: 自動露出の濃さは ためる時に掛けた
       gl!.uniform4f(mbUB.b, MB3P.pc, 0, MB3P.gB, MB3P.gW); gl!.uniform4f(mbUB.a, 0, MB3P.cap, MB3P.uf, MB3P.dbgc);
       gl!.enable(gl!.BLEND); gl!.blendFunc(gl!.ONE, gl!.ONE);
-      gl!.blendEquation(gl!.MAX); gl!.uniform4f(mbUB.p, 0, 0, 0, MB3P.gr); gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
-      gl!.blendEquation(gl!.FUNC_ADD); gl!.blendFunc(gl!.DST_COLOR, gl!.ZERO); gl!.uniform4f(mbUB.p, 0, 1, 0, MB3P.gr); gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+      // ?nav=1: 地の白黒が 分かっていれば、合う回だけ描く(合わない回は 画面全体に 何も変えない色を書くだけで、画面の大きさぶん重い)
+      if (mbSw !== 1) { gl!.blendEquation(gl!.MAX); gl!.uniform4f(mbUB.p, 0, 0, 0, MB3P.gr); gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4); }
+      if (mbSw !== 0) { gl!.blendEquation(gl!.FUNC_ADD); gl!.blendFunc(gl!.DST_COLOR, gl!.ZERO); gl!.uniform4f(mbUB.p, 0, 1, 0, MB3P.gr); gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4); }
     } else if (MB2) { // ?mb=2: 黒地 = 明るいほうを取る / 白地 = 掛け合わせる(色の付いた墨。紙の明るさを保ったまま 色が乗る)
       gl!.uniform4f(mbUB.m, env2 * cutK, 0, MB2P.gn, t);
       gl!.uniform4f(mbUB.b, MB2P.b0, MB2P.b1, MB2P.gB, MB2P.gW); gl!.uniform4f(mbUB.a, MB2P.A[0], MB2P.A[1], MB2P.A[2], 0); gl!.uniform4f(mbUB.bw, MB2P.bw[0], MB2P.bw[1], 0, 0); gl!.uniform4f(mbUB.aw, MB2P.Aw[0], MB2P.Aw[1], MB2P.Aw[2], 0);
