@@ -88,7 +88,7 @@ export function mountMorph(root: HTMLElement) {
   const MBALL = MB3 && (MBALLQ === '1' || MBALLQ === '2') ? (MBALLQ === '1' ? 1 : 2) : 0;
   const VS_FULL = SP3 ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB3 1\n') : MB ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB4 1\n') : VS_E3;
   const FS_FULL = SP3 ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB3 1\n') : MB ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n') : FS_E3;
-  const VS_MB = MB3 ? VS_E3.replace('precision highp int;\n', ST ? 'precision highp int;\n#define MB4 1\n#define MBST 1\n' : 'precision highp int;\n#define MB4 1\n') : '', FS_MB = MB3 ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n') : ''; // ?mb=3: 区間の中だけ使う
+  const VS_MB = MB3 ? VS_E3.replace('precision highp int;\n', ST ? 'precision highp int;\n#define MB4 1\n#define MBST 1\n' : 'precision highp int;\n#define MB4 1\n') : '', FS_MB = MB3 ? (ST ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n#define MBST 1\n').replace('\nout vec4 o;', '\nlayout(location = 0) out vec4 o; layout(location = 1) out vec4 o1;') : FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n')) : ''; // ?mb=3: 区間の中だけ使う
   // 軽量化(2026-11-30): 頂点シェーダーを 2本に分ける仕組み(展開の流れ = /lab/morph-3d/ だけ)。**既定では使わない(前のとおり 1本)。?vs=split の時だけ**。
   // 既定にしていない理由: (1) 最初の場面用で描いている間、検証環境で 35画素ほどが 1/255 だけ違った(式は同じだが、コンパイラーの丸めが 1本の時と そろわない)。
   // (2) 実機で 最初の絵が どれだけ早くなるか、入れ替えの時に どれだけ止まるかを、まだ測っていない。実機で ?perf=1 と ?perf=1&vs=split の 3行目(longest)を比べてから決める。
@@ -338,7 +338,6 @@ export function mountMorph(root: HTMLElement) {
     if (!mb3Prog && (on || ++mb3Fr >= 3)) {
       const p = gl.createProgram()!;
       for (const [type, src] of [[gl.VERTEX_SHADER, VS_MB], [gl.FRAGMENT_SHADER, FS_MB]] as const) { const sh = gl.createShader(type)!; gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh); mb3Sh.push(sh); }
-      if (ST) gl.transformFeedbackVaryings(p, ['tfH', 'tfS', 'tfB'], gl.SEPARATE_ATTRIBS); // ?st=1: 粒の位置を 書き残す口
       gl.linkProgram(p);
       mb3Prog = p;
     }
@@ -2848,56 +2847,63 @@ export function mountMorph(root: HTMLElement) {
     sp3Last.on = env; sp3Last.dT = dT; sp3Last.w = w; sp3Last.h = h; sp3Last.ms = performance.now() - t0;
   };
   // ---- ?st=1 ----
-  // ふつうの描画を 三角形 6頂点で描き(帯状の 4頂点のままでは 書き残せない)、その時に 角ごとの 画面の位置を 書き残す。
-  // 前のコマの分と 2組を交互に使う。揺れの抑え用に、露光ぶん前までの 中心だけを 何コマかおきに取っておく(stFar)
-  const ST_NF = 6, ST_NV = TILES * 6;
-  type StSet = { H: WebGLBuffer; S: WebGLBuffer; B: WebGLBuffer; t: number };
-  let stSets: StSet[] | null = null, stFar: { H: WebGLBuffer; t: number }[] = [], stTF: WebGLTransformFeedback | null = null, stQ6: WebGLBuffer | null = null, stVao: WebGLVertexArrayObject | null = null, stProg: WebGLProgram | null = null;
+  // (試作 2026-12-07)ふつうの描画の後に、同じプログラムを「1角 = 1画素」の点として もう1度だけ通し、粒の角ごとの 画面の位置を 表(浮動小数の絵)に書き残す。
+  // 速さの面は いまと 前のコマの表の差から描く(粒の形の式を 2〜3回 通していたのを 1回に。奥行きだけの回も 表から描く)。
+  // (はじめは 描画のついでに書き残す方式(transform feedback)にしたが、Mac・iPhone の描き方(Metal)では それが 1コマ 60ms と とても遅かった)
+  const ST_NF = 6, ST_W = 1024, ST_H = Math.ceil((TILES - 4096) * 4 / ST_W);
+  type StSet = { t0: WebGLTexture; t1: WebGLTexture; fb: WebGLFramebuffer; t: number };
+  let stSets: StSet[] | null = null, stFar: { t0: WebGLTexture; fb: WebGLFramebuffer; t: number }[] = [], stProg: WebGLProgram | null = null;
   let stCur = 0, stOk = false, stPrevOk = false, stFarN = 0, stFarI = 0, stFarLast = 0;
-  let stL: Record<string, WebGLUniformLocation | null> = {};
+  const stL: Record<string, WebGLUniformLocation | null> = {};
   const stUse = (t: number) => t >= 0 && !(t >= 42.8 && t < 56); // 4次元の輪は 前のまま(切る面の動きを 残像から外すため、同じ式を 少し前で通す必要がある)
-  const stInit = () => {
-    const mk = (n: number) => { const b = gl!.createBuffer()!; gl!.bindBuffer(gl!.ARRAY_BUFFER, b); gl!.bufferData(gl!.ARRAY_BUFFER, n, gl!.DYNAMIC_COPY); return b; };
-    stSets = [0, 1].map(() => ({ H: mk(ST_NV * 8), S: mk(ST_NV * 8), B: mk(ST_NV * 16), t: 0 }));
-    stTF = gl!.createTransformFeedback();
-    stQ6 = gl!.createBuffer(); gl!.bindBuffer(gl!.ARRAY_BUFFER, stQ6); gl!.bufferData(gl!.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl!.STATIC_DRAW);
-    gl!.bindBuffer(gl!.ARRAY_BUFFER, quad);
+  const stTex = () => {
+    gl!.activeTexture(gl!.TEXTURE12); const pv = gl!.getParameter(gl!.TEXTURE_BINDING_2D);
+    const tx = gl!.createTexture()!; gl!.bindTexture(gl!.TEXTURE_2D, tx); gl!.texStorage2D(gl!.TEXTURE_2D, 1, gl!.RGBA32F, ST_W, ST_H);
+    gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MIN_FILTER, gl!.NEAREST); gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MAG_FILTER, gl!.NEAREST);
+    gl!.bindTexture(gl!.TEXTURE_2D, pv); gl!.activeTexture(gl!.TEXTURE2); return tx;
   };
-  const stCapture = () => {
+  const stInit = () => {
+    stSets = [0, 1].map(() => { const t0 = stTex(), t1 = stTex(), fb = gl!.createFramebuffer()!; gl!.bindFramebuffer(gl!.FRAMEBUFFER, fb); gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, t0, 0); gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT1, gl!.TEXTURE_2D, t1, 0); return { t0, t1, fb, t: 0 }; });
+  };
+  // ふつうの描画の後に呼ぶ(同じプログラム・同じ値のまま)。描いていた面は 呼んだ後に 戻す
+  const stCapture = (fbBack: WebGLFramebuffer | null) => {
+    if (!mbL || mbProg !== prog) { mbProg = prog; mbL = { q: gl!.getUniformLocation(prog, 'uMq'), q2: gl!.getUniformLocation(prog, 'uMq2'), q3: gl!.getUniformLocation(prog, 'uMq3'), r: gl!.getUniformLocation(prog, 'uMqR'), c: gl!.getUniformLocation(prog, 'uMqC'), g: gl!.getUniformLocation(prog, 'uMqG'), o: gl!.getUniformLocation(prog, 'uMqO'), v: gl!.getUniformLocation(prog, 'uMqV'), q4: gl!.getUniformLocation(prog, 'uMq4') }; }
+    if (!mbL.q) return;
     if (!stSets) stInit();
     const nx = 1 - stCur, set = stSets![nx];
-    gl!.bindTransformFeedback(gl!.TRANSFORM_FEEDBACK, stTF);
-    gl!.bindBufferBase(gl!.TRANSFORM_FEEDBACK_BUFFER, 0, set.H); gl!.bindBufferBase(gl!.TRANSFORM_FEEDBACK_BUFFER, 1, set.S); gl!.bindBufferBase(gl!.TRANSFORM_FEEDBACK_BUFFER, 2, set.B);
-    gl!.bindBuffer(gl!.ARRAY_BUFFER, stQ6); gl!.vertexAttribPointer(0, 2, gl!.FLOAT, false, 0, 0);
-    gl!.beginTransformFeedback(gl!.TRIANGLES);
-    gl!.drawArraysInstanced(gl!.TRIANGLES, 0, 6, TILES);
-    gl!.endTransformFeedback();
-    for (let i = 0; i < 3; i++) gl!.bindBufferBase(gl!.TRANSFORM_FEEDBACK_BUFFER, i, null);
-    gl!.bindTransformFeedback(gl!.TRANSFORM_FEEDBACK, null);
-    gl!.bindBuffer(gl!.ARRAY_BUFFER, quad); gl!.vertexAttribPointer(0, 2, gl!.FLOAT, false, 0, 0);
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, set.fb); gl!.drawBuffers([gl!.COLOR_ATTACHMENT0, gl!.COLOR_ATTACHMENT1]);
+    gl!.viewport(0, 0, ST_W, ST_H);
+    const dt = gl!.isEnabled(gl!.DEPTH_TEST), bl = gl!.isEnabled(gl!.BLEND);
+    gl!.disable(gl!.DEPTH_TEST); gl!.disable(gl!.BLEND);
+    gl!.clearBufferfv(gl!.COLOR, 0, [0, 0, 0, 0]); gl!.clearBufferfv(gl!.COLOR, 1, [0, 0, 0, 0]);
+    gl!.uniform4f(mbL.q, 3, ST_H, 0, 0); gl!.uniform4f(mbL.q2!, 0, 0, MBP.skip, 1);
+    gl!.drawArraysInstanced(gl!.POINTS, 0, 4, TILES - 4096);
+    gl!.uniform4f(mbL.q, 0, 0, 0, 0);
+    if (dt) gl!.enable(gl!.DEPTH_TEST); if (bl) gl!.enable(gl!.BLEND);
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, fbBack); gl!.viewport(0, 0, cv.width, cv.height);
     const now = performance.now() / 1000;
     stPrevOk = stOk && now - stSets![stCur].t < 0.1; // 前のコマも 書き残してあり、間が空いていない
     set.t = now; stCur = nx; stOk = true;
-    // 揺れの抑え用(しずく〜植物): 露光ぶん前まで 中心を取っておく
+    // 揺れの抑え用(しずく〜植物): 露光ぶん前まで 中心を何コマかおきに取っておく
     if (bkT >= 4.6 && bkT < 34.5 && now - stFarLast >= MBP.sh / ST_NF) {
-      if (stFar.length < ST_NF) { const b = gl!.createBuffer()!; gl!.bindBuffer(gl!.ARRAY_BUFFER, b); gl!.bufferData(gl!.ARRAY_BUFFER, ST_NV * 8, gl!.DYNAMIC_COPY); stFar.push({ H: b, t: 0 }); }
-      const f = stFar[stFarI % stFar.length]; stFarI++; stFarN = Math.min(ST_NF, stFarN + 1);
-      gl!.bindBuffer(gl!.COPY_READ_BUFFER, set.H); gl!.bindBuffer(gl!.COPY_WRITE_BUFFER, f.H); gl!.copyBufferSubData(gl!.COPY_READ_BUFFER, gl!.COPY_WRITE_BUFFER, 0, 0, ST_NV * 8);
-      gl!.bindBuffer(gl!.COPY_READ_BUFFER, null); gl!.bindBuffer(gl!.COPY_WRITE_BUFFER, null); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad);
+      if (stFar.length < ST_NF) { const t0 = stTex(), fb = gl!.createFramebuffer()!; gl!.bindFramebuffer(gl!.FRAMEBUFFER, fb); gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, t0, 0); stFar.push({ t0, fb, t: 0 }); }
+      const f = stFar[stFarI % stFar.length]; stFarI++; stFarN = Math.min(stFar.length, stFarN + 1);
+      gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, set.fb); gl!.readBuffer(gl!.COLOR_ATTACHMENT0); gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, f.fb);
+      gl!.blitFramebuffer(0, 0, ST_W, ST_H, 0, 0, ST_W, ST_H, gl!.COLOR_BUFFER_BIT, gl!.NEAREST);
+      gl!.bindFramebuffer(gl!.FRAMEBUFFER, fbBack);
       f.t = now; stFarLast = now;
     }
   };
   // 速さの面(と 奥行き)を 書き残した位置から描く。描けたら true(描けない時は 前の描き方へ)
   const stVel = (t: number, zOn: boolean, jOn: boolean, vh: number): boolean => {
     if (!ST || !stOk || !stPrevOk || !stUse(t)) return false;
-    if (!stProg) { stProg = build(MBV_VS, MBV_FS); if (!stProg) return false; for (const n of ['uView', 'uMq', 'uMq2', 'uMq3', 'uMq4']) stL[n] = gl!.getUniformLocation(stProg, n); stVao = gl!.createVertexArray(); }
+    if (!stProg) { stProg = build(MBV_VS, MBV_FS); if (!stProg) return false; for (const n of ['uView', 'uMq', 'uMq2', 'uMq3', 'uMq4', 'uC0', 'uC1', 'uP0', 'uP1', 'uF0']) stL[n] = gl!.getUniformLocation(stProg, n); }
     const cur = stSets![stCur], pre = stSets![1 - stCur], now = cur.t, dtr = Math.max(1 / 240, now - pre.t);
-    let far: { H: WebGLBuffer; t: number } | null = null;
+    let far: { t0: WebGLTexture; t: number } | null = null;
     if (jOn && stFarN > 0) { let best = 1e9; for (const f of stFar.slice(0, stFarN)) { const e = Math.abs(now - f.t - MBP.sh); if (now - f.t > 0.02 && e < best) { best = e; far = f; } } }
     gl!.useProgram(stProg);
-    gl!.bindVertexArray(stVao);
-    const at = (loc: number, b: WebGLBuffer, n: number) => { gl!.bindBuffer(gl!.ARRAY_BUFFER, b); gl!.enableVertexAttribArray(loc); gl!.vertexAttribPointer(loc, n, gl!.FLOAT, false, 0, 0); };
-    at(0, cur.H, 2); at(1, cur.S, 2); at(2, cur.B, 4); at(3, pre.H, 2); at(4, pre.S, 2); at(5, pre.B, 4); at(6, far ? far.H : cur.H, 2);
+    const units = [gl!.TEXTURE10, gl!.TEXTURE11, gl!.TEXTURE12, gl!.TEXTURE14, gl!.TEXTURE15], texs = [cur.t0, cur.t1, pre.t0, pre.t1, far ? far.t0 : cur.t0], names = ['uC0', 'uC1', 'uP0', 'uP1', 'uF0'];
+    const pv = units.map((un, i) => { gl!.activeTexture(un); const b = gl!.getParameter(gl!.TEXTURE_BINDING_2D); gl!.bindTexture(gl!.TEXTURE_2D, texs[i]); gl!.uniform1i(stL[names[i]]!, un - gl!.TEXTURE0); return b; });
     const auto = MB3P.auto ? mbAuto : 1;
     gl!.uniform2f(stL.uView!, vw, vh);
     gl!.uniform4f(stL.uMq2!, MB3P.W, MB3P.lmax * vh, MBP.skip, 0);
@@ -2912,7 +2918,8 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform4f(stL.uMq!, 1, MBP.sh / dtr * auto, 0, 0);
     gl!.drawArrays(gl!.TRIANGLES, 0, n);
     if (zOn) { gl!.disable(gl!.DEPTH_TEST); gl!.depthMask(true); }
-    gl!.bindVertexArray(null); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad);
+    units.forEach((un, i) => { gl!.activeTexture(un); gl!.bindTexture(gl!.TEXTURE_2D, pv[i]); });
+    gl!.activeTexture(gl!.TEXTURE2);
     gl!.useProgram(prog);
     return true;
   };
@@ -4277,7 +4284,8 @@ export function mountMorph(root: HTMLElement) {
       gl!.enable(gl!.DEPTH_TEST);
       gl!.enable(gl!.BLEND);
       if (e3On && !e3Hide) gl!.blendEquation(gl!.MAX); // 網の別の版(?end=3d)の間だけ: 重なった骨は 濃いほうを取る(既定では e3On は いつも false)
-      if (ST && prog === mb3Prog && stUse(bkT)) stCapture(); else { gl!.drawArraysInstanced(gl!.TRIANGLE_STRIP, 0, 4, TILES); stOk = false; }
+      gl!.drawArraysInstanced(gl!.TRIANGLE_STRIP, 0, 4, TILES);
+      if (ST && prog === mb3Prog && stUse(bkT)) stCapture(drawFbo); else stOk = false;
       if (e3On) gl!.blendEquation(gl!.FUNC_ADD);
       if (vsFirstOn) vsDrawn++;
       if (IMG_LATER && !imgLaterOn && ++imgDrawn >= 2 && (imgFirstLeft <= 0 || imgDrawn > 240)) imgLaterGo(); // 軽量化: 後回しにした画像を、ここから取りに行く(はじめの 10枚が届かなくても、240コマ後には始める)

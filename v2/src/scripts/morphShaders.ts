@@ -158,10 +158,6 @@ out vec2 vScr;   // 画面での位置(px)
 out float vTrans; // 紙の裏から光が当たっている度合い
 out vec4 vGl;     // xyz: 面の向き / w: ガラスとして塗る割合(ガラスの帯)
 out float vClear; // 透明なガラスの割合
-#ifdef MBST
-// (試作 ?st=1。2026-12-07 本人「やってみて」)ふつうの描画の ついでに、粒の 画面の上の位置を 書き残す(速さの面は これを読むだけにして、同じ式を もう一度 通さない)
-out vec2 tfH; out vec2 tfS; out vec4 tfB; // H = 粒の中心 / S = この角 / B = (奥行き, 出ている割合, 大きさ, 細長いか)
-#endif
 out vec3 vTy;      // 管に刷る字(試し ?type=mix): 管に沿う位置(0〜1)・管を巻く角・何本めの管か(負 = 刷らない)
 #ifdef MB4
 // (試作 ?mb=1。2026-12-05 本人「試作の表現自体はいいと思う。試しに他にも組み込んでみて」)全場面の 動きのブラー。?sp=3(銀河だけ)と同じ方式: 粒ごとに いま(t)と 少し前(t − dt)の位置を 同じ式で求め、差を 速さの面に書く
@@ -4643,6 +4639,9 @@ void main(){
     if (k == 2) Af = A; else if (k == 1) Ap = A;
   }
   gMbS = 0.0; gMbR = 0.0; gMbK = 0.0;
+#ifdef MBST
+  if (uMq.x > 2.5 && mbSkip) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } // ?st=1: 速さの面でも 奥行きでも使わない粒は 書き残さない
+#endif
 #else
   O A = stateOf(idA);
 #endif
@@ -4705,15 +4704,22 @@ void main(){
   vRib = vec2((mod(float(gJ), SEGf) + 0.5 + gTq) * uDp, gVc * uW);
   vGl = vec4(mix(A.nrm, B.nrm, w), mix(A.glass, B.glass, w));
   vClear = mix(A.clear, B.clear, w);
-#ifdef MBST
-  { vec3 c3 = cc + bulge; vec2 hc = ctr + uCam + (c3.xy - ctr - uCam) * F / (F - c3.z * smoothstep(0.0, 1.4, uPart > 0.5 ? uPartT + float(uPart > 1.5) * 9.0 : 0.0));
-    tfH = hc; tfS = sp; vec2 shp = mix(A.shape, B.shape, w); tfB = vec4(gl_Position.z, sc, max(shp.x, shp.y), shp.x > 2.5 * shp.y ? 1.0 : 0.0); }
-#endif
 #if defined(MB3) && !defined(VS_FIRST)
   if (uMb.x > 0.5) mbMain(); // (?sp=3)動きのブラーの面を描く時は、ここで 位置と受け渡しの値を 上書きする(main の頭で return すると、検証環境で クラインの場面が描かれなくなった)
 #endif
 #ifdef MB4
-  if (uMq.x > 0.5) mbVel(A, Ap, Af, sc, mbSkip); // (?mb=1)速さの面を描く時は、最後に 位置と受け渡しの値を 上書きする
+  if (uMq.x > 0.5 && uMq.x < 2.5) mbVel(A, Ap, Af, sc, mbSkip); // (?mb=1)速さの面を描く時は、最後に 位置と受け渡しの値を 上書きする
+#endif
+#ifdef MBST
+  // (試作 ?st=1。2026-12-07 本人「やってみて」)粒の 角ごとの 画面の上の位置を、1角 = 1画素として 表に書き残す(速さの面は これを読むだけにして、粒の形の式を もう一度 通さない)
+  if (uMq.x > 2.5) {
+    vec3 c3 = cc + bulge; vec2 hc = ctr + uCam + (c3.xy - ctr - uCam) * F / (F - c3.z * smoothstep(0.0, 1.4, uPart > 0.5 ? uPartT + float(uPart > 1.5) * 9.0 : 0.0));
+    vec2 shp = mix(A.shape, B.shape, w);
+    int ix = gI * 4 + gl_VertexID;
+    vAlt = vec4(hc, sp); vLit = vec4(gl_Position.z, sc, max(shp.x, shp.y), shp.x > 2.5 * shp.y ? 1.0 : 0.0);
+    gl_Position = vec4((float(ix % 1024) + 0.5) / 512.0 - 1.0, (float(ix / 1024) + 0.5) / uMq.y * 2.0 - 1.0, 0.0, 1.0);
+    gl_PointSize = 1.0;
+  }
 #endif
 }`;
 
@@ -4769,6 +4775,9 @@ uniform vec4 uMb;  // (試作 ?sp=3)x = 1 で 速さの面を描く
 uniform vec4 uMq;  // (試作 ?mb=1)x = 1 で 速さの面を描く
 #endif
 void main(){
+#ifdef MBST
+  if (uMq.x > 2.5) { o = vAlt; o1 = vLit; return; } // ?st=1: 書き残す
+#endif
 #ifdef MB4
   if (uMq.x > 0.5) { // 速さの面(?sp=3 と同じ): 動き(px)× 重み と 重み を 足す。重みは 道の縁・端へ なめらかに 0
     float W = vShape.y, L = vShape.x, s = vRib.x, d = vRib.y;
@@ -6822,9 +6831,7 @@ void main(){
 export const MBV_VS = `#version 300 es
 precision highp float;
 precision highp int;
-layout(location = 0) in vec2 aH; layout(location = 1) in vec2 aS; layout(location = 2) in vec4 aB;
-layout(location = 3) in vec2 pH; layout(location = 4) in vec2 pS; layout(location = 5) in vec4 pB;
-layout(location = 6) in vec2 fH;
+uniform highp sampler2D uC0, uC1, uP0, uP1, uF0; // いま(位置 / 奥行きなど)・前のコマ・露光ぶん前
 uniform vec2 uView;
 uniform vec4 uMq;  // x = 1 速さ / 2 奥行きだけ, y = 前のコマとの差に掛ける倍率(露光 ÷ コマの間 × 自動の露光), z = -, w = -
 uniform vec4 uMq2; // MB4 と同じ: x = 幅, y = 長さの上限, z = 間引く数
@@ -6835,7 +6842,10 @@ float hsh(uint n){ n = (n << 13U) ^ n; n = n * (n * n * 15731U + 789221U) + 1376
 const vec2 Q6[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0));
 vec4 clip(vec2 q, float z){ return vec4(q.x / uView.x * 2.0 - 1.0, 1.0 - q.y / uView.y * 2.0, z, 1.0); }
 void main(){
-  int inst = gl_VertexID / 6; vec2 aQ = Q6[gl_VertexID - inst * 6];
+  int inst = gl_VertexID / 6, c6 = gl_VertexID - inst * 6; vec2 aQ = Q6[c6];
+  int ix = inst * 4 + (aQ.x > 0.0 ? 1 : 0) + (aQ.y > 0.0 ? 2 : 0); ivec2 tc = ivec2(ix % 1024, ix / 1024);
+  vec4 c0 = texelFetch(uC0, tc, 0), aB = texelFetch(uC1, tc, 0), p0 = texelFetch(uP0, tc, 0), pB = texelFetch(uP1, tc, 0);
+  vec2 aH = c0.xy, aS = c0.zw, pH = p0.xy, pS = p0.zw, fH = texelFetch(uF0, tc, 0).xy;
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vV = vec4(0.0); vR = vec4(0.0, 0.0, 1.0, 1.0);
   float sk = uMq2.z > 1.5 ? hsh(uint(inst) * 37U + 11U) * uMq2.z : 0.0;
   if (aB.y < 0.02 || aB.z < 1e-3) return;
