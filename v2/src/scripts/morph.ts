@@ -3017,7 +3017,7 @@ export function mountMorph(root: HTMLElement) {
       gl!.uniform2f(gl!.getUniformLocation(mbAccP!, 'uK'), dec, envA);
       gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
       gl!.bindTexture(gl!.TEXTURE_2D, pv3); gl!.activeTexture(gl!.TEXTURE12); gl!.bindTexture(gl!.TEXTURE_2D, pv2); gl!.activeTexture(gl!.TEXTURE2);
-      trSrc = mbAccT[dst];
+      trSrc = mbAccT[dst]!;
     }
     // 5) 画面へ: 黒地の回(明るいほうを取る)と 白地の回(暗いほうを取る)。地の白黒は シェーダーが 仕上げの前の絵の縁の明るさ(1画素の面)と、画素ごとに 仕上げの後の画面と比べた反転から決め、合わない回は 何も変えない色を出す
     if (!MB23 && !(MB3P.light && MB3P.scr)) {
