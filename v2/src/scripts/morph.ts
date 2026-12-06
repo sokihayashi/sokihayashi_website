@@ -2858,6 +2858,8 @@ export function mountMorph(root: HTMLElement) {
     if (!mbWarm && (t < 1.2 || dTe < dT * 0.2)) return; // 切り替わりの直後(さかのぼれる長さが短すぎる)と、帯の間は 出さない(準備の1コマは 通す: 見えない濃さ)
     const env2 = MB2 ? mb2Env(t) : MB3 ? (mb3In ? Math.max(mb3Env(t), mbWarm ? 1e-4 : 0) : 0) : 1; // ?mb=2: 入れる場面の外は 何もしない(既定と画素まで同じ)。入り・出は なめらかに
     if (env2 <= 0) return;
+    // ?nav=1: 露光を ごく短くしている間(場面の移りで 画面中が飛んでいる時)は、残像の濃さも 薄める(短い筋でも 画面中を覆うと 色の霧になった)
+    const envA = MB3P.auto ? Math.min(1, Math.max(0, (mbAuto - 0.1) / 0.3)) : 1;
     const cutK = MB23 ? Math.min(1, (dTe / dT - 0.2) / 0.5) : 1; // ?mb=2: 切り替わりの直後は さかのぼれる長さに合わせて 量を上げる(急に入らない)
     const t0 = performance.now();
     if (MBP.dbg) gl!.getError();
@@ -2993,7 +2995,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.activeTexture(gl!.TEXTURE2); gl!.bindTexture(gl!.TEXTURE_2D, keepTex);
     gl!.useProgram(mbPB);
     if (MB3) { // ?mb=3: 黒地 = 明るいほうを取る(光)/ 白地 = 掛け合わせる(透ける色の墨。濃さの上限 cap で 紙の白を残す)
-      gl!.uniform4f(mbUB.m, env2 * cutK, 0, MB3P.gn, t);
+      gl!.uniform4f(mbUB.m, env2 * cutK * envA, 0, MB3P.gn, t);
       gl!.uniform4f(mbUB.b, MB3P.pc, 0, MB3P.gB, MB3P.gW); gl!.uniform4f(mbUB.a, 0, MB3P.cap, MB3P.uf, MB3P.dbgc);
       gl!.enable(gl!.BLEND); gl!.blendFunc(gl!.ONE, gl!.ONE);
       gl!.blendEquation(gl!.MAX); gl!.uniform4f(mbUB.p, 0, 0, 0, MB3P.gr); gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
