@@ -14,7 +14,8 @@ const FS = `#version 300 es
 precision highp float;
 uniform vec2 uRes; uniform float uS; uniform vec2 uCss;
 uniform vec4 uP[${NP}]; uniform float uSp[${NP}]; uniform int uN;
-uniform sampler2D uMask; uniform sampler2D uSnap;
+uniform sampler2D uMask; uniform sampler2D uMaskP; uniform sampler2D uSnap;
+uniform vec3 uSty; // x = いまの場面の描き方 / y = 前の場面の描き方 / z = 前 → いまへの移り(0〜1)
 uniform float uDark, uTime, uR;
 uniform vec3 uExit; // x: 出口の途中か / y: 進み 0..1 / z: 線の高さ(CSS px、上が 0)
 out vec4 o;
@@ -28,6 +29,50 @@ vec3 rampL(float k){ // 白地: 透けるインク(藍 → 水色 → 緑 → �
   vec3 c0 = vec3(0.16, 0.18, 0.58), c1 = vec3(0.1, 0.62, 0.8), c2 = vec3(0.2, 0.68, 0.35), c3 = vec3(0.95, 0.5, 0.1), c4 = vec3(0.9, 0.24, 0.14);
   k = clamp(k, 0.0, 1.0) * 4.0;
   return k < 1.0 ? mix(c0, c1, k) : k < 2.0 ? mix(c1, c2, k - 1.0) : k < 3.0 ? mix(c2, c3, k - 2.0) : mix(c3, c4, k - 3.0);
+}
+// 場面ごとの 字の描き方。m = 字 / hl = 字のまわりの にじみ / L = 光
+float wordOf(vec4 mk, int sty, vec2 q, float L){
+  float m = mk.r, hl = mk.g;
+  float d = clamp(m * L * 1.7 + hl * L * 0.22, 0.0, 1.0);
+  float ed = clamp(fwidth(m) * 2.2, 0.0, 1.0); // 字の輪郭
+  vec2 c2 = floor(q / 2.0);
+  if (sty == 1) { // 砂: 粗い粒(升ごとに 位置のずれた 丸い粒)
+    vec2 cc = floor(q / 3.5), f = fract(q / 3.5) - 0.5 - (vec2(hs(cc), hs(cc + 7.1)) - 0.5) * 0.5;
+    return step(1.0 - min(1.0, d * 1.6), hs(cc * 1.3 + 2.0)) * smoothstep(0.48, 0.28, length(f)) * (0.75 + 0.25 * hs(cc + 3.3));
+  }
+  if (sty == 2) { // 焼けた紙: 縁だけ 明るく焼け、内は まだらに残る
+    return ed * L * 1.6 * (0.7 + 0.3 * hs(c2 + floor(uTime * 14.0))) + m * L * 0.35 * step(0.55, hs(floor(q / 3.0) + floor(uTime * 3.0)));
+  }
+  if (sty == 3) { // 毛・筆: 短い筆致(向きは ゆっくり変わる流れ)
+    vec2 cc = floor(q / 6.0), f = fract(q / 6.0) - 0.5;
+    float a = (hs(floor(q / 40.0)) + hs(cc) * 0.25) * 3.1416 + sin(q.y * 0.02 + uTime * 0.3) * 0.6;
+    vec2 dir = vec2(cos(a), sin(a));
+    float along = dot(f, dir), across = dot(f, vec2(-dir.y, dir.x));
+    float ln = smoothstep(0.09, 0.0, abs(across)) * smoothstep(0.5, 0.3, abs(along));
+    return ln * step(1.0 - min(1.0, d * 1.8), hs(cc * 1.7 + 5.0)) * 1.3 + m * smoothstep(0.55, 0.95, L) * 0.12;
+  }
+  if (sty == 4) { // 線画(植物・機材): 輪郭の細い線だけ
+    return smoothstep(0.15, 0.6, ed) * L * 1.4;
+  }
+  if (sty == 5) { // 網目(4次元の輪)/ 輪切り(管): 字の中に 格子の線
+    float gx = abs(fract(q.x / 9.0) - 0.5) * 9.0, gy = abs(fract(q.y / 9.0) - 0.5) * 9.0;
+    float g = max(step(3.9, gx), step(3.9, gy));
+    return (g * m * L * 1.3 + ed * L * 0.8);
+  }
+  if (sty == 6) { // 星: まばらな光の点と 小さな十字の光
+    vec2 cc = floor(q / 5.0), f = fract(q / 5.0) * 5.0 - (vec2(hs(cc), hs(cc + 9.7)) * 2.6 + 1.2);
+    float on = step(1.0 - min(1.0, d * 1.5), hs(cc * 2.1 + 1.0));
+    float r2 = dot(f, f);
+    return on * (exp(-r2 / 0.9) * 1.6 + 0.5 * exp(-abs(f.x) * 1.2 - f.y * f.y * 5.0) + 0.5 * exp(-abs(f.y) * 1.2 - f.x * f.x * 5.0)) * (0.65 + 0.35 * hs(cc + floor(uTime * 6.0))) + m * smoothstep(0.55, 0.95, L) * 0.1;
+  }
+  if (sty == 7) { // 円の詰め合わせ(網): 大きさの違う 細い輪
+    vec2 cc = floor(q / 7.0), f = fract(q / 7.0) * 7.0 - 3.5;
+    float rr = 1.0 + hs(cc) * 2.2;
+    return step(1.0 - min(1.0, d * 1.6), hs(cc * 1.9 + 4.0)) * smoothstep(0.9, 0.2, abs(length(f) - rr)) * 1.2 + ed * L * 0.5;
+  }
+  // 0: 細かい粒(しずく・クライン)
+  float st = hs(c2 * 1.37 + 3.1), fl = hs(c2 + floor(uTime * 9.0) * 1.91);
+  return step(1.0 - d, mix(st, fl, 0.45)) * (0.6 + 0.4 * st) + m * smoothstep(0.55, 0.95, L) * 0.22;
 }
 void main(){
   vec2 q = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uS; // CSS px、上が 0
@@ -89,13 +134,9 @@ void main(){
   vec2 cell = floor(q / 2.0);
   float gr = 0.82 + 0.36 * hs(cell + floor(uTime * 24.0));
   best = min(best * gr, 1.0);
-  // 字: 光の当たった所だけ、粒で浮く
-  vec4 mk = texture(uMask, q / uCss);
-  float m = mk.r, halo = mk.g;
-  float dens = clamp(m * L * 1.7 + halo * L * 0.22, 0.0, 1.0);
-  float st = hs(cell * 1.37 + 3.1), fl = hs(cell + floor(uTime * 9.0) * 1.91);
-  float dotOn = step(1.0 - dens, mix(st, fl, 0.45));
-  float word = dotOn * (0.6 + 0.4 * st) + m * smoothstep(0.55, 0.95, L) * 0.22;
+  // 字: 光の当たった所だけ浮く。浮き方は その場面の描き方にそろえる(2026-12-06 本人「表現がそれぞれのシーンと同一に」)。書体も 場面ごとに替わる(uMask)
+  float word = uSty.z < 1.0 ? mix(wordOf(texture(uMaskP, q / uCss), int(uSty.y + 0.5), q, L), wordOf(texture(uMask, q / uCss), int(uSty.x + 0.5), q, L), uSty.z)
+                            : wordOf(texture(uMask, q / uCss), int(uSty.x + 0.5), q, L);
   word = min(word, 1.0);
   vec3 col;
   if (uDark > 0.5) col = rampD(bk) * best + vec3(word) * 0.95; // 重ね方: スクリーン
@@ -128,11 +169,28 @@ export function mountNav(root: HTMLElement): () => void {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   const U = (n: string) => gl.getUniformLocation(pr, n);
-  const u = { sp: U('uSp'), res: U('uRes'), s: U('uS'), css: U('uCss'), p: U('uP'), n: U('uN'), mask: U('uMask'), snap: U('uSnap'), dark: U('uDark'), time: U('uTime'), r: U('uR'), exit: U('uExit') };
+  const u = { sp: U('uSp'), res: U('uRes'), s: U('uS'), css: U('uCss'), p: U('uP'), n: U('uN'), mask: U('uMask'), maskP: U('uMaskP'), sty: U('uSty'), snap: U('uSnap'), dark: U('uDark'), time: U('uTime'), r: U('uR'), exit: U('uExit') };
   const tex = () => { const t = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])); return t; };
-  const maskT = tex(), snapT = tex();
-  gl.uniform1i(u.mask, 0); gl.uniform1i(u.snap, 1);
+  let maskT = tex(), maskP = tex(); const snapT = tex();
+  gl.uniform1i(u.mask, 0); gl.uniform1i(u.snap, 1); gl.uniform1i(u.maskP, 2);
 
+  // 場面ごとの 書体(書き出した字の画像の 何段め)と 描き方。[はじまりの秒, 書体, 描き方]
+  //   書体: 0 楓マーカー / 1 筑紫A オールド明朝 / 2 ドットゴシック16 / 3 筑紫A ヴィンテージ明朝 / 4 新えんぴつ / 5 マティス エレガント / 6 楓テクノ / 7 ヨーワン サンセリフ 細 / 8 ヨーワン サンセリフ 極太 / 9 ヨーワン セリフ 細 / 10 モード明朝A / 11 クレー
+  //   描き方: 0 細かい粒 / 1 砂 / 2 焼けた縁 / 3 筆致・毛 / 4 輪郭の線 / 5 網目 / 6 星 / 7 円の詰め合わせ
+  const SCN: [number, number, number][] = [[0, 0, 3], [4.6, 1, 0], [9.5, 2, 1], [17.5, 3, 2], [19.6, 4, 3], [27.5, 5, 4], [34.5, 6, 4], [42.8, 7, 5], [56, 8, 5], [62, 9, 6], [72, 10, 7], [84, 11, 0]];
+  let curScn = 0, prvScn = 0, scnAt = -9;
+  const scnOf = (t: number) => { let i = 0; for (let j = 0; j < SCN.length; j++) if (t >= SCN[j][0]) i = j; return i; };
+  type Atlas = { cw: number; ch: number; fonts: { font: string; cells: number[][] }[] };
+  const atlas: { ok: boolean; meta: Atlas; img: HTMLImageElement | null; tint: Record<string, HTMLCanvasElement> } = { ok: false, meta: { cw: 0, ch: 0, fonts: [] }, img: null, tint: {} };
+  // 書き出した字は 白で、字の外は 透けている。色(赤 = 字 / 緑 = にじみ)を付けた写しを作って描く
+  const atlasImg = (fill: string) => {
+    if (atlas.tint[fill]) return atlas.tint[fill];
+    const im = atlas.img!, t = document.createElement('canvas'); t.width = im.width; t.height = im.height;
+    const x = t.getContext('2d')!; x.drawImage(im, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = fill; x.fillRect(0, 0, t.width, t.height); // 字の形(透け)のまま 色だけ替える
+    atlas.tint[fill] = t; return t;
+  };
+  Promise.all([fetch(`${base}/lab/nav/navfonts.json`).then((r) => r.json()), new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = `${base}/lab/nav/navfonts.png`; })])
+    .then(([m, im]) => { atlas.meta = m as Atlas; atlas.img = im; atlas.ok = true; layout(); }).catch(() => { /* 画像が無ければ 画面の書体のまま */ });
   // 字の在りか(CSS px)と、字の型(r: 字 / g: 字のまわりの にじみ)
   let W = 1, H = 1, S = 1, R = 120;
   let boxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
@@ -150,18 +208,23 @@ export function mountNav(root: HTMLElement): () => void {
     c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
     const fam = getComputedStyle(document.body).fontFamily || 'sans-serif';
     let f = Math.max(40, Math.min(200, Math.min(W, H) * (W > H ? 0.095 : 0.16))); // 横長(PC)は 小さめ(2026-12-06 本人「PCだと Works とかの文字 デカいかも」)
-    c.font = `700 ${f}px ${fam}`;
-    const wMax = Math.max(...WORDS.map((w) => c.measureText(w.label).width));
-    if (wMax > W * 0.84) { f *= (W * 0.84) / wMax; c.font = `700 ${f}px ${fam}`; }
-    c.textBaseline = 'middle';
     const pos: [number, number, CanvasTextAlign][] = [[0.08, 0.3, 'left'], [0.92, 0.55, 'right'], [0.08, 0.79, 'left']];
-    boxes = WORDS.map((w, i) => {
-      const [px, py, al] = pos[i];
-      const tw = c.measureText(w.label).width, x = px * W, y = py * H;
-      const x0 = al === 'left' ? x : x - tw;
-      return { x0, y0: y - f * 0.42, x1: x0 + tw, y1: y + f * 0.42 };
+    const fi = SCN[curScn][1], cells = atlas.ok ? atlas.meta.fonts[fi]?.cells : null;
+    // 字の幅: 書き出した字の画像(本人の手持ちの書体。PC の中で画像にした物)があれば その幅、無ければ 画面の書体で測る
+    c.font = `700 ${f}px ${fam}`;
+    const sz = (i: number) => cells ? { w: cells[i][2] / cells[i][3] * f * 0.78, h: f * 0.78 } : { w: c.measureText(WORDS[i].label).width, h: f * 0.84 };
+    const wMax = Math.max(...WORDS.map((_, i) => sz(i).w));
+    if (wMax > W * 0.84) { f *= (W * 0.84) / wMax; c.font = `700 ${f}px ${fam}`; }
+    boxes = WORDS.map((_, i) => {
+      const [px, py, al] = pos[i], d = sz(i);
+      const x = px * W, y = py * H, x0 = al === 'left' ? x : x - d.w;
+      return { x0, y0: y - d.h / 2, x1: x0 + d.w, y1: y + d.h / 2 };
     });
-    const draw = (fill: string) => WORDS.forEach((w, i) => { c.fillStyle = fill; c.textAlign = 'left'; c.fillText(w.label, boxes[i].x0, (boxes[i].y0 + boxes[i].y1) / 2); });
+    const draw = (fill: string) => WORDS.forEach((w, i) => {
+      const b = boxes[i];
+      if (cells) { const ce = cells[i]; c.drawImage(atlasImg(fill), ce[0], ce[1], ce[2], ce[3], b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); }
+      else { c.fillStyle = fill; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText(w.label, b.x0, (b.y0 + b.y1) / 2); }
+    });
     // にじみ(g): 影だけを置く(字は画面の外へ)
     c.save(); c.shadowColor = '#0f0'; c.shadowBlur = 28 * k; c.shadowOffsetX = 10000 * k; c.translate(-10000, 0); draw('#0f0'); c.restore();
     c.globalCompositeOperation = 'lighter'; draw('#f00'); c.globalCompositeOperation = 'source-over';
@@ -364,6 +427,13 @@ export function mountNav(root: HTMLElement): () => void {
     gl.uniform2f(u.res, cv.width, cv.height); gl.uniform1f(u.s, S); gl.uniform2f(u.css, W, H);
     gl.uniform4fv(u.p, pa); gl.uniform1i(u.n, pts.length);
     gl.uniform1f(u.dark, dk); gl.uniform1f(u.time, t - t0); gl.uniform1f(u.r, R);
+    { // 場面が替わったら、書体と描き方を 0.7秒で移す(前の字の型は 2番に残す)
+      const m = (window as unknown as { __morph?: { devT?: number[] } }).__morph, si = scnOf(m?.devT ? m.devT[0] : 0);
+      if (si !== curScn) { prvScn = curScn; curScn = si; scnAt = performance.now() / 1000; const tmp = maskP; maskP = maskT; maskT = tmp; layout(); }
+      const mx = Math.min(1, (performance.now() / 1000 - scnAt) / 0.7);
+      gl.uniform3f(u.sty, SCN[curScn][2], SCN[prvScn][2], mx * mx * (3 - 2 * mx));
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, maskP);
+    }
     const ep = exiting && snapOk ? Math.max(0, (t - exitT) / EXIT) : 0;
     gl.uniform3f(u.exit, exiting && snapOk ? 1 : 0, ep, exitY);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, maskT);
