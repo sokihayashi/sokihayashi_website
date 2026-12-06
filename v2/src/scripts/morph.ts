@@ -335,7 +335,7 @@ export function mountMorph(root: HTMLElement) {
   const mb3Sh: WebGLShader[] = [];
   // 固まらないように(2026-12-06): できあがりを 止まらずに聞ける端末では、できるまで 入れない(その間は ブラーなし)。聞けない端末では 作りはじめて 90コマ待つ
   const mbPar = MB3 ? gl.getExtension('KHR_parallel_shader_compile') : null;
-  const mb3Ready = () => !!mb3Prog && (MB_ONE || mbPar ? !!gl.getProgramParameter(mb3Prog, mbPar.COMPLETION_STATUS_KHR) : mb3Age >= 480); // iPhone(Safari)は聞けない。大きなシェーダーの仕上がりを待って止まらないよう、約8秒 待つ
+  const mb3Ready = () => !!mb3Prog && (MB_ONE || (mbPar ? !!gl.getProgramParameter(mb3Prog, mbPar.COMPLETION_STATUS_KHR) : mb3Age >= 480)); // iPhone(Safari)は聞けない。大きなシェーダーの仕上がりを待って止まらないよう、約8秒 待つ
   const mb3Use = (on: boolean) => {
     if (!MB3 || !mbOk || vsFirstOn) return;
     if (mb3Prog) mb3Age++;
