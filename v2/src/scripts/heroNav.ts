@@ -171,17 +171,16 @@ export function mountNav(root: HTMLElement): () => void {
   const U = (n: string) => gl.getUniformLocation(pr, n);
   const u = { sp: U('uSp'), res: U('uRes'), s: U('uS'), css: U('uCss'), p: U('uP'), n: U('uN'), mask: U('uMask'), maskP: U('uMaskP'), sty: U('uSty'), snap: U('uSnap'), dark: U('uDark'), time: U('uTime'), r: U('uR'), exit: U('uExit') };
   const tex = () => { const t = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])); return t; };
-  let maskT = tex(), maskP = tex(); const snapT = tex();
+  const maskT = tex(), snapT = tex();
   gl.uniform1i(u.mask, 0); gl.uniform1i(u.snap, 1); gl.uniform1i(u.maskP, 2);
 
-  // 場面ごとの 書体(書き出した字の画像の 何段め)と 描き方。[はじまりの秒, 書体, 描き方]
-  //   書体: 0 楓マーカー / 1 筑紫A オールド明朝 / 2 ドットゴシック16 / 3 筑紫A ヴィンテージ明朝 / 4 新えんぴつ / 5 マティス エレガント / 6 楓テクノ / 7 ヨーワン サンセリフ 細 / 8 ヨーワン サンセリフ 極太 / 9 ヨーワン セリフ 細 / 10 モード明朝A / 11 クレー
-  //   描き方: 0 細かい粒 / 1 砂 / 2 焼けた縁 / 3 筆致・毛 / 4 輪郭の線 / 5 網目 / 6 星 / 7 円の詰め合わせ
-  const SCN: [number, number, number][] = [[0, 0, 3], [4.6, 1, 0], [9.5, 2, 1], [17.5, 3, 2], [19.6, 4, 3], [27.5, 5, 4], [34.5, 6, 4], [42.8, 7, 5], [56, 8, 5], [62, 9, 6], [72, 10, 7], [84, 11, 0]];
+  // 場面ごとの 字の浮き方。[はじまりの秒, 描き方]。0 細かい粒 / 1 砂 / 2 焼けた縁 / 3 筆致・毛 / 4 輪郭の線 / 5 網目 / 6 星 / 7 円の詰め合わせ
+  const SCN: [number, number][] = [[0, 3], [4.6, 0], [9.5, 1], [17.5, 2], [19.6, 3], [27.5, 4], [34.5, 4], [42.8, 5], [56, 5], [62, 6], [72, 7], [84, 0]];
   let curScn = 0, prvScn = 0, scnAt = -9;
   const scnOf = (t: number) => { let i = 0; for (let j = 0; j < SCN.length; j++) if (t >= SCN[j][0]) i = j; return i; };
-  type Atlas = { cw: number; ch: number; fonts: { font: string; cells: number[][] }[] };
-  const atlas: { ok: boolean; meta: Atlas; img: HTMLImageElement | null; tint: Record<string, HTMLCanvasElement> } = { ok: false, meta: { cw: 0, ch: 0, fonts: [] }, img: null, tint: {} };
+  // 書体: 1文字ごとに 違う書体で、しかも 次々に入れ替わる(2026-12-06 本人)。本人の手持ちの書体 26種を、Mac の中で 1文字ずつ画像にした物(書体のファイルはサイトに置かない)
+  type Letters = { cw: number; ch: number; letters: string; fonts: { font: string; w: number[] }[] };
+  const atlas: { ok: boolean; meta: Letters; img: HTMLImageElement | null; tint: Record<string, HTMLCanvasElement> } = { ok: false, meta: { cw: 0, ch: 0, letters: '', fonts: [] }, img: null, tint: {} };
   // 書き出した字は 白で、字の外は 透けている。色(赤 = 字 / 緑 = にじみ)を付けた写しを作って描く
   const atlasImg = (fill: string) => {
     if (atlas.tint[fill]) return atlas.tint[fill];
@@ -189,41 +188,58 @@ export function mountNav(root: HTMLElement): () => void {
     const x = t.getContext('2d')!; x.drawImage(im, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = fill; x.fillRect(0, 0, t.width, t.height); // 字の形(透け)のまま 色だけ替える
     atlas.tint[fill] = t; return t;
   };
-  Promise.all([fetch(`${base}/lab/nav/navfonts.json`).then((r) => r.json()), new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = `${base}/lab/nav/navfonts.png`; })])
-    .then(([m, im]) => { atlas.meta = m as Atlas; atlas.img = im; atlas.ok = true; layout(); }).catch(() => { /* 画像が無ければ 画面の書体のまま */ });
+  // 字ごとの いまの書体と、次に替わる時刻
+  const slots = WORDS.map((w) => [...w.label].map(() => ({ f: Math.floor(Math.random() * 26), next: 0 })));
+  let maskDirty = true, maskAt = 0;
+  const tickFonts = (now: number) => {
+    if (!atlas.ok) return;
+    const nf = atlas.meta.fonts.length;
+    for (const sl of slots) for (const c of sl) if (now >= c.next) { let f = c.f; while (f === c.f && nf > 1) f = Math.floor(Math.random() * nf); c.f = f; c.next = now + 0.25 + Math.random() * 0.9; maskDirty = true; }
+  };
+  Promise.all([fetch(`${base}/lab/nav/navletters.json`).then((r) => r.json()), new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = `${base}/lab/nav/navletters.png`; })])
+    .then(([m, im]) => { atlas.meta = m as Letters; atlas.img = im; atlas.ok = true; layout(); }).catch(() => { /* 画像が無ければ 画面の書体のまま */ });
   // 字の在りか(CSS px)と、字の型(r: 字 / g: 字のまわりの にじみ)
   let W = 1, H = 1, S = 1, R = 120;
   let boxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
   const mc = document.createElement('canvas');
+  let lastDk = -1;
   const layout = () => {
     const r = root.getBoundingClientRect();
     W = Math.max(1, r.width); H = Math.max(1, r.height);
     S = 0.5; // 軽さのため 半分の細かさで描いて引きのばす(粒は 2 CSS px の升 = この面の 1画素)
-    cv.width = Math.round(W * S); cv.height = Math.round(H * S);
+    // 大きさが変わった時だけ 面を作り直す(同じ大きさでも 作り直すと 中身が消える。字の書体が替わるたびに ここを通る)
+    const cw0 = Math.round(W * S), ch0 = Math.round(H * S);
+    if (cv.width !== cw0 || cv.height !== ch0) { cv.width = cw0; cv.height = ch0; lastDk = -1; }
     R = Math.max(70, Math.min(180, Math.min(W, H) * 0.22));
     const k = 0.5;
-    mc.width = Math.round(W * k); mc.height = Math.round(H * k);
+    if (mc.width !== Math.round(W * k) || mc.height !== Math.round(H * k)) { mc.width = Math.round(W * k); mc.height = Math.round(H * k); }
     const c = mc.getContext('2d')!;
-    c.setTransform(k, 0, 0, k, 0, 0);
+    c.setTransform(k, 0, 0, k, 0, 0); c.globalCompositeOperation = 'source-over'; c.shadowBlur = 0;
     c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
     const fam = getComputedStyle(document.body).fontFamily || 'sans-serif';
     let f = Math.max(40, Math.min(200, Math.min(W, H) * (W > H ? 0.095 : 0.16))); // 横長(PC)は 小さめ(2026-12-06 本人「PCだと Works とかの文字 デカいかも」)
     const pos: [number, number, CanvasTextAlign][] = [[0.08, 0.3, 'left'], [0.92, 0.55, 'right'], [0.08, 0.79, 'left']];
-    const fi = SCN[curScn][1], cells = atlas.ok ? atlas.meta.fonts[fi]?.cells : null;
-    // 字の幅: 書き出した字の画像(本人の手持ちの書体。PC の中で画像にした物)があれば その幅、無ければ 画面の書体で測る
     c.font = `700 ${f}px ${fam}`;
-    const sz = (i: number) => cells ? { w: cells[i][2] / cells[i][3] * f * 0.78, h: f * 0.78 } : { w: c.measureText(WORDS[i].label).width, h: f * 0.84 };
-    const wMax = Math.max(...WORDS.map((_, i) => sz(i).w));
-    if (wMax > W * 0.84) { f *= (W * 0.84) / wMax; c.font = `700 ${f}px ${fam}`; }
+    // 1文字ぶんの幅: その字の 26書体の平均(書体が替わっても 字の並びは動かない)
+    const lw = (ch: string, h: number) => { if (!atlas.ok) return c.measureText(ch).width; const li = atlas.meta.letters.indexOf(ch); let a = 0; for (const fo of atlas.meta.fonts) a += fo.w[li]; return a / atlas.meta.fonts.length / atlas.meta.ch * h * 1.08 + h * 0.06; };
+    const hh = f * 0.82, HC = hh * 1.45; // HC: 書き出した1文字の升の高さ(升は 字より上下に余白がある)
+    const wordW = (i: number) => [...WORDS[i].label].reduce((a, ch) => a + lw(ch, HC), 0);
+    const wMax = Math.max(...WORDS.map((_, i) => wordW(i)));
+    const k2 = wMax > W * 0.84 ? (W * 0.84) / wMax : 1;
     boxes = WORDS.map((_, i) => {
-      const [px, py, al] = pos[i], d = sz(i);
-      const x = px * W, y = py * H, x0 = al === 'left' ? x : x - d.w;
-      return { x0, y0: y - d.h / 2, x1: x0 + d.w, y1: y + d.h / 2 };
+      const [px, py, al] = pos[i], ww = wordW(i) * k2, x = px * W, y = py * H, x0 = al === 'left' ? x : x - ww;
+      return { x0, y0: y - hh * k2 / 2, x1: x0 + ww, y1: y + hh * k2 / 2 };
     });
     const draw = (fill: string) => WORDS.forEach((w, i) => {
-      const b = boxes[i];
-      if (cells) { const ce = cells[i]; c.drawImage(atlasImg(fill), ce[0], ce[1], ce[2], ce[3], b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); }
-      else { c.fillStyle = fill; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText(w.label, b.x0, (b.y0 + b.y1) / 2); }
+      const b = boxes[i], h = HC * k2, yc = (b.y0 + b.y1) / 2; let x = b.x0;
+      [...w.label].forEach((ch, j) => {
+        const cw = lw(ch, HC) * k2;
+        if (atlas.ok) {
+          const m = atlas.meta, li = m.letters.indexOf(ch), sw = m.cw / m.ch * h;
+          c.drawImage(atlasImg(fill), slots[i][j].f * m.cw, li * m.ch, m.cw, m.ch, x + cw / 2 - sw / 2, yc - h / 2, sw, h);
+        } else { c.fillStyle = fill; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText(ch, x, (b.y0 + b.y1) / 2); }
+        x += cw;
+      });
     });
     // にじみ(g): 影だけを置く(字は画面の外へ)
     c.save(); c.shadowColor = '#0f0'; c.shadowBlur = 28 * k; c.shadowOffsetX = 10000 * k; c.translate(-10000, 0); draw('#0f0'); c.restore();
@@ -390,7 +406,7 @@ export function mountNav(root: HTMLElement): () => void {
   };
   const pa = new Float32Array(NP * 4), spa = new Float32Array(NP);
   const t0 = now();
-  let raf = 0, shown = true, lastDk = -1, prevBox = [0, 0, 0, 0];
+  let raf = 0, shown = true, prevBox = [0, 0, 0, 0];
   const frame = () => {
     raf = requestAnimationFrame(frame);
     const t = now();
@@ -429,10 +445,13 @@ export function mountNav(root: HTMLElement): () => void {
     gl.uniform1f(u.dark, dk); gl.uniform1f(u.time, t - t0); gl.uniform1f(u.r, R);
     { // 場面が替わったら、書体と描き方を 0.7秒で移す(前の字の型は 2番に残す)
       const m = (window as unknown as { __morph?: { devT?: number[] } }).__morph, si = scnOf(m?.devT ? m.devT[0] : 0);
-      if (si !== curScn) { prvScn = curScn; curScn = si; scnAt = performance.now() / 1000; const tmp = maskP; maskP = maskT; maskT = tmp; layout(); }
+      if (si !== curScn) { prvScn = curScn; curScn = si; scnAt = performance.now() / 1000; }
       const mx = Math.min(1, (performance.now() / 1000 - scnAt) / 0.7);
-      gl.uniform3f(u.sty, SCN[curScn][2], SCN[prvScn][2], mx * mx * (3 - 2 * mx));
-      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, maskP);
+      gl.uniform3f(u.sty, SCN[curScn][1], SCN[prvScn][1], mx * mx * (3 - 2 * mx));
+      const pn = performance.now() / 1000;
+      tickFonts(pn);
+      if (maskDirty && pn - maskAt > 0.1) { maskDirty = false; maskAt = pn; layout(); } // 字の型の描き直しは 1秒に10回まで
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, maskT); // 描き方の移りは 同じ字の型で
     }
     const ep = exiting && snapOk ? Math.max(0, (t - exitT) / EXIT) : 0;
     gl.uniform3f(u.exit, exiting && snapOk ? 1 : 0, ep, exitY);
