@@ -217,12 +217,12 @@ export function mountMorph(root: HTMLElement) {
   //   &mbs=2 = もう一段強い(gB・gW・cap・K・lmax を上げる)
   const MB3S = new URLSearchParams(location.search).get('mbs') === '2' ? 2 : 1;
   const MB3P = { N: 16, Dn: 0.6, Dw: 2.2, kap: 1.0, beta: 4, Cw: 0.9, ge: 1.0, ga: 1.0, reach: 0.9, gam: 1.0, pc: 0.3, f0: 0.8, K: 6, fd: 0.5, fp: 1, th: 0.04, s0: 5, s1: 18, W: 10, lmax: 0.12, gB: 1.0, gW: 0.85, cap: 0.78, uf: 0.6, gn: 0.06, gr: 1, ramp: 0.8, dbgc: 0,
-    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined };
+    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined, inst: 1 };
   // ?nav=1: 全場面にかける(本人 2026-12-06「一部しかブラーがついてない」)。&mbscn=5 で 前の5場面だけに戻す
   if (NAV1 && new URLSearchParams(location.search).get('mbscn') !== '5') MB3P.win = [[1.3, 99.4]];
   // ?nav=1(2026-12-06 本人「3Dオブジェクトはブラーでてない。大きく動いたら大きくブラーが出るはず」): 長い線(機材・網・4次元の輪の線)も書く / 長さの上限を 画面の高さの 12% → 40% / 飛んだと見なすのは その 2.5倍から
   //   (カメラの露光と同じく、残像の長さ = 画面の上の速さ × 露光の秒。上限で切ると 速い物ほど 短く見える)。&mbx=0 で 前のまま
-  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 2.5 });
+  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8 }); // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
   if (MB3S === 2) Object.assign(MB3P, { gB: 1.5, gW: 1.2, cap: 0.88, K: 8, lmax: 0.16 });
   // mball=1: th = 0。濃さは いまの場所の光を引かない値(シェーダーの MBALL。色を決める年齢・縁は kap = 1 のまま引いた値 = ?mb=3 と同じ色の順)/ K = 形の明るさに対する 残像の濃さの割合(直線)/ s0・s1 = 遅い物にも出す
   //   thw = 白地だけの しきい(紙の地紋の薄い墨。0 にすると 紙全体が 薄く色づいて濁る: 20.5秒で 画面の 7割の画素が変わった)。黒地は しきい 0
@@ -2876,17 +2876,20 @@ export function mountMorph(root: HTMLElement) {
     gl!.disable(gl!.DEPTH_TEST); gl!.enable(gl!.BLEND); gl!.blendEquation(gl!.FUNC_ADD); gl!.blendFunc(gl!.ONE, gl!.ONE);
     gl!.useProgram(prog);
     gl!.bindVertexArray(null); gl!.bindBuffer(gl!.ARRAY_BUFFER, quad);
-    gl!.uniform4f(mbL.q, 1, dTe, MBP.sh * dTe / dT, 1);
-    gl!.uniform4f(mbL.q2, MB3 ? MB3P.W : MB2 ? MB2P.W : MBP.W, (MB3 ? MB3P.lmax : MB2 ? MB2P.lmax : MBP.lmax) * vh, MBP.skip, dT / dTe); // ?mb=2: 道の外へ広げる幅を広く(面の縁を やわらかく)
+    // ?nav=1: 「いまの速さ × 露光」で長さを出す(カメラと同じ)。少し前の形は 露光の 1/K だけ前で求め、差を K 倍する。
+    //   露光の全部さかのぼって結ぶと、速く回る物では 弧ではなく 弦(まっすぐ横切る線)になり、上限を超えて消え、残像が切れて見えた(2026-12-06 本人)
+    const IK = MB3 ? MB3P.inst : 1;
+    gl!.uniform4f(mbL.q, 1, dTe / IK, MBP.sh * dTe / dT / IK, 1);
+    gl!.uniform4f(mbL.q2, MB3 ? MB3P.W : MB2 ? MB2P.W : MBP.W, (MB3 ? MB3P.lmax : MB2 ? MB2P.lmax : MBP.lmax) * vh, MBP.skip, dT / dTe * IK); // ?mb=2: 道の外へ広げる幅を広く(面の縁を やわらかく)
     gl!.uniform4f(mbL.q3, MBP.rcap, MB3P.jump ?? MBP.jump, MBP.rlong, MB3P.lines ? 1 : 0); // w = 長い線も 線ごと書く(?nav=1)
-    { const shR = MBP.sh * dTe / dT, pb = mbPast(shR); // JS で動かしている値の 少し前との差(機材の回り・視点)
+    { const shR = MBP.sh * dTe / dT / IK, pb = mbPast(shR); // JS で動かしている値の 少し前との差(機材の回り・視点)
       gl!.uniform4f(mbL.o, pb[1] - mbCur[0], pb[2] - mbCur[1], pb[3] - mbCur[2], pb[4] - mbCur[3]);
       gl!.uniform4f(mbL.v, pb[5] - mbCur[4], pb[6] - mbCur[5], pb[7] - mbCur[6], pb[8] - mbCur[7]); }
     { // JS が 毎コマ 積み重ねて動かしている値の、少し前との差(その速さ × さかのぼる秒)。管・クライン = 4次元の回り / 4次元の輪 = 切る面 / 網 = 潜る深さ / クライン = 流れの深さ
-      const shR = MBP.sh * dTe / dT, nf = 1 - fingOn, tl4 = Math.max(0, t - 43.0);
+      const shR = MBP.sh * dTe / dT / IK, nf = 1 - fingOn, tl4 = Math.max(0, t - 43.0);
       gl!.uniform4f(mbL.r, -rv4[0] * shR, -rv4[1] * shR, -rv4[2] * shR, t >= 84 ? -kFlowV * shR : 0);
       const c4 = t >= 43.0 && t < 54.0;
-      gl!.uniform4f(mbL.c, c4 && RGP.w <= -8 ? RGP.wMax * (Math.cos(cutPh - RGP.spd * shR * nf) - Math.cos(cutPh)) * nf : 0, c4 && RGP.a <= -8 ? -RGP.tilt * Math.min(dTe, tl4) * nf : 0, 0, c4 ? -0.05 * Math.min(dTe, tl4) : 0);
+      gl!.uniform4f(mbL.c, c4 && RGP.w <= -8 ? RGP.wMax * (Math.cos(cutPh - RGP.spd * shR * nf) - Math.cos(cutPh)) * nf : 0, c4 && RGP.a <= -8 ? -RGP.tilt * Math.min(dTe / IK, tl4) * nf : 0, 0, c4 ? -0.05 * Math.min(dTe / IK, tl4) : 0);
       const ez = Math.min(1, Math.max(0, (t - 73.5) / 2.5)), gD = t >= 72 && t < 84 && !GASK_OLD ? -gkSpd * ez * ez * (3 - 2 * ez) * shR / GKLN_JS : 0;
       gl!.uniform4f(mbL.g, 0, gD, gD, 0);
     }

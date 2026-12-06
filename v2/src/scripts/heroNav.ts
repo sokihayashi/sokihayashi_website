@@ -13,7 +13,7 @@ const NP = 48;
 const FS = `#version 300 es
 precision highp float;
 uniform vec2 uRes; uniform float uS; uniform vec2 uCss;
-uniform vec4 uP[${NP}]; uniform int uN;
+uniform vec4 uP[${NP}]; uniform float uSp[${NP}]; uniform int uN;
 uniform sampler2D uMask; uniform sampler2D uSnap;
 uniform float uDark, uTime, uR;
 uniform vec3 uExit; // x: 出口の途中か / y: 進み 0..1 / z: 線の高さ(CSS px、上が 0)
@@ -72,10 +72,19 @@ void main(){
     vec2 dd = q - (a.xy + ab * h);
     float age = mix(a.z, b.z, h), k = age / 0.95;
     if (k >= 1.0) continue;
-    float r = mix(2.6, 24.0, pow(k, 0.7));
+    // 指の速さで 残像を変える(2026-12-06 本人「一定の線すぎる」): 速いほど 太く・明るく・長く残る。ゆっくりだと 細く淡い
+    float sp = mix(uSp[i - 1], uSp[i], h);
+    k = age / mix(0.45, 1.1, sp);
+    if (k >= 1.0) continue;
+    float r = mix(1.6, 26.0, pow(k, 0.7)) * (0.45 + 1.25 * sp) + 5.0 * sp;
+    vec2 nn = normalize(vec2(-ab.y, ab.x));
+    float c = dot(dd, nn) / r; // 幅の中の位置(−1〜1)
     float d2 = dot(dd, dd);
-    float I = exp(-d2 / (r * r)) * pow(1.0 - k, 1.25) * mix(1.15, 0.6, k);
-    if (I > best) { best = I; bk = clamp(k + sqrt(d2) / r * 0.35, 0.0, 1.0); } // 幅の外ほど 先の色(帯が並ぶ)
+    // 長時間露光の光の筋: 幅の中に 動きに沿った細い筋(位置は 線ごとに決まる)。尾ほど 筋が ばらける
+    float fib = 0.5 + 0.5 * hs(vec2(floor(c * mix(5.0, 11.0, k) + 40.0), float(i / 6)));
+    fib = mix(1.0, fib, smoothstep(0.05, 0.5, k));
+    float I = exp(-d2 / (r * r)) * pow(1.0 - k, 1.25) * mix(1.15, 0.6, k) * (0.3 + 0.95 * sp) * fib;
+    if (I > best) { best = I; bk = clamp(k + abs(c) * 0.5, 0.0, 1.0); } // 幅の外ほど 先の色(帯が並ぶ)
   }
   vec2 cell = floor(q / 2.0);
   float gr = 0.82 + 0.36 * hs(cell + floor(uTime * 24.0));
@@ -94,7 +103,7 @@ void main(){
   o = vec4(col, 1.0);
 }`;
 
-type Pt = { x: number; y: number; t: number; w: number };
+type Pt = { x: number; y: number; t: number; w: number; sp: number };
 
 export function mountNav(root: HTMLElement): () => void {
   const base = (root.dataset.base ?? '').replace(/\/$/, '');
@@ -119,7 +128,7 @@ export function mountNav(root: HTMLElement): () => void {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   const U = (n: string) => gl.getUniformLocation(pr, n);
-  const u = { res: U('uRes'), s: U('uS'), css: U('uCss'), p: U('uP'), n: U('uN'), mask: U('uMask'), snap: U('uSnap'), dark: U('uDark'), time: U('uTime'), r: U('uR'), exit: U('uExit') };
+  const u = { sp: U('uSp'), res: U('uRes'), s: U('uS'), css: U('uCss'), p: U('uP'), n: U('uN'), mask: U('uMask'), snap: U('uSnap'), dark: U('uDark'), time: U('uTime'), r: U('uR'), exit: U('uExit') };
   const tex = () => { const t = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])); return t; };
   const maskT = tex(), snapT = tex();
   gl.uniform1i(u.mask, 0); gl.uniform1i(u.snap, 1);
@@ -197,7 +206,10 @@ export function mountNav(root: HTMLElement): () => void {
     const t = now(), l = pts[pts.length - 1];
     if (!start && l && Math.hypot(l.x - x, l.y - y) < 2 && t - l.t < 0.05) return;
     const gap = !l || t - l.t > 0.25;
-    pts.push({ x, y, t, w: (ghost ? 2 : 1) + (start || gap ? 0.5 : 0) });
+    // 速さ(0〜1): 1秒に 画面の短い辺の 2.5倍で 1。なめらかに
+    const raw = !l || start || gap ? 0 : Math.min(1, Math.hypot(x - l.x, y - l.y) / Math.max(1e-3, t - l.t) / (Math.min(W, H) * 2.5));
+    const sp = l && !start && !gap ? l.sp + (raw - l.sp) * 0.45 : raw;
+    pts.push({ x, y, t, w: (ghost ? 2 : 1) + (start || gap ? 0.5 : 0), sp });
     if (pts.length > NP) pts.shift();
   };
   const loc = (e: { clientX: number; clientY: number }) => { const r = root.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] as const; };
@@ -313,7 +325,7 @@ export function mountNav(root: HTMLElement): () => void {
     diag.style.display = lines.length ? 'block' : 'none';
     diag.textContent = lines.join('\n');
   };
-  const pa = new Float32Array(NP * 4);
+  const pa = new Float32Array(NP * 4), spa = new Float32Array(NP);
   const t0 = now();
   let raf = 0, shown = true, lastDk = -1, prevBox = [0, 0, 0, 0];
   const frame = () => {
@@ -346,7 +358,9 @@ export function mountNav(root: HTMLElement): () => void {
     for (let i = 0; i < NP; i++) {
       const p = pts[i];
       pa.set(p ? [p.x, p.y, t - p.t, p.w] : [0, 0, 99, 0], i * 4);
+      spa[i] = p ? p.sp : 0;
     }
+    gl.uniform1fv(u.sp, spa);
     gl.uniform2f(u.res, cv.width, cv.height); gl.uniform1f(u.s, S); gl.uniform2f(u.css, W, H);
     gl.uniform4fv(u.p, pa); gl.uniform1i(u.n, pts.length);
     gl.uniform1f(u.dark, dk); gl.uniform1f(u.time, t - t0); gl.uniform1f(u.r, R);
@@ -371,7 +385,7 @@ export function mountNav(root: HTMLElement): () => void {
   window.addEventListener('pageshow', onShow);
   // 確認用: 光の点を置く / 時刻を止める / 出口の途中で止める
   (window as unknown as Record<string, unknown>).__nav = {
-    inject: (a: [number, number, number, number][]) => { tFix = tFix ?? performance.now() / 1000; pts.length = 0; for (const [x, y, age, w] of a) pts.push({ x: x * W, y: y * H, t: tFix - age, w }); },
+    inject: (a: number[][]) => { tFix = tFix ?? performance.now() / 1000; pts.length = 0; for (const [x, y, age, w, sp] of a) pts.push({ x: x * W, y: y * H, t: tFix - age, w, sp: sp ?? 0.6 }); },
     freeze: (on: boolean) => { tFix = on ? performance.now() / 1000 : null; },
     exitAt: (p: number) => { if (!exiting) { hold = true; exit(`${base}/works/`); } tFix = performance.now() / 1000; exitT = tFix - p * EXIT; },
     state: () => ({ dark, lumV, nS, fence: !!fence, n: pts.length, boxes, W, H }),

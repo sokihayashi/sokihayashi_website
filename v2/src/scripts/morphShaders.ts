@@ -3304,7 +3304,11 @@ DP dKDive(float t){
   float Lr = max(-uKl.x, 0.02), La = -uKl.y; // 1/λ = e^{Lr + i La}(1つ潜ると、この倍率と回転)
   float S = uKl.z;
   float mL = 1.15, hz = hsh(uint(gI) * 17U + 3U);
-  float cyc = S * mL + hz, k = floor(cyc), a = fract(cyc), Sb = (k - hz) / mL;
+  float cyc = S * mL + hz, k = floor(cyc), a = fract(cyc);
+#ifdef MB4
+  if (gMbK > 0.0) { k = floor((uKl.z - gMbK * uMqR.w) * mL + hz); a = cyc - k; } // 網と同じ: 少し前の形は いまの一生のまま求める
+#endif
+  float Sb = (k - hz) / mL;
   float rt = Rm * pow(max(hsh(uint(gI) * 7U + uint(k + 4096.0) * 131U), 1e-3), 0.7); // 生まれた時の、画面の上の半径
   float lw = log(max(length(w), 1e-30));
   float n = ceil((lw + Lr * Sb + log(R0 / rt)) / Lr); // w · λ^n が、生まれた時に半径 rt(より少し内)に来る n
@@ -3453,6 +3457,11 @@ DP dGaskDive(float t){
   // 速さが変わった瞬間(潜りはじめ・指で払った時)に、全部の粒が網の上で いっせいに ずれた。一生を潜った深さで数え、広がりは潜った分そのもの(網に貼りついて動く)
   float hz = hsh(uint(gI) * 13U + 5U), mG = 2.9;
   float cyc = uGaskN.y * mG + hz, k = floor(cyc), a = fract(cyc);
+#ifdef MB4
+  // 動きのブラーで 少し前の形を求める時は、粒の一生(段 k)を いまの物に そろえる。一生が替わる時に 粒は別の場所へ生まれ直すので、
+  // 替わる前の場所と結ぶと、でたらめな向きの長い残像になっていた(2026-12-06 本人「自己相似のブラーが妙な動き」)
+  if (gMbK > 0.0) { k = floor((uGaskN.y - gMbK * uMqG.y) * mG + hz); a = cyc - k; }
+#endif
   float grow = exp(GKLN * (uGaskN.y - (k - hz) / mG));
   // 置く場所を選ぶ: 画面に一様に置くと、粒の大半が大きな円(穴)に入って帯ばかり濃くなり、小さな円が欠けた。
   // 生まれた時の円の大きさが大きいほど、別の場所に置き直す(3回まで)。生まれた時で決めるので、一生のあいだ同じ場所に留まる(ちらつかない)
