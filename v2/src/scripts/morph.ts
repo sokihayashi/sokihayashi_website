@@ -25,7 +25,7 @@ import type { TypeForm } from './typeForm';
 import { procObj, OBJ_K, type Subj } from './objProc';
 import {
   M, SEG, NV, NU, TILES, HOLD, RAMP, SPREAD, STATE_LEN, ACOLS, AROWS, CELL, NAMES,
-  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS, BKT_FS, SP_VS, SP_FS, SP3_FS, MB4P_FS, MB4A_FS, MB4B_FS, MB5P_FS, MB5A_FS, MB5B_FS, MB6A_FS, MB6B_FS,
+  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS, BKT_FS, SP_VS, SP_FS, SP3_FS, MB4P_FS, MB4A_FS, MB4B_FS, MB5P_FS, MB5A_FS, MB5B_FS, MB6A_FS, MB6B_FS, MBR_FS,
 } from './morphShaders';
 
 export function mountMorph(root: HTMLElement) {
@@ -217,12 +217,12 @@ export function mountMorph(root: HTMLElement) {
   //   &mbs=2 = もう一段強い(gB・gW・cap・K・lmax を上げる)
   const MB3S = new URLSearchParams(location.search).get('mbs') === '2' ? 2 : 1;
   const MB3P = { N: 16, Dn: 0.6, Dw: 2.2, kap: 1.0, beta: 4, Cw: 0.9, ge: 1.0, ga: 1.0, reach: 0.9, gam: 1.0, pc: 0.3, f0: 0.8, K: 6, fd: 0.5, fp: 1, th: 0.04, s0: 5, s1: 18, W: 10, lmax: 0.12, gB: 1.0, gW: 0.85, cap: 0.78, uf: 0.6, gn: 0.06, gr: 1, ramp: 0.8, dbgc: 0,
-    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined, inst: 1, pre: 0, zt: 0 };
+    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined, inst: 1, pre: 0, zt: 0, auto: 0, e0: 0.1 };
   // ?nav=1: 全場面にかける(本人 2026-12-06「一部しかブラーがついてない」)。&mbscn=5 で 前の5場面だけに戻す
   if (NAV1 && new URLSearchParams(location.search).get('mbscn') !== '5') MB3P.win = [[1.3, 99.4]];
   // ?nav=1(2026-12-06 本人「3Dオブジェクトはブラーでてない。大きく動いたら大きくブラーが出るはず」): 長い線(機材・網・4次元の輪の線)も書く / 長さの上限を 画面の高さの 12% → 40% / 飛んだと見なすのは その 2.5倍から
   //   (カメラの露光と同じく、残像の長さ = 画面の上の速さ × 露光の秒。上限で切ると 速い物ほど 短く見える)。&mbx=0 で 前のまま
-  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1, zt: 1 }); // zt: 奥行きで隠す + 揺れの抑え // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
+  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1, zt: 1, auto: 1, e0: 0.1 }); // zt: 奥行きで隠す + 揺れの抑え // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
   if (MB3S === 2) Object.assign(MB3P, { gB: 1.5, gW: 1.2, cap: 0.88, K: 8, lmax: 0.16 });
   // mball=1: th = 0。濃さは いまの場所の光を引かない値(シェーダーの MBALL。色を決める年齢・縁は kap = 1 のまま引いた値 = ?mb=3 と同じ色の順)/ K = 形の明るさに対する 残像の濃さの割合(直線)/ s0・s1 = 遅い物にも出す
   //   thw = 白地だけの しきい(紙の地紋の薄い墨。0 にすると 紙全体が 薄く色づいて濁る: 20.5秒で 画面の 7割の画素が変わった)。黒地は しきい 0
@@ -241,6 +241,12 @@ export function mountMorph(root: HTMLElement) {
   const mbLast = { on: 0, dT: 0, sc: 0, ms: 0, err: 0, w: 0, h: 0, vfast: 0, vmax: 0, tcov: 0, pol: 0, pol2: 0 }; // pol2 = (?mb=2)画面全体の明るさ // vfast・vmax・tcov・pol は dbg = 3 の時だけ(読み出すので遅い): 速さの面で s1 を超える画素の割合 / 速さの最大(CSS px)/ 残像が 0.05 を超える画素の割合 / 縁の明るさ
   let mbVW = 0, mbVH = 0, mbTW = 0, mbTH = 0, mbSW = 0, mbSH = 0, mbProg: WebGLProgram | null = null, mbWarm = false, mbWarmed = false;
   let mbZ: WebGLRenderbuffer | null = null;
+  // ?nav=1 自動の露光(2026-12-06 本人「クラドニに毛が生える直前 めっちゃ荒ぶる」= 焼けた紙の大きな切れ端が 画面いっぱいに 速く飛び、画面中が 最大の長さの残像になっていた)。
+  //   カメラの自動露出のように、画面全体の動きの量(動いている所の速さの平均 × 動いている所の割合)が 多すぎる時だけ、露光を短くする。
+  //   一部が大きく動く(機材を回す・銀河)程度では 掛からない。量は 1コマ遅れで 待たずに読む(止まらない)
+  let mbRP: WebGLProgram | null = null, mbRT: WebGLTexture | null = null, mbRF: WebGLFramebuffer | null = null, mbRB: WebGLBuffer | null = null, mbRS: WebGLSync | null = null;
+  const mbRBuf = new Float32Array(4);
+  let mbAuto = 1, mbE = 0;
   const mbCur = [0, 0, 0, 0, 0, 0, 0, 0], mbHist: number[][] = []; // 機材の移り・分解・回す角・傾き / 視点のずれ x・y / 傾き x・y
   const mbPast = (ago: number) => { const tt = now - ago; let b = mbHist[0]; if (!b) return [now, ...mbCur]; for (const hh of mbHist) { if (hh[0] > tt) break; b = hh; } return b; };
   let mbL: { q: WebGLUniformLocation | null, q2: WebGLUniformLocation | null, q3: WebGLUniformLocation | null, r: WebGLUniformLocation | null, c: WebGLUniformLocation | null, g: WebGLUniformLocation | null, o: WebGLUniformLocation | null, v: WebGLUniformLocation | null, q4: WebGLUniformLocation | null } | null = null;
@@ -2881,7 +2887,7 @@ export function mountMorph(root: HTMLElement) {
     //   露光の全部さかのぼって結ぶと、速く回る物では 弧ではなく 弦(まっすぐ横切る線)になり、上限を超えて消え、残像が切れて見えた(2026-12-06 本人)
     const IK = MB3 ? MB3P.inst : 1;
     gl!.uniform4f(mbL.q, 1, dTe / IK, MBP.sh * dTe / dT / IK, 1);
-    gl!.uniform4f(mbL.q2, MB3 ? MB3P.W : MB2 ? MB2P.W : MBP.W, (MB3 ? MB3P.lmax : MB2 ? MB2P.lmax : MBP.lmax) * vh, MBP.skip, dT / dTe * IK); // ?mb=2: 道の外へ広げる幅を広く(面の縁を やわらかく)
+    gl!.uniform4f(mbL.q2, MB3 ? MB3P.W : MB2 ? MB2P.W : MBP.W, (MB3 ? MB3P.lmax : MB2 ? MB2P.lmax : MBP.lmax) * vh, MBP.skip, dT / dTe * IK * (MB3P.auto ? mbAuto : 1)); // ?nav=1: 自動の露光を掛ける // ?mb=2: 道の外へ広げる幅を広く(面の縁を やわらかく)
     gl!.uniform4f(mbL.q3, MBP.rcap, MB3P.jump ?? MBP.jump, MBP.rlong, MB3P.lines ? 1 : 0); // w = 長い線も 線ごと書く(?nav=1)
     { const shR = MBP.sh * dTe / dT / IK, pb = mbPast(shR); // JS で動かしている値の 少し前との差(機材の回り・視点)
       gl!.uniform4f(mbL.o, pb[1] - mbCur[0], pb[2] - mbCur[1], pb[3] - mbCur[2], pb[4] - mbCur[3]);
@@ -2906,6 +2912,35 @@ export function mountMorph(root: HTMLElement) {
     gl!.drawArraysInstanced(gl!.TRIANGLE_STRIP, 0, 4, TILES - 4096); // 紙の升目(最後の 4096)は 通さない
     if (MB3P.zt) { gl!.disable(gl!.DEPTH_TEST); gl!.depthMask(true); }
     gl!.uniform4f(mbL.q, 0, 0, 0, 0); // 次のコマの ふつうの描画は 1回だけ通る
+    if (MB3P.auto) { // 画面全体の動きの量を 1画素へまとめ、待たずに読む(前に頼んだ分が届いていれば受け取る)
+      if (!mbRP) {
+        mbRP = build(FADE_VS, MBR_FS); mbRT = gl!.createTexture(); mbRF = gl!.createFramebuffer(); mbRB = gl!.createBuffer();
+        gl!.activeTexture(gl!.TEXTURE12); const pv = gl!.getParameter(gl!.TEXTURE_BINDING_2D); gl!.bindTexture(gl!.TEXTURE_2D, mbRT);
+        gl!.texStorage2D(gl!.TEXTURE_2D, 1, gl!.RGBA32F, 1, 1); gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MIN_FILTER, gl!.NEAREST); gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MAG_FILTER, gl!.NEAREST);
+        gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbRF); gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, mbRT, 0);
+        gl!.bindTexture(gl!.TEXTURE_2D, pv); gl!.activeTexture(gl!.TEXTURE2);
+        gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, mbRB); gl!.bufferData(gl!.PIXEL_PACK_BUFFER, 16, gl!.STREAM_READ); gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, null);
+      }
+      if (mbRS && gl!.clientWaitSync(mbRS, 0, 0) !== gl!.TIMEOUT_EXPIRED) {
+        gl!.deleteSync(mbRS); mbRS = null;
+        gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, mbRB); gl!.getBufferSubData(gl!.PIXEL_PACK_BUFFER, 0, mbRBuf); gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, null);
+        mbE = mbRBuf[0] * mbRBuf[1] / Math.max(1, vh); // 動きの量(画面の高さに対する割合)
+      }
+      if (!mbRS) {
+        gl!.disable(gl!.BLEND); gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbRF); gl!.viewport(0, 0, 1, 1);
+        gl!.useProgram(mbRP); gl!.activeTexture(gl!.TEXTURE12); const pv = gl!.getParameter(gl!.TEXTURE_BINDING_2D); gl!.bindTexture(gl!.TEXTURE_2D, mbT.vel);
+        gl!.uniform1i(gl!.getUniformLocation(mbRP!, 'uVel'), 12);
+        gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+        gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, mbRB); gl!.readPixels(0, 0, 1, 1, gl!.RGBA, gl!.FLOAT, 0); gl!.bindBuffer(gl!.PIXEL_PACK_BUFFER, null);
+        mbRS = gl!.fenceSync(gl!.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl!.bindTexture(gl!.TEXTURE_2D, pv); gl!.activeTexture(gl!.TEXTURE2);
+        gl!.useProgram(prog); gl!.enable(gl!.BLEND);
+        gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbF.vel); gl!.viewport(0, 0, vw2, vh2); // 元の状態へ
+      }
+      // 量が しきい(画面の高さの E0)を超えた分だけ 露光を短くする(超えた量の2乗で効かせる)。縮める時は速く、戻す時はゆっくり
+      const kT = mbE > MB3P.e0 ? Math.max(0.25, (MB3P.e0 / mbE) ** 2) : 1;
+      mbAuto += (kT - mbAuto) * (kT < mbAuto ? 0.35 : 0.06);
+    }
     // 2) なぞる元の絵: 仕上げの前の絵を 半分に縮め、段々に ぼかす(細い筋の束ではなく、幅のある なめらかな帯にするため)
     gl!.disable(gl!.BLEND);
     gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, keepFbo); gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, mbF.bl);
@@ -4289,7 +4324,7 @@ export function mountMorph(root: HTMLElement) {
     sfx, // 確認用: 音(?sfxrec で録れる)
     e3: E3V >= 2 ? E3Q : E3P, // 確認用: 網の別の版(?end=3d = 第3版 / ?end=3d2 = 第2版 / ?end=3d1 = 第1版)の数値
     sp3: SP3P, sp3Last, // 確認用(?sp=3): 動きのブラーの数値と、直前のコマの値
-    mb: MBP, mb2: MB2P, mb3: MB3P, mbLast, // 確認用(?mb=1): 全場面の 動きのブラーの数値と、直前のコマの値
+    mb: MBP, mb2: MB2P, mb3: MB3P, mbLast, mbAutoV: () => [mbAuto, mbE], // 確認用(?mb=1): 全場面の 動きのブラーの数値と、直前のコマの値
     sp: SPP, spLast, // 確認用(?sp=1 / ?sp=2): 光の尾の数値と、直前のコマの尾の数
     bk: BKP, bkLast, // 確認用(?blur=1): ボケの数値と、直前のコマの ぼけ具合
     rot4, rv4, // 確認用: 4次元の向き(管が投影の極を通る所を、撮って確かめる)

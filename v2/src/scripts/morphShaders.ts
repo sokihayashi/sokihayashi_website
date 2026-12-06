@@ -4766,7 +4766,7 @@ void main(){
     float W = vShape.y, L = vShape.x, s = vRib.x, d = vRib.y;
     float a = 1.0 - clamp(abs(d) / W, 0.0, 1.0), b = clamp(min(s + W, L + W - s) / W, 0.0, 1.0);
     float wt = a * a * (3.0 - 2.0 * a) * b * b * (3.0 - 2.0 * b);
-    o = vec4(vAlt.yz * wt, wt, 0.0);
+    o = vec4(vAlt.yz * wt, wt, length(vAlt.yz) * wt); // a: 速さの大きさ × 重み(画面全体の動きの量を測る。?nav=1 の 自動の露光)
     return;
   }
 #endif
@@ -6580,6 +6580,20 @@ void main(){
     b += lum(texture(uScr, u).rgb);
   }
   o = vec4(a / 576.0, b / 576.0, 0.0, 1.0);
+}`;
+// (?nav=1)画面全体の 動きの量: 速さの面を 32×32 か所で読み、動いている所の 速さの平均(r)と、動いている所の割合(g)を 1画素に書く
+export const MBR_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uVel;
+out vec4 o;
+void main(){
+  ivec2 sz = textureSize(uVel, 0);
+  float sw = 0.0, ss = 0.0, sc = 0.0;
+  for (int j = 0; j < 32; j++) for (int i = 0; i < 32; i++) {
+    vec4 V = texelFetch(uVel, ivec2((vec2(i, j) + 0.5) / 32.0 * vec2(sz)), 0);
+    if (V.b > 1e-3) { sw += V.b; ss += V.a; sc += 1.0; }
+  }
+  o = vec4(sw > 1e-3 ? ss / sw : 0.0, sc / 1024.0, 0.0, 1.0);
 }`;
 export const MB5A_FS = `#version 300 es
 precision highp float;
