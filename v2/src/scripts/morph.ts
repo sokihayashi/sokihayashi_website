@@ -449,7 +449,7 @@ export function mountMorph(root: HTMLElement) {
   };
   // 立体の選別(2026-11-25〜26、本人:「僕に関係ありそうなもの」「実際にある機種に近いもの」「レトロ機材も混ぜていい」)。
   // 今の機材(Sketchfab の CC BY。作者の表示は About の下)と、古い機材(Poly Haven の CC0)を交互に並べる。出どころは /lab/obj/SOURCES.md。
-  const OBJ_NAMES = ['red', 'camera01', 'mbp', 'television02', 'vr50', 'vintagevideocamera', 'a7m4', 'classiclaptop', 'genelec', 'filmstripprojector8mm', 'panton', 'plasticmonoblocchair01', 'eames'];
+  const OBJ_NAMES = ['red', 'megaphone', 'mbp', 'television02', 'vr50', 'vintagevideocamera', 'a7m4', 'classiclaptop', 'genelec', 'filmstripprojector8mm', 'panton', 'plasticmonoblocchair01', 'eames'];
   const objBase = `${root.dataset.base ?? ''}/lab/obj/`;
   // 4万点の標本(位置と向き、Int16)から、立体の情報を組む
   const getEdgesBuf = (name: string) => fetch(`${objBase}${name}.edges.bin`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
@@ -4326,7 +4326,7 @@ export function mountMorph(root: HTMLElement) {
     sfx, // 確認用: 音(?sfxrec で録れる)
     e3: E3V >= 2 ? E3Q : E3P, // 確認用: 網の別の版(?end=3d = 第3版 / ?end=3d2 = 第2版 / ?end=3d1 = 第1版)の数値
     sp3: SP3P, sp3Last, // 確認用(?sp=3): 動きのブラーの数値と、直前のコマの値
-    mb: MBP, mb2: MB2P, mb3: MB3P, mbLast, mbAutoV: () => [mbAuto, mbE], // 確認用(?mb=1): 全場面の 動きのブラーの数値と、直前のコマの値
+    mb: MBP, mb2: MB2P, mb3: MB3P, mbLast, mbAutoV: () => [mbAuto, mbE, mbRBuf[0], mbRBuf[1]], // 確認用(?mb=1): 全場面の 動きのブラーの数値と、直前のコマの値
     sp: SPP, spLast, // 確認用(?sp=1 / ?sp=2): 光の尾の数値と、直前のコマの尾の数
     bk: BKP, bkLast, // 確認用(?blur=1): ボケの数値と、直前のコマの ぼけ具合
     rot4, rv4, // 確認用: 4次元の向き(管が投影の極を通る所を、撮って確かめる)

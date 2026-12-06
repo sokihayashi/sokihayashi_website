@@ -5,7 +5,8 @@ glTF(1k)から、形だけを取り出して作品用の .bin に直した(面�
 
 | ファイル | 元のモデル | 外した部品 |
 |---|---|---|
-| camera01.bin | Camera 01 | ストラップ |
+| camera01.bin | Camera 01 | ストラップ |(2026-12-06 から使っていない: 写真用カメラが α7 IV と2つになっていたため。本人)
+| megaphone.bin | Megaphone 01 | — |(2026-12-06 に camera01 の代わりに足した)
 | vintagevideocamera.bin | Vintage Video Camera | — |
 | filmstripprojector8mm.bin | Filmstrip Projector 8mm | 電源コード・プラグ |
 | classiclaptop.bin | Classic Laptop | — |
