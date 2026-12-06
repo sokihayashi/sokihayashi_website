@@ -6595,6 +6595,14 @@ void main(){
   }
   o = vec4(sw > 1e-3 ? ss / sw : 0.0, sc / 1024.0, 0.0, 1.0);
 }`;
+// (?nav=1)残像の減衰: いまの残像と、前のコマまでに たまった残像(少しずつ薄れる)の 明るいほうを取る。急に出たり消えたりせず、尾が 時間で 消えていく
+export const MBACC_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uNew, uOld;
+uniform vec2 uK; // x = 前の残像に掛ける 減衰 / y = いまの残像の濃さ
+in vec2 vUv;
+out vec4 o;
+void main(){ o = max(texture(uOld, vUv) * uK.x, texture(uNew, vUv) * uK.y); }`;
 export const MB5A_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uBl;

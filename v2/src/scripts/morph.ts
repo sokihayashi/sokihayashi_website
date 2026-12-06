@@ -25,7 +25,7 @@ import type { TypeForm } from './typeForm';
 import { procObj, OBJ_K, type Subj } from './objProc';
 import {
   M, SEG, NV, NU, TILES, HOLD, RAMP, SPREAD, STATE_LEN, ACOLS, AROWS, CELL, NAMES,
-  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS, BKT_FS, SP_VS, SP_FS, SP3_FS, MB4P_FS, MB4A_FS, MB4B_FS, MB5P_FS, MB5A_FS, MB5B_FS, MB6A_FS, MB6B_FS, MBR_FS,
+  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS, BKT_FS, SP_VS, SP_FS, SP3_FS, MB4P_FS, MB4A_FS, MB4B_FS, MB5P_FS, MB5A_FS, MB5B_FS, MB6A_FS, MB6B_FS, MBR_FS, MBACC_FS,
 } from './morphShaders';
 
 export function mountMorph(root: HTMLElement) {
@@ -217,12 +217,12 @@ export function mountMorph(root: HTMLElement) {
   //   &mbs=2 = もう一段強い(gB・gW・cap・K・lmax を上げる)
   const MB3S = new URLSearchParams(location.search).get('mbs') === '2' ? 2 : 1;
   const MB3P = { N: 16, Dn: 0.6, Dw: 2.2, kap: 1.0, beta: 4, Cw: 0.9, ge: 1.0, ga: 1.0, reach: 0.9, gam: 1.0, pc: 0.3, f0: 0.8, K: 6, fd: 0.5, fp: 1, th: 0.04, s0: 5, s1: 18, W: 10, lmax: 0.12, gB: 1.0, gW: 0.85, cap: 0.78, uf: 0.6, gn: 0.06, gr: 1, ramp: 0.8, dbgc: 0,
-    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined, inst: 1, pre: 0, zt: 0, auto: 0, e0: 0.1, noCut: 0, scr: 0 };
+    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined, inst: 1, pre: 0, zt: 0, auto: 0, e0: 0.1, noCut: 0, scr: 0, acc: 0, tau: 0.17 };
   // ?nav=1: 全場面にかける(本人 2026-12-06「一部しかブラーがついてない」)。&mbscn=5 で 前の5場面だけに戻す
   if (NAV1 && new URLSearchParams(location.search).get('mbscn') !== '5') MB3P.win = [[1.3, 99.4]];
   // ?nav=1(2026-12-06 本人「3Dオブジェクトはブラーでてない。大きく動いたら大きくブラーが出るはず」): 長い線(機材・網・4次元の輪の線)も書く / 長さの上限を 画面の高さの 12% → 40% / 飛んだと見なすのは その 2.5倍から
   //   (カメラの露光と同じく、残像の長さ = 画面の上の速さ × 露光の秒。上限で切ると 速い物ほど 短く見える)。&mbx=0 で 前のまま
-  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1, zt: 1, auto: 1, e0: 0.045, noCut: 1, scr: 1 }); // zt: 奥行きで隠す + 揺れの抑え // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
+  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1, zt: 1, auto: 1, e0: 0.045, noCut: 1, scr: 1, acc: 1, tau: 0.17 }); // zt: 奥行きで隠す + 揺れの抑え // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
   if (MB3S === 2) Object.assign(MB3P, { gB: 1.5, gW: 1.2, cap: 0.88, K: 8, lmax: 0.16 });
   // mball=1: th = 0。濃さは いまの場所の光を引かない値(シェーダーの MBALL。色を決める年齢・縁は kap = 1 のまま引いた値 = ?mb=3 と同じ色の順)/ K = 形の明るさに対する 残像の濃さの割合(直線)/ s0・s1 = 遅い物にも出す
   //   thw = 白地だけの しきい(紙の地紋の薄い墨。0 にすると 紙全体が 薄く色づいて濁る: 20.5秒で 画面の 7割の画素が変わった)。黒地は しきい 0
@@ -241,6 +241,8 @@ export function mountMorph(root: HTMLElement) {
   const mbLast = { on: 0, dT: 0, sc: 0, ms: 0, err: 0, w: 0, h: 0, vfast: 0, vmax: 0, tcov: 0, pol: 0, pol2: 0 }; // pol2 = (?mb=2)画面全体の明るさ // vfast・vmax・tcov・pol は dbg = 3 の時だけ(読み出すので遅い): 速さの面で s1 を超える画素の割合 / 速さの最大(CSS px)/ 残像が 0.05 を超える画素の割合 / 縁の明るさ
   let mbVW = 0, mbVH = 0, mbTW = 0, mbTH = 0, mbSW = 0, mbSH = 0, mbProg: WebGLProgram | null = null, mbWarm = false, mbWarmed = false;
   let mbZ: WebGLRenderbuffer | null = null;
+  let mbAccP: WebGLProgram | null = null, mbAccW = 0, mbAccH = 0, mbAccI = 0, mbAccAt = 0, mbAccLastT = -1;
+  const mbAccT: (WebGLTexture | null)[] = [null, null], mbAccF: (WebGLFramebuffer | null)[] = [null, null];
   // ?nav=1 自動の露光(2026-12-06 本人「クラドニに毛が生える直前 めっちゃ荒ぶる」= 焼けた紙の大きな切れ端が 画面いっぱいに 速く飛び、画面中が 最大の長さの残像になっていた)。
   //   カメラの自動露出のように、画面全体の動きの量(動いている所の速さの平均 × 動いている所の割合)が 多すぎる時だけ、露光を短くする。
   //   一部が大きく動く(機材を回す・銀河)程度では 掛からない。量は 1コマ遅れで 待たずに読む(止まらない)
@@ -2944,7 +2946,7 @@ export function mountMorph(root: HTMLElement) {
       // 2026-12-06 本人「定期的に荒ぶる」: 場面の移り(粒が画面いっぱいに 次の形へ飛ぶ)ごとに 残像が画面を覆っていた(1〜2・3.5〜4.5・7.5〜9・19.5〜20.5・28・34.5〜35.5・37.5〜41(機材の入れ替え)・73.5秒)。
       //   しきいを下げ(画面の高さの 6%)、短くする下限を 0.25 → 0.08 に。指で触っている間(機材を回す など)は 掛けない(自分で大きく動かした物は 大きく残す)
       const kT = mbE > MB3P.e0 && !drawing ? Math.max(0.08, (MB3P.e0 / mbE) ** 2) : 1;
-      mbAuto += (kT - mbAuto) * (kT < mbAuto ? 0.35 : 0.06);
+      mbAuto += (kT - mbAuto) * (kT < mbAuto ? (MB3P.acc ? 0.18 : 0.35) : 0.05); // ?nav=1: 縮める速さも ゆるめる(露出が ばたつかないように)
     }
     // 2) なぞる元の絵: 仕上げの前の絵を 半分に縮め、段々に ぼかす(細い筋の束ではなく、幅のある なめらかな帯にするため)
     gl!.disable(gl!.BLEND);
@@ -2984,6 +2986,37 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform4f(mbUA.g, MBP.K, MBP.kw, MBP.s0, MBP.s1);
     }
     gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+    // 4b) ?nav=1 残像の減衰(2026-12-06 本人「ブラーの減衰の概念が弱いのかも」「移り変わりで荒ぶる」): 残像は コマごとに作り直さず、前のコマまでの残像を
+    //   時間で薄めながら(半分になるまで 約 0.12秒)残し、いまの残像と 明るいほうを取る。自動露出で 濃さが急に変わっても、ぱっと消えたり出たりしない
+    let trSrc = mbT.tr;
+    if (MB3P.acc) {
+      if (!mbAccP) { mbAccP = build(FADE_VS, MBACC_FS); for (let i = 0; i < 2; i++) { mbAccT[i] = gl!.createTexture(); mbAccF[i] = gl!.createFramebuffer(); } }
+      if (mbAccW !== tw || mbAccH !== th) {
+        mbAccW = tw; mbAccH = th;
+        gl!.activeTexture(gl!.TEXTURE12); const pv = gl!.getParameter(gl!.TEXTURE_BINDING_2D);
+        for (let i = 0; i < 2; i++) {
+          gl!.bindTexture(gl!.TEXTURE_2D, mbAccT[i]); gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA8, tw, th, 0, gl!.RGBA, gl!.UNSIGNED_BYTE, null);
+          gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MIN_FILTER, gl!.LINEAR); gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MAG_FILTER, gl!.LINEAR);
+          gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_WRAP_S, gl!.CLAMP_TO_EDGE); gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_WRAP_T, gl!.CLAMP_TO_EDGE);
+          gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbAccF[i]); gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, mbAccT[i], 0);
+          gl!.clearColor(0, 0, 0, 0); gl!.clear(gl!.COLOR_BUFFER_BIT);
+        }
+        gl!.bindTexture(gl!.TEXTURE_2D, pv); gl!.activeTexture(gl!.TEXTURE2);
+      }
+      const nowA = performance.now() / 1000, dtA = Math.min(0.1, Math.max(0, nowA - mbAccAt)); mbAccAt = nowA;
+      const cutNow = t < mbAccLastT - 0.05 || t - mbAccLastT > 0.5 || dTe < dT * 0.6; mbAccLastT = t; // 場面の切れ目・時間を飛ばした時は ためた残像を捨てる
+      const dec = cutNow ? 0 : Math.exp(-dtA / MB3P.tau);
+      const src = mbAccI, dst = 1 - mbAccI; mbAccI = dst;
+      gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbAccF[dst]); gl!.viewport(0, 0, tw, th);
+      gl!.useProgram(mbAccP);
+      gl!.activeTexture(gl!.TEXTURE12); const pv2 = gl!.getParameter(gl!.TEXTURE_BINDING_2D); gl!.bindTexture(gl!.TEXTURE_2D, mbT.tr);
+      gl!.activeTexture(gl!.TEXTURE13); const pv3 = gl!.getParameter(gl!.TEXTURE_BINDING_2D); gl!.bindTexture(gl!.TEXTURE_2D, mbAccT[src]);
+      gl!.uniform1i(gl!.getUniformLocation(mbAccP!, 'uNew'), 12); gl!.uniform1i(gl!.getUniformLocation(mbAccP!, 'uOld'), 13);
+      gl!.uniform2f(gl!.getUniformLocation(mbAccP!, 'uK'), dec, envA);
+      gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+      gl!.bindTexture(gl!.TEXTURE_2D, pv3); gl!.activeTexture(gl!.TEXTURE12); gl!.bindTexture(gl!.TEXTURE_2D, pv2); gl!.activeTexture(gl!.TEXTURE2);
+      trSrc = mbAccT[dst];
+    }
     // 5) 画面へ: 黒地の回(明るいほうを取る)と 白地の回(暗いほうを取る)。地の白黒は シェーダーが 仕上げの前の絵の縁の明るさ(1画素の面)と、画素ごとに 仕上げの後の画面と比べた反転から決め、合わない回は 何も変えない色を出す
     if (!MB23) {
     gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, null); gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, mbF.scr); // 仕上げの後の画面を 縮めて写す(画素ごとの 地の白黒を決めるため)
@@ -2991,11 +3024,11 @@ export function mountMorph(root: HTMLElement) {
     }
     gl!.activeTexture(gl!.TEXTURE10); gl!.bindTexture(gl!.TEXTURE_2D, mbT.scr);
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, null); gl!.viewport(0, 0, cv.width, cv.height);
-    gl!.activeTexture(gl!.TEXTURE14); gl!.bindTexture(gl!.TEXTURE_2D, mbT.tr);
+    gl!.activeTexture(gl!.TEXTURE14); gl!.bindTexture(gl!.TEXTURE_2D, trSrc);
     gl!.activeTexture(gl!.TEXTURE2); gl!.bindTexture(gl!.TEXTURE_2D, keepTex);
     gl!.useProgram(mbPB);
     if (MB3) { // ?mb=3: 黒地 = 明るいほうを取る(光)/ 白地 = 掛け合わせる(透ける色の墨。濃さの上限 cap で 紙の白を残す)
-      gl!.uniform4f(mbUB.m, env2 * cutK * envA, 0, MB3P.gn, t);
+      gl!.uniform4f(mbUB.m, env2 * cutK * (MB3P.acc ? 1 : envA), 0, MB3P.gn, t); // ?nav=1: 自動露出の濃さは ためる時に掛けた
       gl!.uniform4f(mbUB.b, MB3P.pc, 0, MB3P.gB, MB3P.gW); gl!.uniform4f(mbUB.a, 0, MB3P.cap, MB3P.uf, MB3P.dbgc);
       gl!.enable(gl!.BLEND); gl!.blendFunc(gl!.ONE, gl!.ONE);
       gl!.blendEquation(gl!.MAX); gl!.uniform4f(mbUB.p, 0, 0, 0, MB3P.gr); gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
