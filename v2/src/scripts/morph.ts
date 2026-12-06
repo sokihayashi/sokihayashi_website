@@ -217,12 +217,13 @@ export function mountMorph(root: HTMLElement) {
   //   &mbs=2 = もう一段強い(gB・gW・cap・K・lmax を上げる)
   const MB3S = new URLSearchParams(location.search).get('mbs') === '2' ? 2 : 1;
   const MB3P = { N: 16, Dn: 0.6, Dw: 2.2, kap: 1.0, beta: 4, Cw: 0.9, ge: 1.0, ga: 1.0, reach: 0.9, gam: 1.0, pc: 0.3, f0: 0.8, K: 6, fd: 0.5, fp: 1, th: 0.04, s0: 5, s1: 18, W: 10, lmax: 0.12, gB: 1.0, gW: 0.85, cap: 0.78, uf: 0.6, gn: 0.06, gr: 1, ramp: 0.8, dbgc: 0,
-    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined, inst: 1, pre: 0, zt: 0, auto: 0, e0: 0.1, noCut: 0, scr: 0, acc: 0, tau: 0.17 };
+    thw: 0, win: [[17.5, 27.5], [56.0, 84.0]] as number[][], lines: 0, jump: undefined as number | undefined, inst: 1, pre: 0, zt: 0, auto: 0, e0: 0.1, noCut: 0, scr: 0, acc: 0, tau: 0.17, light: 0 };
   // ?nav=1: 全場面にかける(本人 2026-12-06「一部しかブラーがついてない」)。&mbscn=5 で 前の5場面だけに戻す
   if (NAV1 && new URLSearchParams(location.search).get('mbscn') !== '5') MB3P.win = [[1.3, 99.4]];
   // ?nav=1(2026-12-06 本人「3Dオブジェクトはブラーでてない。大きく動いたら大きくブラーが出るはず」): 長い線(機材・網・4次元の輪の線)も書く / 長さの上限を 画面の高さの 12% → 40% / 飛んだと見なすのは その 2.5倍から
   //   (カメラの露光と同じく、残像の長さ = 画面の上の速さ × 露光の秒。上限で切ると 速い物ほど 短く見える)。&mbx=0 で 前のまま
-  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1, zt: 1, auto: 1, e0: 0.045, noCut: 1, scr: 1, acc: 1, tau: 0.17 }); // zt: 奥行きで隠す + 揺れの抑え // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
+  if (NAV1) MBP.skip = 4; // ?nav=1(軽さ): 速さを書く粒を 3つに1つ → 4つに1つ
+  if (NAV1 && new URLSearchParams(location.search).get('mbx') !== '0') Object.assign(MB3P, { lines: 1, lmax: 0.4, jump: 6, inst: 8, pre: 1, zt: 1, auto: 1, e0: 0.045, noCut: 1, scr: 1, acc: 1, tau: 0.17, light: 1 }); // zt: 奥行きで隠す + 揺れの抑え // inst: 露光の 1/8 前と比べる(いまの速さ)。jump: その短い間に 画面の 0.3 以上 飛んだ粒は 生まれ直し と見なす
   if (MB3S === 2) Object.assign(MB3P, { gB: 1.5, gW: 1.2, cap: 0.88, K: 8, lmax: 0.16 });
   // mball=1: th = 0。濃さは いまの場所の光を引かない値(シェーダーの MBALL。色を決める年齢・縁は kap = 1 のまま引いた値 = ?mb=3 と同じ色の順)/ K = 形の明るさに対する 残像の濃さの割合(直線)/ s0・s1 = 遅い物にも出す
   //   thw = 白地だけの しきい(紙の地紋の薄い墨。0 にすると 紙全体が 薄く色づいて濁る: 20.5秒で 画面の 7割の画素が変わった)。黒地は しきい 0
@@ -241,6 +242,7 @@ export function mountMorph(root: HTMLElement) {
   const mbLast = { on: 0, dT: 0, sc: 0, ms: 0, err: 0, w: 0, h: 0, vfast: 0, vmax: 0, tcov: 0, pol: 0, pol2: 0 }; // pol2 = (?mb=2)画面全体の明るさ // vfast・vmax・tcov・pol は dbg = 3 の時だけ(読み出すので遅い): 速さの面で s1 を超える画素の割合 / 速さの最大(CSS px)/ 残像が 0.05 を超える画素の割合 / 縁の明るさ
   let mbVW = 0, mbVH = 0, mbTW = 0, mbTH = 0, mbSW = 0, mbSH = 0, mbProg: WebGLProgram | null = null, mbWarm = false, mbWarmed = false;
   let mbZ: WebGLRenderbuffer | null = null;
+  let mbPolN = 0;
   let mbAccP: WebGLProgram | null = null, mbAccW = 0, mbAccH = 0, mbAccI = 0, mbAccAt = 0, mbAccLastT = -1;
   const mbAccT: (WebGLTexture | null)[] = [null, null], mbAccF: (WebGLFramebuffer | null)[] = [null, null];
   // ?nav=1 自動の露光(2026-12-06 本人「クラドニに毛が生える直前 めっちゃ荒ぶる」= 焼けた紙の大きな切れ端が 画面いっぱいに 速く飛び、画面中が 最大の長さの残像になっていた)。
@@ -1654,7 +1656,7 @@ export function mountMorph(root: HTMLElement) {
   // ?q=auto: 1.5秒ごとに、22ms を超えたコマの割合を見る。3割を超える区間が 2回 続いたら 1段 下げる。下げても割合が ほとんど減らなければ(低電力モードの 30コマ上限 など)、元の段に戻して それ以上 触らない。上げ戻しは しない。
   // 250ms を超えて止まった所(シェーダーの準備・読み込み・裏のタブ)と、開いてから 3秒は 数えない
   const Q_CAP = [Infinity, 1.5, 1.25, 1.0];
-  const qQ = new URLSearchParams(location.search).get('q') ?? '', Q_AUTO = qQ === 'auto';
+  const qQ = new URLSearchParams(location.search).get('q') ?? '', Q_AUTO = qQ === 'auto' || (NAV1 && qQ === ''); // ?nav=1: 重い端末では 画素の細かさを自動で下げる(既定は そのまま)
   let qLv = qQ === '1' ? 1 : qQ === '2' ? 2 : qQ === '3' ? 3 : 0;
   let qLast = 0, qT0 = 0, qN = 0, qOver = 0, qBad = 0, qJust = false, qFracAt = 0, qLock = false;
   const qStep = (t: number) => {
@@ -2961,8 +2963,8 @@ export function mountMorph(root: HTMLElement) {
       gl!.activeTexture(gl!.TEXTURE10); gl!.bindTexture(gl!.TEXTURE_2D, mbT.scr);
     }
     // 3) 地の明るさ(1画素)
-    gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbF.pol); gl!.viewport(0, 0, 1, 1);
-    gl!.useProgram(mbPP); gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+    // ?nav=1(軽さ 2026-12-07): 地の明るさは ゆっくりしか変わらないので 4コマに1度(この1画素は 画面全体を読むので 重い。Mac で 約1.3ms)
+    if (!MB3P.light || mbPolN++ % 4 === 0) { gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbF.pol); gl!.viewport(0, 0, 1, 1); gl!.useProgram(mbPP); gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4); }
     gl!.activeTexture(gl!.TEXTURE15); gl!.bindTexture(gl!.TEXTURE_2D, mbT.pol);
     // 4) 残像(縮めた面)
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbF.tr); gl!.viewport(0, 0, tw, th);
@@ -3018,11 +3020,11 @@ export function mountMorph(root: HTMLElement) {
       trSrc = mbAccT[dst];
     }
     // 5) 画面へ: 黒地の回(明るいほうを取る)と 白地の回(暗いほうを取る)。地の白黒は シェーダーが 仕上げの前の絵の縁の明るさ(1画素の面)と、画素ごとに 仕上げの後の画面と比べた反転から決め、合わない回は 何も変えない色を出す
-    if (!MB23) {
+    if (!MB23 && !(MB3P.light && MB3P.scr)) {
     gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, null); gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, mbF.scr); // 仕上げの後の画面を 縮めて写す(画素ごとの 地の白黒を決めるため)
     gl!.blitFramebuffer(0, 0, cv.width, cv.height, 0, 0, tw, th, gl!.COLOR_BUFFER_BIT, gl!.LINEAR);
     }
-    gl!.activeTexture(gl!.TEXTURE10); gl!.bindTexture(gl!.TEXTURE_2D, mbT.scr);
+    gl!.activeTexture(gl!.TEXTURE10); gl!.bindTexture(gl!.TEXTURE_2D, MB3P.light && MB3P.scr ? mbT.bl : mbT.scr); // ?nav=1: なぞる元が もう 仕上げの後の画面を同じ大きさで写した物なので、それを使う(同じ写しを 2度 取らない)
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, null); gl!.viewport(0, 0, cv.width, cv.height);
     gl!.activeTexture(gl!.TEXTURE14); gl!.bindTexture(gl!.TEXTURE_2D, trSrc);
     gl!.activeTexture(gl!.TEXTURE2); gl!.bindTexture(gl!.TEXTURE_2D, keepTex);
