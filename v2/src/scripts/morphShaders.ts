@@ -4522,6 +4522,12 @@ void mbVel(O A, O P, O F, float sc, bool skip){
 #endif
 void main(){
   gI = gl_InstanceID;
+#ifdef MB4
+  // (軽さ 2026-12-07)速さの面・奥行きだけの回で 間引く粒は、何も求めずに ここで終える(前は 形の式の残りを全部通してから捨てていた。Mac で 1回あたり 約2ms)
+  if (uMq.x > 0.5 && ((uMq2.z > 1.5 && hsh(uint(gI) * 37U + 11U) * uMq2.z * (uMq.x > 1.5 ? 0.5 : 1.0) >= 1.0) || gI >= ${NU} * NVi - 4096)) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vAlt = vec4(0.0); vRib = vec2(0.0); vShape = vec2(1.0); return;
+  }
+#endif
   gIu = gI / NVi; gIv = gI - gIu * NVi;
   gJ = gIu / 2; gFr = float(gIu - gJ * 2) * 0.5 + 0.25;
   gV = (float(gIv) + 0.5) / float(NVi) - 0.5;
