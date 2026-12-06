@@ -86,9 +86,13 @@ export function mountMorph(root: HTMLElement) {
   // mball=2: 中間(明るさのしきい th だけ半分。速さのしきいは ?mb=3 のまま)。色の順・形の画素を守る作り・区間は ?mb=3 と同じ
   const MBALLQ = new URLSearchParams(location.search).get('mball') ?? (NAV1 ? '1' : null);
   const MBALL = MB3 && (MBALLQ === '1' || MBALLQ === '2') ? (MBALLQ === '1' ? 1 : 2) : 0;
-  const VS_FULL = SP3 ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB3 1\n') : MB ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB4 1\n') : VS_E3;
-  const FS_FULL = SP3 ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB3 1\n') : MB ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n') : FS_E3;
+  const VS_FULL0 = SP3 ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB3 1\n') : MB ? VS_E3.replace('precision highp int;\n', 'precision highp int;\n#define MB4 1\n') : VS_E3;
+  const FS_FULL0 = SP3 ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB3 1\n') : MB ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n') : FS_E3;
   const VS_MB = MB3 ? VS_E3.replace('precision highp int;\n', ST ? 'precision highp int;\n#define MB4 1\n#define MBST 1\n' : 'precision highp int;\n#define MB4 1\n') : '', FS_MB = MB3 ? (ST ? FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n#define MBST 1\n').replace('\nout vec4 o;', '\nlayout(location = 0) out vec4 o; layout(location = 1) out vec4 o1;') : FS_E3.replace('precision highp float;\n', 'precision highp float;\n#define MB4 1\n')) : ''; // ?mb=3: 区間の中だけ使う
+  // ?nav=1(読み込みの速さ 2026-12-07 本人「読み込みが遅すぎる」): ブラーは ほぼ全編(1.3〜99.4秒)なので、ブラー無しの「全部入り」を別に作らず、はじめから ブラー入りを 全部入りにする。
+  //   前は 全部入り → ブラー入り と 巨大なシェーダーを 2回 仕上げていた(iPhone は 待たずに聞けないので、どちらも 止まって待つ)。uMq = 0 の間は ブラー無しと同じ絵
+  const MB_ONE = MB3 && NAV1 && !ST && new URLSearchParams(location.search).get('mbone') !== '0';
+  const VS_FULL = MB_ONE ? VS_MB : VS_FULL0, FS_FULL = MB_ONE ? FS_MB : FS_FULL0;
   // 軽量化(2026-11-30): 頂点シェーダーを 2本に分ける仕組み(展開の流れ = /lab/morph-3d/ だけ)。**既定では使わない(前のとおり 1本)。?vs=split の時だけ**。
   // 既定にしていない理由: (1) 最初の場面用で描いている間、検証環境で 35画素ほどが 1/255 だけ違った(式は同じだが、コンパイラーの丸めが 1本の時と そろわない)。
   // (2) 実機で 最初の絵が どれだけ早くなるか、入れ替えの時に どれだけ止まるかを、まだ測っていない。実機で ?perf=1 と ?perf=1&vs=split の 3行目(longest)を比べてから決める。
@@ -97,7 +101,7 @@ export function mountMorph(root: HTMLElement) {
   // 全部入りが要る時(展開の 1.15秒から先、作品をひらく時)に まだなら、そこで できあがりを待つ(絵は同じ。待つ場所が 最初の絵の前から後へ移るだけ)。
   const vsQs = new URLSearchParams(location.search);
   const VS_SPLIT = root.dataset.set === '3d' && !(parseInt(vsQs.get('only') ?? '', 10) >= 0) && vsQs.get('flow') !== 'parts' && (vsQs.get('vs') === 'split' || vsQs.get('vs') === 'hold');
-  const progFirst = VS_SPLIT ? build(glslFirst(VS_FULL, TYPE_FORM ? ['VS_FIRST', 'TY_FORM'] : ['VS_FIRST']), FS_FULL) : null;
+  const progFirst = VS_SPLIT ? build(glslFirst(VS_FULL0, TYPE_FORM ? ['VS_FIRST', 'TY_FORM'] : ['VS_FIRST']), FS_FULL0) : null;
   const prog0 = progFirst ?? build(VS_FULL, FS_FULL);
   const fade = build(FADE_VS, FADE_FS);
   const floor = build(FADE_VS, FLOOR_FS);
@@ -331,11 +335,12 @@ export function mountMorph(root: HTMLElement) {
   const mb3Sh: WebGLShader[] = [];
   // 固まらないように(2026-12-06): できあがりを 止まらずに聞ける端末では、できるまで 入れない(その間は ブラーなし)。聞けない端末では 作りはじめて 90コマ待つ
   const mbPar = MB3 ? gl.getExtension('KHR_parallel_shader_compile') : null;
-  const mb3Ready = () => !!mb3Prog && (mbPar ? !!gl.getProgramParameter(mb3Prog, mbPar.COMPLETION_STATUS_KHR) : mb3Age >= 480); // iPhone(Safari)は聞けない。大きなシェーダーの仕上がりを待って止まらないよう、約8秒 待つ
+  const mb3Ready = () => !!mb3Prog && (MB_ONE || mbPar ? !!gl.getProgramParameter(mb3Prog, mbPar.COMPLETION_STATUS_KHR) : mb3Age >= 480); // iPhone(Safari)は聞けない。大きなシェーダーの仕上がりを待って止まらないよう、約8秒 待つ
   const mb3Use = (on: boolean) => {
     if (!MB3 || !mbOk || vsFirstOn) return;
     if (mb3Prog) mb3Age++;
     if (on && !mb3In && mb3Ok === 0 && !mb3Ready() && !(MB3P.pre && mbWarm)) on = false;
+    if (!mb3Prog && MB_ONE) { mb3Prog = prog; mb3Ok = gl.getProgramParameter(prog, gl.LINK_STATUS) ? 1 : -1; } // ?nav=1: 全部入りが もう ブラー入り
     if (!mb3Prog && (on || ++mb3Fr >= 3)) {
       const p = gl.createProgram()!;
       for (const [type, src] of [[gl.VERTEX_SHADER, VS_MB], [gl.FRAGMENT_SHADER, FS_MB]] as const) { const sh = gl.createShader(type)!; gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh); mb3Sh.push(sh); }
@@ -3089,7 +3094,7 @@ export function mountMorph(root: HTMLElement) {
         mbAccW = tw; mbAccH = th;
         gl!.activeTexture(gl!.TEXTURE12); const pv = gl!.getParameter(gl!.TEXTURE_BINDING_2D);
         for (let i = 0; i < 2; i++) {
-          gl!.bindTexture(gl!.TEXTURE_2D, mbAccT[i]); gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA8, tw, th, 0, gl!.RGBA, gl!.UNSIGNED_BYTE, null);
+          gl!.bindTexture(gl!.TEXTURE_2D, mbAccT[i]); gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA16F, tw, th, 0, gl!.RGBA, gl!.HALF_FLOAT, null); // 8bit だと 薄れていく尾で 色の数(r/a)が 段になって 色が変わって見えた
           gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MIN_FILTER, gl!.LINEAR); gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MAG_FILTER, gl!.LINEAR);
           gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_WRAP_S, gl!.CLAMP_TO_EDGE); gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_WRAP_T, gl!.CLAMP_TO_EDGE);
           gl!.bindFramebuffer(gl!.FRAMEBUFFER, mbAccF[i]); gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, mbAccT[i], 0);

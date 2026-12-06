@@ -6625,7 +6625,13 @@ uniform sampler2D uNew, uOld;
 uniform vec2 uK; // x = 前の残像に掛ける 減衰 / y = いまの残像の濃さ
 in vec2 vUv;
 out vec4 o;
-void main(){ o = max(texture(uOld, vUv) * uK.x, texture(uNew, vUv) * uK.y); }`;
+// (2026-12-07 本人「色が変わった」「異なる形のブラー」)残像は (色の数, 年齢, 縁) に 濃さ a を掛けて 入っている。前は 4つを別々に 明るいほうを取っていたので、
+//   ある画素で 色の数は 前の残像・濃さは いまの残像 のように 混ざり、色と形が 崩れていた。いまは 濃いほうの残像を 丸ごと取る(境は なめらかに)
+void main(){
+  vec4 a = texture(uOld, vUv) * uK.x, b = texture(uNew, vUv) * uK.y;
+  float w = smoothstep(-0.01, 0.01, b.a - a.a);
+  o = mix(a, b, w);
+}`;
 export const MB5A_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uBl;
