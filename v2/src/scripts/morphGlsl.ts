@@ -3,15 +3,15 @@
 // 最初の数秒に要るのは 帯(0)と 展開のはじめ(線)だけなので、その分だけのシェーダーで まず絵を出し、全部入りは その裏で準備する。
 // 作り方: (0) コメントを抜く → (1) #ifdef / #ifndef / #else / #endif を、印(VS_FIRST など)が defs に「ある」かどうかで先に解く → (2) main から呼ばれない関数を取り除く。
 // 残る関数の中身(式)は、全部入りと 1文字も変えない。
-export function glslFirst(src: string, defs: string[]): string {
+export function glslFirst(src: string, defs: string[] | null): string {
   // (0) コメントを抜く(コメントの中の { } ; で、下の切り分けが狂わないように)
   const plain = src.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((l) => l.replace(/\/\/.*$/, ''));
   // (1) 条件つきの行を解く(この頂点シェーダーの条件は #ifdef 名 / #ifndef 名 / #else / #endif だけ)
   const out: string[] = [];
   const st: boolean[] = []; // いま入っている条件の、それぞれが 生きているか
   for (const line of plain) {
-    const m = /^\s*#\s*(ifdef|ifndef|else|endif)\b\s*(\w*)/.exec(line);
-    if (!m) { if (st.every((v) => v) && line.trim()) out.push(line); continue; }
+    const m = defs ? /^\s*#\s*(ifdef|ifndef|else|endif)\b\s*(\w*)/.exec(line) : null; // defs = null: 条件の行は 解かずに そのまま残す(関数を除くだけ)
+    if (!m || !defs) { if (!defs) { if (line.trim()) out.push(line); continue; } if (st.every((v) => v) && line.trim()) out.push(line); continue; }
     if (m[1] === 'ifdef') st.push(defs.includes(m[2]));
     else if (m[1] === 'ifndef') st.push(!defs.includes(m[2]));
     else if (m[1] === 'else') st[st.length - 1] = !st[st.length - 1];
@@ -56,4 +56,17 @@ export function glslFirst(src: string, defs: string[]): string {
     at = f.b;
   }
   return res + code.slice(at);
+}
+
+// 開発の流れ(既定のトップ)用の小さい版(軽量化 2026-12-07): 既定で使う表現は 帯(0)と 展開(48)だけ。
+// stateOf の中の 他の番号(1〜47)への分かれ道を外し、どこからも呼ばれなくなった関数を取り除く。残る式は 全部入りと 1文字も変えない。
+// 他の番号が要る時(作品を開いた時など)は、JS が 全部入りへ切り替える
+export function glslDev(src: string): string {
+  const head = 'O stateOf(int id){';
+  const i = src.indexOf(head);
+  if (i < 0 || src.indexOf(head, i + 1) >= 0) return src;
+  let d = 0, j = i + head.length - 1;
+  for (; j < src.length; j++) { if (src[j] === '{') d++; else if (src[j] === '}' && --d === 0) break; }
+  const body = '{\n  if (id == 0) return sBand();\n  return sDev();\n}';
+  return glslFirst(src.slice(0, i) + 'O stateOf(int id)' + body + src.slice(j + 1), null);
 }

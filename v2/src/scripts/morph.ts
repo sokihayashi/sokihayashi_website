@@ -18,7 +18,7 @@
 // 確認用: window.__morph = { phase(v), auto(on), draw(pts), state }
 
 import { makeSfx } from './sfx';
-import { glslFirst } from './morphGlsl';
+import { glslFirst, glslDev } from './morphGlsl';
 import type { Poster, PosterLayer } from './typeKit';
 import type { TypeForm } from './typeForm';
 
@@ -102,7 +102,11 @@ export function mountMorph(root: HTMLElement) {
   // 全部入りが要る時(展開の 1.15秒から先、作品をひらく時)に まだなら、そこで できあがりを待つ(絵は同じ。待つ場所が 最初の絵の前から後へ移るだけ)。
   const vsQs = new URLSearchParams(location.search);
   const VS_SPLIT = root.dataset.set === '3d' && !(parseInt(vsQs.get('only') ?? '', 10) >= 0) && vsQs.get('flow') !== 'parts' && (vsQs.get('vs') === 'split' || vsQs.get('vs') === 'hold');
-  const progFirst = VS_SPLIT ? build(glslFirst(VS_FULL0, TYPE_FORM ? ['VS_FIRST', 'TY_FORM'] : ['VS_FIRST']), FS_FULL0) : null;
+  // (軽量化 2026-12-07)既定のトップ: 使う表現は 帯(0)と 展開(48)だけなので、ほかの表現(1〜47)を外した版で ずっと描く(glslDev。式は同じ)。
+  //   シェーダーが小さくなり、初めての準備が速く、描く時の負担も軽くなる見込み。作品を開くなど ほかの表現が要る時だけ、全部入りへ切り替える。&devp=0 で前のまま
+  const VS_DEVM = !VS_SPLIT && root.dataset.set === '3d' && !(parseInt(vsQs.get('only') ?? '', 10) >= 0) && vsQs.get('flow') !== 'parts' && vsQs.get('vs') !== 'full' && vsQs.get('devp') !== '0' && !MB_ONE && !ST;
+  const progFirst = VS_SPLIT ? build(glslFirst(VS_FULL0, TYPE_FORM ? ['VS_FIRST', 'TY_FORM'] : ['VS_FIRST']), FS_FULL0) : VS_DEVM ? build(glslDev(VS_FULL0), FS_FULL0) : null;
+  const VS_MB_USE = VS_DEVM && MB3 ? glslDev(VS_MB) : VS_MB; // ブラー入りも 同じく小さい版(ほかの表現が要る時は ブラーを切る)
   const prog0 = progFirst ?? build(VS_FULL, FS_FULL);
   const fade = build(FADE_VS, FADE_FS);
   const floor = build(FADE_VS, FLOOR_FS);
@@ -310,6 +314,7 @@ export function mountMorph(root: HTMLElement) {
   const VS_HOLD = vsQs.get('vs') === 'hold';
   // tick から毎コマ呼ぶ。need = いますぐ 全部入りが要る(最初の場面用では描けない絵)
   const vsStep = (need: boolean) => {
+    if (VS_DEVM && !need) return; // 小さい版で描ける間は、全部入りを作らない
     if (!vsNext) {
       if (!need && vsDrawn < 2) return; // 最初の絵を 2コマ描いてから、全部入りを作りはじめる
       const p = gl.createProgram()!;
@@ -326,6 +331,7 @@ export function mountMorph(root: HTMLElement) {
       console.error('morph link', gl.getProgramInfoLog(vsNext));
       return;
     }
+    if (mb3In) { mb3Base = vsNext; return; } // ブラー入りで描いている時は、ブラーを切った時に 全部入りへ戻す
     prog = vsNext;
     gl.useProgram(prog);
     for (const h of uhAll) { h.l = gl.getUniformLocation(prog, h.n); uhPlay(h); }
@@ -338,13 +344,14 @@ export function mountMorph(root: HTMLElement) {
   const mbPar = MB3 ? gl.getExtension('KHR_parallel_shader_compile') : null;
   const mb3Ready = () => !!mb3Prog && (MB_ONE || (mbPar ? !!gl.getProgramParameter(mb3Prog, mbPar.COMPLETION_STATUS_KHR) : performance.now() - mb3T0 > 7000)); // iPhone(Safari)は聞けない: 作りはじめて 7秒 待つ(前は 480コマ。iPhone の 15コマ/秒 では 30秒 かかっていた) // iPhone(Safari)は聞けない。大きなシェーダーの仕上がりを待って止まらないよう、約8秒 待つ
   const mb3Use = (on: boolean) => {
-    if (!MB3 || !mbOk || vsFirstOn) return;
+    if (!MB3 || !mbOk || (vsFirstOn && !VS_DEVM)) return;
+    if (VS_DEVM && !devIdsNow()) on = false; // 小さい版のブラー入りは 帯と展開しか描けない
     if (mb3Prog) mb3Age++;
     if (on && !mb3In && mb3Ok === 0 && !mb3Ready() && !(MB3P.pre && mbWarm)) on = false;
     if (!mb3Prog && MB_ONE) { mb3Prog = prog; mb3Ok = gl.getProgramParameter(prog, gl.LINK_STATUS) ? 1 : -1; } // ?nav=1: 全部入りが もう ブラー入り
     if (!mb3Prog && (on || ++mb3Fr >= 3)) {
       const p = gl.createProgram()!;
-      for (const [type, src] of [[gl.VERTEX_SHADER, VS_MB], [gl.FRAGMENT_SHADER, FS_MB]] as const) { const sh = gl.createShader(type)!; gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh); mb3Sh.push(sh); }
+      for (const [type, src] of [[gl.VERTEX_SHADER, VS_MB_USE], [gl.FRAGMENT_SHADER, FS_MB]] as const) { const sh = gl.createShader(type)!; gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(p, sh); mb3Sh.push(sh); }
       gl.linkProgram(p);
       mb3Prog = p; mb3T0 = performance.now();
     }
@@ -2040,6 +2047,7 @@ export function mountMorph(root: HTMLElement) {
   let frameW = 0; // 曲の中で、プロフィールの額になっている強さ
   let lastSec = '';
   let sFrom = 0;
+  const devIdsNow = () => { const op = openX > 0.001 || ovX > 0.001, vf = op ? -1 : sFrom, vt = op ? -1 : sTo; return (vf === 0 || vf === 48) && (vt === 0 || vt === 48); };
   let sTo = 0;
   // パート: 2D(描く)→ 3D(帯が増えて奥行きになる)→ 4D(作品の軸を足して、4次元で回す)。立体の版だけ。それ以外の版は、ずっと 2D のまま(奥行きは今までどおり)。
   const PART: Record<string, number> = three ? { intro: 0, A2D: 0, B2D: 0, drop2D: 0, up: 1, chorus: 1, B3: 1, drop3: 1, D4: 2 } : {};
@@ -3599,7 +3607,7 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform1f(u.to, opOn ? 27 : ovOn ? 28 : sTo);
     if (vsFirstOn) { // 軽量化: 最初の場面用の頂点シェーダーで描ける絵か(帯 0 と、展開 48 の 1.15秒まで)。描けなければ、ここで 全部入りへ入れ替える
       const vf = opOn ? openFrom : ovOn ? ovFrom : sFrom, vt = opOn ? 27 : ovOn ? 28 : sTo;
-      vsStep((vf !== 0 && vf !== 48) || (vt !== 0 && vt !== 48) || ((vf === 48 || vt === 48) && devLoop(devT)[0] >= 1.15) || vsQs.get('vs') === 'full');
+      vsStep((vf !== 0 && vf !== 48) || (vt !== 0 && vt !== 48) || (!VS_DEVM && (vf === 48 || vt === 48) && devLoop(devT)[0] >= 1.15) || vsQs.get('vs') === 'full');
     }
     gl!.uniform1f(u.sty, ovOn ? 1 : styAt(Math.max(0, Math.floor(phase))));
     gl!.uniform1f(u.sw, swAt);
