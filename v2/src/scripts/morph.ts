@@ -1485,7 +1485,19 @@ export function mountMorph(root: HTMLElement) {
   const drawDep = gl.createRenderbuffer();
   const keepFbo = gl.createFramebuffer();
   const keepTex = gl.createTexture();
+  // (軽さ 2026-12-07)にじみ消し(MSAA)が無い時は、粒を 残像用の絵(keepTex)へ じかに描き、毎コマの 画面いっぱいの写し(blit)を省く。
+  //   前のコマを薄く敷く時(trail)だけは、同じ絵を読みながら書けないので、これまでどおり 別の面に描いて写す。&direct=0 で前のまま
+  let tgtSamples = -1, drawDirect = false;
+  const DIRECT_OK = new URLSearchParams(location.search).get('direct') !== '0';
+  const setDirect = (on: boolean) => {
+    if (on === drawDirect) return;
+    drawDirect = on;
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, drawFbo);
+    if (on) gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, keepTex, 0);
+    else gl!.framebufferRenderbuffer(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.RENDERBUFFER, drawCol);
+  };
   function targets(w: number, h: number, samples: number) {
+    tgtSamples = samples; drawDirect = false;
     gl!.bindRenderbuffer(gl!.RENDERBUFFER, drawCol);
     gl!.renderbufferStorageMultisample(gl!.RENDERBUFFER, samples, gl!.RGBA8, w, h);
     gl!.bindRenderbuffer(gl!.RENDERBUFFER, drawDep);
@@ -4212,12 +4224,14 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform1f(u.pass, 0);
 
     // 1) 前のコマを薄くして敷く(粒子のときだけ残る)
+    const lpN = lpSec && lpP > 0 ? Math.min(1, lpP / 0.08) : 0; // 送り始めたら、版・反転・残像を外して、そのままの絵へ(混ぜると灰色の濁りになるので、ほぼ一瞬で切り替える)
+    const keep = trail * Math.pow(0.9, dt * 60) * (1 - lpN);
+    setDirect(DIRECT_OK && tgtSamples === 0 && keep <= 0.01);
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, drawFbo);
     gl!.viewport(0, 0, cv.width, cv.height);
     gl!.disable(gl!.DEPTH_TEST);
     gl!.disable(gl!.BLEND);
-    const lpN = lpSec && lpP > 0 ? Math.min(1, lpP / 0.08) : 0; // 送り始めたら、版・反転・残像を外して、そのままの絵へ(混ぜると灰色の濁りになるので、ほぼ一瞬で切り替える)
-    const keep = trail * Math.pow(0.9, dt * 60) * (1 - lpN);
+    if (drawDirect) { gl!.activeTexture(gl!.TEXTURE2); gl!.bindTexture(gl!.TEXTURE_2D, null); } // 描いている絵を 同時に読める所に置かない
     if (keep > 0.01) {
       gl!.useProgram(fade);
       gl!.uniform1f(uKeep, keep);
@@ -4308,10 +4322,14 @@ export function mountMorph(root: HTMLElement) {
       if (vsFirstOn) vsDrawn++;
       if (IMG_LATER && !imgLaterOn && ++imgDrawn >= 2 && (imgFirstLeft <= 0 || imgDrawn > 240)) imgLaterGo(); // 軽量化: 後回しにした画像を、ここから取りに行く(はじめの 10枚が届かなくても、240コマ後には始める)
     }
-    // 3) 残像用に取っておき、画面へ写す
+    // 奥行きは このコマの中でしか使わない: 書き出さなくてよいと伝える(タイル式の GPU で 画面ぶんの書き出しが省ける)
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, drawFbo); gl!.invalidateFramebuffer(gl!.FRAMEBUFFER, [gl!.DEPTH_ATTACHMENT]);
+    // 3) 残像用に取っておき、画面へ写す(じかに描いた時は もう 残像用の絵に入っている)
+    if (!drawDirect) {
     gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, drawFbo);
     gl!.bindFramebuffer(gl!.DRAW_FRAMEBUFFER, keepFbo);
     gl!.blitFramebuffer(0, 0, cv.width, cv.height, 0, 0, cv.width, cv.height, gl!.COLOR_BUFFER_BIT, gl!.NEAREST);
+    }
     // 4) 画面へ: アナログの表現では紙と粒子の質感、デジタルの表現では走査線と色の割れ。
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, null);
     gl!.viewport(0, 0, cv.width, cv.height);
