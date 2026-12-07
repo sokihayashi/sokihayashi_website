@@ -1496,6 +1496,7 @@ export function mountMorph(root: HTMLElement) {
   //   前のコマを薄く敷く時(trail)だけは、同じ絵を読みながら書けないので、これまでどおり 別の面に描いて写す。&direct=0 で前のまま
   let tgtSamples = -1, drawDirect = false;
   const DIRECT_OK = new URLSearchParams(location.search).get('direct') !== '0';
+  const INV_OK = new URLSearchParams(location.search).get('inv') !== '0';
   const setDirect = (on: boolean) => {
     if (on === drawDirect) return;
     drawDirect = on;
@@ -4331,7 +4332,7 @@ export function mountMorph(root: HTMLElement) {
       if (IMG_LATER && !imgLaterOn && ++imgDrawn >= 2 && (imgFirstLeft <= 0 || imgDrawn > 240)) imgLaterGo(); // 軽量化: 後回しにした画像を、ここから取りに行く(はじめの 10枚が届かなくても、240コマ後には始める)
     }
     // 奥行きは このコマの中でしか使わない: 書き出さなくてよいと伝える(タイル式の GPU で 画面ぶんの書き出しが省ける)
-    gl!.bindFramebuffer(gl!.FRAMEBUFFER, drawFbo); gl!.invalidateFramebuffer(gl!.FRAMEBUFFER, [gl!.DEPTH_ATTACHMENT]);
+    if (INV_OK) { gl!.bindFramebuffer(gl!.FRAMEBUFFER, drawFbo); gl!.invalidateFramebuffer(gl!.FRAMEBUFFER, [gl!.DEPTH_ATTACHMENT]); } // &inv=0 で外す(Safari の Metal で invalidate が画面のちらつきを起こした報告がある: WebKit bug 280799。2024年に修正)
     // 3) 残像用に取っておき、画面へ写す(じかに描いた時は もう 残像用の絵に入っている)
     if (!drawDirect) {
     gl!.bindFramebuffer(gl!.READ_FRAMEBUFFER, drawFbo);
