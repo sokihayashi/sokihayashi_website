@@ -26,3 +26,7 @@ glTF(1k)から、形だけを取り出して作品用の .bin に直した(面�
 | genelec.bin | Genelec 8340A RAW | holofichesystems | — |
 | panton.bin | Panton Chair | Geof (gbb2116) | — |
 | eames.bin | Vitra Eames Plastic Chair | furnny | — |
+
+## 2026-12-08 試し(?gear=lp)
+
+vvc.clean / vvc.lp1 / vvc.lp2 .edges.bin: Poly Haven「Vintage Video Camera」(CC0)の glTF を Blender で読み、重なった点をまとめ、ほぼ平らな辺を消して角度 30度以上の稜線だけにしたもの(clean)と、面を減らしたローポリの全ての辺(lp1 約5千本、lp2 約1.3千本)。いまのビデオカメラ(vintagevideocamera.s.bin)と同じ向き・大きさに合わせてある。

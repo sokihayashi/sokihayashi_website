@@ -498,11 +498,15 @@ export function mountMorph(root: HTMLElement) {
   const qsObj = new URLSearchParams(location.search);
   const devLazy = three && !(parseInt(qsObj.get('only') ?? '', 10) >= 0) && qsObj.get('flow') !== 'parts'; // = devOn(後で決まる)と同じ条件
   const objAsked = new Set<number>();
+  // 2026-12-08 試し ?gear=lp(本人「ワイヤーフレームやローポリと行き来する表現」): ビデオカメラ1台だけを、整えた稜線 → ローポリ(約5千本) → さらに粗く(約1.3千本) → ローポリ と張り替えて行き来させる。
+  // 線は Blender で元の形(Poly Haven、CC0)から作り直したもの(vvc.*.edges.bin)。体の点(.s.bin)は いまのビデオカメラと同じ
+  const GEAR_LP = qsObj.get('gear') === 'lp';
+  const LP_VAR = ['clean', 'lp1', 'lp2', 'lp1'];
   const devObjLoad = (idx: number) => {
     if (!devLazy || objAsked.has(idx) || dead) return;
     objAsked.add(idx);
-    const name = OBJ_NAMES[idx];
-    Promise.all([fetch(`${objBase}${name}.s.bin`).then((r) => r.arrayBuffer()), getEdgesBuf(name)]).then(([b, eb]) => {
+    const name = idx >= 100 ? 'vintagevideocamera' : OBJ_NAMES[idx];
+    Promise.all([fetch(`${objBase}${name}.s.bin`).then((r) => r.arrayBuffer()), idx >= 100 ? fetch(`${objBase}vvc.${LP_VAR[idx - 100]}.edges.bin`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null) : getEdgesBuf(name)]).then(([b, eb]) => {
       if (dead) return;
       return procAsync(b, eb, idx).then((sb) => {
         if (dead) return;
@@ -525,8 +529,9 @@ export function mountMorph(root: HTMLElement) {
     if (!objReady) { applySubject(sb); objReady = true; } else if (subs.length > 1) applySubject(subs[objI], subs[(objI + 1) % subs.length]);
     });
   }).catch(() => {})); // 届かなかった立体は、使わないだけ
-  if (devLazy) setTimeout(() => devObjLoad(6), 1500); // 最初の絵が出てから、1つ目(カメラ α7 IV)を読む
-  if (devLazy) { setTimeout(() => devObjLoad(0), 9000); setTimeout(() => devObjLoad(1), 16000); } // 機材の場面で次々に移すため、2つ目・3つ目も(ずらして)読む
+  if (devLazy && GEAR_LP) { setTimeout(() => devObjLoad(100), 1500); setTimeout(() => { devObjLoad(101); devObjLoad(102); devObjLoad(103); }, 9000); }
+  else if (devLazy) setTimeout(() => devObjLoad(6), 1500); // 最初の絵が出てから、1つ目(カメラ α7 IV)を読む
+  if (devLazy && !GEAR_LP) { setTimeout(() => devObjLoad(0), 9000); setTimeout(() => devObjLoad(1), 16000); } // 機材の場面で次々に移すため、2つ目・3つ目も(ずらして)読む
   // 筆文字「林」の点(Magnific で生成した書を、塗りの点 4.4万と輪郭の点 4096 にしたもの。0.19MB)。届くまでは、前の網(線どうしを結ぶ)
   const glyphTex = gl.createTexture(), uGlyphN = U('uGlyphN');
   let glyphN = [1, 1, 0.5655, 0];
@@ -2287,7 +2292,7 @@ export function mountMorph(root: HTMLElement) {
   let cutPh = 0, cutW = 1.2, cutA = 0, cutB = 0, cutBT = 0, cutC = 0, ringPost = 0;
   const LAB4 = new URLSearchParams(location.search).get('lab4') === '1'; // 確認用: 4次元を 2026-11-28 の迷路で見る
   const HINT = new URLSearchParams(location.search).get('hint') === '1'; // 試し: 1周の終わりだけ、送りの帯に墨の上向きの印を書く
-  const DEV_OBJ_ORDER = [6, 0, 1, 3, 4, 5, 7, 8, 9, 10, 11, 12]; // α7 IV から、並びの順に。MacBook(2)は外した(本人 2026-11-28「3Dオブジェクトの PC よくわからないかもね」)
+  const DEV_OBJ_ORDER = GEAR_LP ? [100, 101, 102, 103] : [6, 0, 1, 3, 4, 5, 7, 8, 9, 10, 11, 12]; // α7 IV から、並びの順に。MacBook(2)は外した(本人 2026-11-28「3Dオブジェクトの PC よくわからないかもね」)
   // 機材の場面(34.5〜39.6秒): 届いている立体を、並びの順に次々と移す(A の稜線 → B の稜線)。
   // なぞる = 回す(惰性) / タップ = 次へ / 長押し = 分解図。触っている間は、展開の時計を止める(遊べるように)
   let carA: Subj | null = null, carB: Subj | null = null, carM = 0, carMorph = false, carLast = 0, carSwapAt = -9, carQ = 0, carLastD = -99, objDrawD = -99; // …D: 展開の時刻で(2026-12-07 本人「機材が二周しちゃってない」= 重い端末では 展開の時刻が ゆっくり進むのに、入れ替えの間を 実時間で数えていたので、1周の機材の間に 何台も 替わっていた)
@@ -4170,7 +4175,7 @@ export function mountMorph(root: HTMLElement) {
             devObjN = DEV_OBJ_ORDER.indexOf(carA.idx) + 1; // 次の周は、続きの機材から
             if (carQ) { carQ = 0; carGo(); }
           }
-        } else if (!drawing && dtl >= 36.4 && dtl < 39.0 && dtl - objDrawD > 2.6 && dtl - carLastD > 1.6) carGo();
+        } else if (!drawing && dtl >= 36.4 && dtl < (GEAR_LP ? 39.1 : 39.0) && dtl - objDrawD > (GEAR_LP ? 0.7 : 2.6) && dtl - carLastD > (GEAR_LP ? 0.35 : 1.6)) carGo(); // ?gear=lp: 1台の中で 細かい ↔ 粗い を何度も行き来させる
         if (lastDevT < 36.0 && dtl >= 36.0) { objDrawT = now; carLast = now; objDrawD = dtl; carLastD = dtl; } // 切った瞬間から、稜線を引きはじめる
         const inCar = dtl >= 34.5 && dtl < 39.6;
         const turning = inCar && drawing && strayed >= 8, pressing = inCar && drawing && strayed < 8 && now - downT > 0.35;
