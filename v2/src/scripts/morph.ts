@@ -18,14 +18,14 @@
 // 確認用: window.__morph = { phase(v), auto(on), draw(pts), state }
 
 import { makeSfx } from './sfx';
-import { glslFirst, glslDev } from './morphGlsl';
+import { glslFirst, glslDev, glslSpState, glslSpDraw } from './morphGlsl';
 import type { Poster, PosterLayer } from './typeKit';
 import type { TypeForm } from './typeForm';
 
 import { procObj, OBJ_K, type Subj } from './objProc';
 import {
   M, SEG, NV, NU, TILES, HOLD, RAMP, SPREAD, STATE_LEN, ACOLS, AROWS, CELL, NAMES,
-  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS, BKT_FS, SP_VS, SP_FS, SP3_FS, MB4P_FS, MB4A_FS, MB4B_FS, MB5P_FS, MB5A_FS, MB5B_FS, MB6A_FS, MB6B_FS, MBR_FS, MBACC_FS, MBV_VS, MBV_FS,
+  VS, FS, FLOOR_FS, FADE_VS, FADE_FS, POST_FS, MAXR_FS, MAXD_FS, KP_FS, K3_FS, K3P_FS, K4_FS, TYPE_FS, TYPE3_FS, TYPEP_FS, BKD_FS, BKI_FS, BK_FS, BKC_FS, BKT_FS, SP_VS, SP_FS, SP3_FS, MB4P_FS, MB4A_FS, MB4B_FS, MB5P_FS, MB5A_FS, MB5B_FS, MB6A_FS, MB6B_FS, MBR_FS, MBACC_FS, MBV_VS, MBV_FS, ST_FS,
 } from './morphShaders';
 
 export function mountMorph(root: HTMLElement) {
@@ -2874,6 +2874,70 @@ export function mountMorph(root: HTMLElement) {
     gl!.useProgram(post);
     sp3Last.on = env; sp3Last.dT = dT; sp3Last.w = w; sp3Last.h = h; sp3Last.ms = performance.now() - t0;
   };
+  // ---- ?sp(粒ごとに 1回だけ式を通す。2026-12-07)----
+  // 監査(Opus・Fable)で: 粒の形の式を 四隅で 4回 通していた。既定の展開では 角は 一次で効くので、1粒 = 1点 で 中心・角の向き 2本・色・形 を表に書き、
+  // 描く回は それを読んで 角を組み立てる(Metal では transform feedback が 60ms/コマ と遅いので、浮動小数の表に書く)。&sp=1 で入れる(確かめ中)。__morph.sp で切り替え
+  const SP_Q = new URLSearchParams(location.search).get('sp');
+  const SP_NG = TILES - 4096, SP_H = Math.ceil(SP_NG / 1024);
+  let spOnFlag = SP_Q === '1' && VS_DEVM;
+  const spWant = () => spOnFlag;
+  let spSt: WebGLProgram | null = null, spDr: WebGLProgram | null = null, spFb: WebGLFramebuffer | null = null, spTx: WebGLTexture[] = [], spBad = false;
+  const spLocS: (WebGLUniformLocation | null | undefined)[] = [], spLocD: (WebGLUniformLocation | null | undefined)[] = [];
+  let spUH = -1, spSamp: (WebGLUniformLocation | null)[] = [];
+  const spPrep = (): boolean => {
+    if (spBad) return false;
+    if (spSt) return true;
+    const ss = glslSpState(VS_FULL0), ds = glslSpDraw(VS_FULL0, SP_NG);
+    if (!ss || !ds) { spBad = true; return false; }
+    spSt = build(ss, ST_FS); spDr = build(ds, FS_FULL0);
+    if (!spSt || !spDr) { console.error('sp: build failed'); spBad = true; return false; }
+    gl.activeTexture(gl.TEXTURE28);
+    for (let i = 0; i < 4; i++) {
+      const t = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, i < 3 ? gl.RGBA32F : gl.RGBA32UI, 1024, SP_H);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      spTx.push(t);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE2);
+    spFb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, spFb);
+    spTx.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, drawFbo);
+    if (!ok) { console.error('sp: fbo incomplete'); spBad = true; return false; }
+    spSamp = ['uSt0', 'uSt1', 'uSt2', 'uSt3'].map((n) => gl.getUniformLocation(spDr!, n));
+    gl.useProgram(spDr); spSamp.forEach((l, i) => o1i(l, 28 + i)); gl.useProgram(prog);
+    return true;
+  };
+  // いまのプログラム(prog)に入れた値を、そのまま 別のプログラムへ入れ直す(札が 値を覚えている)
+  const spReplay = (p: WebGLProgram, locs: (WebGLUniformLocation | null | undefined)[]) => {
+    for (let i = 0; i < uhAll.length; i++) {
+      const h = uhAll[i]; if (h.k === 0) continue;
+      let l = locs[i]; if (l === undefined) { l = gl.getUniformLocation(p, h.n); locs[i] = l; }
+      if (!l) continue;
+      const keep = h.l; h.l = l; uhPlay(h); h.l = keep;
+    }
+  };
+  const spState = () => {
+    gl.useProgram(spSt); spReplay(spSt!, spLocS);
+    if (spUH < 0) spUH = 0; o1f(gl.getUniformLocation(spSt!, 'uStH'), SP_H);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, spFb); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3]);
+    gl.viewport(0, 0, 1024, SP_H);
+    const dt0 = gl.isEnabled(gl.DEPTH_TEST), bl0 = gl.isEnabled(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.disableVertexAttribArray(0); gl.vertexAttrib2f(0, 0, 0);
+    gl.drawArrays(gl.POINTS, 0, SP_NG);
+    gl.enableVertexAttribArray(0);
+    if (dt0) gl.enable(gl.DEPTH_TEST); if (bl0) gl.enable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, drawFbo); gl.viewport(0, 0, cv.width, cv.height);
+    gl.useProgram(prog);
+  };
+  const spDrawP = () => {
+    gl.useProgram(spDr); spReplay(spDr!, spLocD);
+    for (let i = 0; i < 4; i++) { gl.activeTexture(gl.TEXTURE28 + i); gl.bindTexture(gl.TEXTURE_2D, spTx[i]); }
+    gl.activeTexture(gl.TEXTURE2);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, TILES);
+    gl.useProgram(prog);
+  };
   // ---- ?st=1 ----
   // (試作 2026-12-07)ふつうの描画の後に、同じプログラムを「1角 = 1画素」の点として もう1度だけ通し、粒の角ごとの 画面の位置を 表(浮動小数の絵)に書き残す。
   // 速さの面は いまと 前のコマの表の差から描く(粒の形の式を 2〜3回 通していたのを 1回に。奥行きだけの回も 表から描く)。
@@ -4321,10 +4385,14 @@ export function mountMorph(root: HTMLElement) {
     }
     // 2) 面を描く
     gl!.uniform4f(uFrmN, lpSec ? lpNs : 0, TILES - 4096, lpSec && lpP > 0 ? lpP : 0, lpOff);
+    // (?sp。2026-12-07)粒ごとの式を 1回だけ通す: 既定の展開(48)の 1.2秒から先だけ。描く回は 表を読んで 角を組み立てる(絵は同じ)
+    const spNow = K > 0 && spWant() && !(lpSec && lpP > 0) && !mb3In && !e3On && !shadowOn && sFrom === 48 && sTo === 48 && devOn && devLoop(devT)[0] >= 1.25 && prog === progFirst && spPrep();
+    if (spNow) spState();
     if (K > 0) {
       gl!.enable(gl!.DEPTH_TEST);
       gl!.enable(gl!.BLEND);
       if (e3On && !e3Hide) gl!.blendEquation(gl!.MAX); // 網の別の版(?end=3d)の間だけ: 重なった骨は 濃いほうを取る(既定では e3On は いつも false)
+      if (spNow) spDrawP(); else
       gl!.drawArraysInstanced(gl!.TRIANGLE_STRIP, 0, 4, TILES);
       if (ST && prog === mb3Prog && stUse(bkT)) stCapture(drawFbo); else stOk = false;
       if (e3On) gl!.blendEquation(gl!.FUNC_ADD);
@@ -4492,6 +4560,7 @@ export function mountMorph(root: HTMLElement) {
     sfx, // 確認用: 音(?sfxrec で録れる)
     e3: E3V >= 2 ? E3Q : E3P, // 確認用: 網の別の版(?end=3d = 第3版 / ?end=3d2 = 第2版 / ?end=3d1 = 第1版)の数値
     sp3: SP3P, sp3Last, // 確認用(?sp=3): 動きのブラーの数値と、直前のコマの値
+    sp1: (v?: boolean) => { if (v !== undefined) spOnFlag = v && VS_DEVM; return [spOnFlag, spBad, !!spSt]; }, // 確認用(?sp): 粒ごとに1回だけ式を通すのを 入れる/外す
     mb: MBP, mb2: MB2P, mb3: MB3P, mbLast, mbAutoV: () => [mbAuto, mbE, mbRBuf[0], mbRBuf[1]], // 確認用(?mb=1): 全場面の 動きのブラーの数値と、直前のコマの値
     sp: SPP, spLast, // 確認用(?sp=1 / ?sp=2): 光の尾の数値と、直前のコマの尾の数
     bk: BKP, bkLast, // 確認用(?blur=1): ボケの数値と、直前のコマの ぼけ具合

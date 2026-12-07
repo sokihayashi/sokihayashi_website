@@ -19,7 +19,14 @@ export const NAMES = ['Band', 'Solid', 'Particle', 'Work'];
 export const VS = `#version 300 es
 precision highp float;
 precision highp int;
+#ifdef STATE
+const vec2 aQ = vec2(0.0); // (?sp: 粒ごとの式を 1回だけ通す回) 角は 0。角の向き 2本は gStU / gStV に別に求める
+flat out vec4 vSt0; flat out vec4 vSt1; flat out vec4 vSt2; flat out uvec4 vSt3;
+uniform float uStH;
+vec3 gStU = vec3(0.0), gStV = vec3(0.0);
+#else
 layout(location=0) in vec2 aQ;
+#endif
 uniform sampler2D uPath;
 uniform sampler2D uAtlas;
 uniform highp sampler2D uShadow;
@@ -1753,6 +1760,12 @@ vec3 dCorner(DP d){
   return m + vec3(u * L * 0.5 * aQ.x + vec2(-u.y, u.x) * d.hs.y * aQ.y, (d.e.z - d.c.z) * 0.5 * aQ.x);
 }
 vec3 dCentre(DP d){ return (d.c + d.e) * 0.5; }
+// dCorner の、角を 引数 q で渡す版(粒ごとに1回だけ式を通す時に、角の向き 2本 を求める。式は dCorner と同じ)
+vec3 dCornerQ(DP d, vec2 q){
+  if (d.seg < 0.5) return d.c + vec3(q * d.hs, 0.0);
+  vec3 m = (d.c + d.e) * 0.5; vec2 dv = d.e.xy - d.c.xy; float L = length(dv); vec2 u = L > 1e-3 ? dv / L : vec2(1.0, 0.0);
+  return m + vec3(u * L * 0.5 * q.x + vec2(-u.y, u.x) * d.hs.y * q.y, (d.e.z - d.c.z) * 0.5 * q.x);
+}
 vec2 dShape(DP d){ return d.seg < 0.5 ? d.hs : vec2(max(length(d.e.xy - d.c.xy) * 0.5, 0.3), d.hs.y); }
 // 指の通った跡に沿って流す: 跡の各点の速さを、近さと新しさで重みづけして足す(指が止まると、ゆっくり元に戻る)
 vec2 dWake(vec2 p, float r){
@@ -4353,6 +4366,10 @@ O sDev(){
   if (sink) bp = step(0.5, b);
   o.centre = mix(cA, cB, bp);
   o.corner = o.centre + mix(dCorner(A) - cA, dCorner(B) - cB, bs) * sk;
+#ifdef STATE
+  gStU = mix(dCornerQ(A, vec2(1.0, 0.0)) - cA, dCornerQ(B, vec2(1.0, 0.0)) - cB, bs) * sk;
+  gStV = mix(dCornerQ(A, vec2(0.0, 1.0)) - cA, dCornerQ(B, vec2(0.0, 1.0)) - cB, bs) * sk;
+#endif
   if (t >= 34.5 && t < 37.5 && dvA3 >= 0.38) { vec2 dr = vec2(60.0 + 70.0 * dvA1, -(50.0 + 80.0 * dvA3)) * sin(3.14159 * b); o.corner.xy += dr; o.centre.xy += dr; } // 綿毛が風に乗って、機材の形へ
   // 重なる(不透明)⇔ 光として足す、が入れ替わる所では、明るさを いったん落としてから入れ替える
   if (A.a != B.a) o.col = b < 0.5 ? A.col * (1.0 - b * 1.6) : B.col * (0.2 + 1.6 * (b - 0.5));
@@ -4379,6 +4396,9 @@ O sDev(){
     vec3 c2 = dCentre(ar), oc = o.corner - o.centre, ac = dCorner(ar) - c2;
     o.centre = mix(o.centre, c2, ha);
     o.corner = o.centre + mix(oc, ac, ha);
+#ifdef STATE
+    gStU = mix(gStU, dCornerQ(ar, vec2(1.0, 0.0)) - c2, ha); gStV = mix(gStV, dCornerQ(ar, vec2(0.0, 1.0)) - c2, ha);
+#endif
     o.col = mix(o.col, ar.col, ha);
     o.shape = mix(o.shape, dShape(ar), ha);
     o.round = mix(o.round, ar.rnd, ha);
@@ -4527,7 +4547,11 @@ void mbVel(O A, O P, O F, float sc, bool skip){
 }
 #endif
 void main(){
+#ifdef STATE
+  gI = gl_VertexID;
+#else
   gI = gl_InstanceID;
+#endif
 #ifdef MB4
   // (軽さ 2026-12-07)速さの面・奥行きだけの回で 間引く粒は、何も求めずに ここで終える(前は 形の式の残りを全部通してから捨てていた。Mac で 1回あたり 約2ms)
   if (uMq.x > 0.5 && ((uMq2.z > 1.5 && hsh(uint(gI) * 37U + 11U) * uMq2.z * (uMq.x > 1.5 ? 0.5 : 1.0) >= 1.0) || gI >= ${NU} * NVi - 4096)) {
@@ -4660,6 +4684,14 @@ void main(){
   O B = A;
   if (w > 0.0) B = stateOf(idB);
   if (w >= 1.0) A = B;
+#ifdef STATE
+  // 粒ごとの答えを 1粒 = 1画素 で書く(中心・角の向き 2本・丸さ・重ね方・色・形・機材の小さな絵か・管の字)。角は 中心 + U*角.x + V*角.y で戻る(この流れでは 角について一次)
+  vSt0 = vec4(A.centre, A.round); vSt1 = vec4(gStU, A.alpha); vSt2 = vec4(gStV, dvTy.z);
+  vSt3 = uvec4(packHalf2x16(A.col.rg), packHalf2x16(vec2(A.col.b, gCarLow)), packHalf2x16(A.shape), packHalf2x16(dvTy.xy));
+  gl_Position = vec4((float(gI % 1024) + 0.5) / 512.0 - 1.0, (float(gI / 1024) + 0.5) / uStH * 2.0 - 1.0, 0.0, 1.0);
+  gl_PointSize = 1.0;
+  return;
+#endif
   // LP: 送っている間だけ、枠線へ組み直す(トップの立体の版だけが uFrmN を入れる)
   if (uFrmN.z > 0.0) { A = lpMix(A); if (w > 0.0 && w < 1.0) B = lpMix(B); else B = A; }
 
@@ -6905,3 +6937,11 @@ void main(){
   float wt = a * a * (3.0 - 2.0 * a) * b * b * (3.0 - 2.0 * b);
   o = vec4(vV.xy * wt, wt, length(vV.xy) * wt);
 }`;
+
+// (?sp。2026-12-07)粒ごとの答えを書く回の 画素の色(4枚へ)
+export const ST_FS = `#version 300 es
+precision highp float;
+precision highp int;
+flat in vec4 vSt0; flat in vec4 vSt1; flat in vec4 vSt2; flat in uvec4 vSt3;
+layout(location = 0) out vec4 o0; layout(location = 1) out vec4 o1; layout(location = 2) out vec4 o2; layout(location = 3) out uvec4 o3;
+void main(){ o0 = vSt0; o1 = vSt1; o2 = vSt2; o3 = vSt3; }`;

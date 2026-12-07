@@ -70,3 +70,37 @@ export function glslDev(src: string): string {
   const body = '{\n  if (id == 0) return sBand();\n  return sDev();\n}';
   return glslFirst(src.slice(0, i) + 'O stateOf(int id)' + body + src.slice(j + 1), null);
 }
+
+// ---- 粒ごとに 1回だけ式を通す(?sp。2026-12-07) ----
+// 書く回: 既定の流れの小さい版に STATE を立てる(1粒 = 1点。答えを 4枚の表へ)
+export function glslSpState(src: string): string {
+  return glslDev(src.replace('precision highp int;\n', 'precision highp int;\n#define STATE 1\n'));
+}
+// 描く回: stateOf を「表を読んで 角を組み立てる」に差し替える(紙の升目だけは 今までどおり 角ごとに式を通す)。
+// main の残り(射影・受け渡し)は 1文字も変えない
+export function glslSpDraw(src: string, ng: number): string {
+  const head = 'O stateOf(int id){';
+  const i = src.indexOf(head);
+  const dv = src.indexOf('O sDev(){');
+  if (i < 0 || dv < 0) return '';
+  const pl = 'if (gI >= NG) return dPaper(t, first, NG);';
+  const pe = src.indexOf(pl, dv);
+  if (pe < 0) return '';
+  const paperHead = src.slice(dv + 'O sDev(){'.length, pe + pl.length);
+  let d = 0, j = i + head.length - 1;
+  for (; j < src.length; j++) { if (src[j] === '{') d++; else if (src[j] === '}' && --d === 0) break; }
+  const body = `{
+  if (gI >= ${ng}) {${paperHead}
+  }
+  ivec2 tc = ivec2(gI % 1024, gI / 1024);
+  vec4 s0 = texelFetch(uSt0, tc, 0), s1 = texelFetch(uSt1, tc, 0), s2 = texelFetch(uSt2, tc, 0); uvec4 s3 = texelFetch(uSt3, tc, 0);
+  O o = base();
+  o.centre = s0.xyz; o.round = s0.w; o.corner = s0.xyz + s1.xyz * aQ.x + s2.xyz * aQ.y; o.alpha = s1.w;
+  vec2 c0 = unpackHalf2x16(s3.x), c1 = unpackHalf2x16(s3.y);
+  o.col = vec3(c0, c1.x); gCarLow = c1.y; o.shape = unpackHalf2x16(s3.z); dvTy = vec3(unpackHalf2x16(s3.w), s2.w);
+  o.tex = 0.0; o.gate = 1.0;
+  return o;
+}`;
+  const out = src.slice(0, i) + 'O stateOf(int id)' + body + src.slice(j + 1);
+  return glslFirst(out.replace('precision highp int;\n', 'precision highp int;\nuniform highp sampler2D uSt0, uSt1, uSt2; uniform highp usampler2D uSt3;\n'), null);
+}
