@@ -2891,6 +2891,7 @@ export function mountMorph(root: HTMLElement) {
     if (!ss || !ds) { spBad = true; return false; }
     spSt = build(ss, ST_FS); spDr = build(ds, FS_FULL0);
     if (!spSt || !spDr) { console.error('sp: build failed'); spBad = true; return false; }
+    if (!gl.getExtension('EXT_color_buffer_float')) { spBad = true; return false; } // 浮動小数の表へ描くのに要る
     gl.activeTexture(gl.TEXTURE28);
     for (let i = 0; i < 4; i++) {
       const t = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, t);
