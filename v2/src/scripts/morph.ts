@@ -3528,7 +3528,7 @@ export function mountMorph(root: HTMLElement) {
       onPhase();
     }
     // 展開の時刻は、帯から展開へ移りはじめた所(帯の区間の後半)から数える。それまでは帯を描いている(ひとりでに描くのも、ここまで)。
-    if (devOn && (sFrom === 48 || (sTo === 48 && phase - Math.floor(phase) > HOLD)) && !frozen && !devHold && !panelOpen && !openOn) devT += dt * devSpeed(devLoop(devT)[0]) * (drawing && devLoop(devT)[0] >= 35.5 && devLoop(devT)[0] < 39.3 ? 0 : 1);
+    if (devOn && (sFrom === 48 || (sTo === 48 && phase - Math.floor(phase) > HOLD)) && !frozen && !devHold && !panelOpen && !openOn) devT += dt * devSpeed(devLoop(devT)[0]) * (drawing && devLoop(devT)[0] >= 37.5 && devLoop(devT)[0] < 39.3 ? 0 : 1); // 指で機材を回す間は 展開を止める。止め始めを 35.5 → 37.5 秒へ(2026-12-07 本人「スワイプし続けると綿毛が飛んでいかない」= 綿毛が機材へ飛ぶ途中(34.5〜37.5)で 時計が止まり、空中で止まっていた)
     if (drawing) {
       const k = 1 - Math.exp(-dt / 0.03);
       penX += (ptX - penX) * k;
