@@ -372,7 +372,7 @@ export function mountMorph(root: HTMLElement) {
   const u = {
     view: U('uView'), dp: U('uDp'), w: U('uW'), time: U('uTime'), phase: U('uPhase'), k: U('uK'), twK: U('uTwK'), zK: U('uZK'),
     pass: U('uPass'), asp: U('uAsp'), pitch: U('uPitch'), cols: U('uCols'), cells: U('uCells'), step: U('uStep'),
-    focus: U('uFocus'), focusAsp: U('uFocusAsp'), from: U('uFrom'), to: U('uTo'), openW: U('uOpenW'), sharp: U('uSharp'), twLim: U('uTwLim'), map: U('uMap'), fold: U('uFold'), pen: U('uPen'), light: U('uLight'), cam: U('uCam'), tilt: U('uTilt'), part: U('uPart'), partT: U('uPartT'), dev: U('uDev'), chl: U('uChl'), chl2: U('uChl2'), rot4: U('uRot4'), bun: U('uBun'), penV: U('uPenV'), tr: U('uTr'), trA: U('uTrA'), fing: U('uFing'), km: U('uKm'), kf: U('uKf'), kl: U('uKl'), objOn: U('uObjOn'), sun: U('uSun'), print: U('uPrint'), slc: U('uSlc'), chlR: U('uChlR'), grassOld: U('uGrassOld'), joinOld: U('uJoinOld'), joinPrev: U('uJoinPrev'), shk: U('uShk'), chlFx: U('uChlFx'), objM: U('uObjM'), objM2: U('uObjM2'), objM3: U('uObjM3'), carOld: U('uCarOld'), carL: U('uCarL'), carV: U('uCarV'), carW: U('uCarW'), carS: U('uCarS'), carE: U('uCarE'), ring4: U('uRing4'), lab4: U('uLab4'), hint: U('uHint'), kOld: U('uKOld'), flat: U('uFlat'), sty: U('uSty'), sw: U('uSw'), nw: U('uNew'), old: U('uOld'), ret: U('uRet'),
+    focus: U('uFocus'), focusAsp: U('uFocusAsp'), from: U('uFrom'), to: U('uTo'), openW: U('uOpenW'), sharp: U('uSharp'), twLim: U('uTwLim'), map: U('uMap'), fold: U('uFold'), pen: U('uPen'), light: U('uLight'), cam: U('uCam'), tilt: U('uTilt'), part: U('uPart'), partT: U('uPartT'), dev: U('uDev'), chl: U('uChl'), chl2: U('uChl2'), rot4: U('uRot4'), bun: U('uBun'), penV: U('uPenV'), tr: U('uTr'), trA: U('uTrA'), fing: U('uFing'), km: U('uKm'), kf: U('uKf'), kl: U('uKl'), objOn: U('uObjOn'), sun: U('uSun'), print: U('uPrint'), slc: U('uSlc'), chlR: U('uChlR'), grassOld: U('uGrassOld'), joinOld: U('uJoinOld'), joinPrev: U('uJoinPrev'), shk: U('uShk'), fly: U('uFly'), chlFx: U('uChlFx'), objM: U('uObjM'), objM2: U('uObjM2'), objM3: U('uObjM3'), carOld: U('uCarOld'), carL: U('uCarL'), carV: U('uCarV'), carW: U('uCarW'), carS: U('uCarS'), carE: U('uCarE'), ring4: U('uRing4'), lab4: U('uLab4'), hint: U('uHint'), kOld: U('uKOld'), flat: U('uFlat'), sty: U('uSty'), sw: U('uSw'), nw: U('uNew'), old: U('uOld'), ret: U('uRet'),
   };
   gl.uniform1i(U('uPath'), 0);
   gl.uniform1i(U('uAtlas'), 1);
@@ -2879,7 +2879,7 @@ export function mountMorph(root: HTMLElement) {
   // 描く回は それを読んで 角を組み立てる(Metal では transform feedback が 60ms/コマ と遅いので、浮動小数の表に書く)。&sp=1 で入れる(確かめ中)。__morph.sp で切り替え
   const SP_Q = new URLSearchParams(location.search).get('sp');
   const SP_NG = TILES - 4096, SP_H = Math.ceil(SP_NG / 1024);
-  let spOnFlag = SP_Q === '1' && VS_DEVM;
+  let spOnFlag = SP_Q !== '0' && VS_DEVM; // 2026-12-07 本人OK: 既定で入れる(?sp=0 で前のまま)
   const spWant = () => spOnFlag;
   let spSt: WebGLProgram | null = null, spDr: WebGLProgram | null = null, spFb: WebGLFramebuffer | null = null, spTx: WebGLTexture[] = [], spBad = false;
   const spLocS: (WebGLUniformLocation | null | undefined)[] = [], spLocD: (WebGLUniformLocation | null | undefined)[] = [];
@@ -3267,6 +3267,8 @@ export function mountMorph(root: HTMLElement) {
   // 押した瞬間(タップ・クリック。2026-11-28 本人「歪むだけなの残念。クリックやタップも使ってもっと動かせそう」):
   // 押した所と時刻を4つまで覚え、芽の衝撃の輪・植物(しなり・綿毛)・銀河の光が使う。クラドニの間は「板を叩く」: 押した所で次の鳴り方が決まり、砂が跳ねる
   const shk = new Float32Array(16);
+  // 2026-12-07(本人「押す動作はプラスアルファ。ずっと動かしっぱなしが前提」): 植物の間、指(マウス)を動かし続けると綿毛が飛ぶ。飛んで生え戻る(6秒)ごとに、また飛ぶ
+  let flyX = 0, flyY = 0, flyT = -99, flyAcc = 0, flyPX = 0, flyPY = 0;
   let shkI = 0, chlHopT = -9, chlHopA = 0, chlSeed = 0, chlHold = 0, chlStepAt = 0;
   const tapFx = (x: number, y: number) => {
     const o = (shkI++ % 4) * 4;
@@ -3765,6 +3767,14 @@ export function mountMorph(root: HTMLElement) {
       }
       gl!.uniform4f(u.chlFx, hop, chlSeed, chlHold, 0);
       gl!.uniform4fv(u.shk, shk);
+      {
+        const flyOn = devOn && (drawing || hov) && dtl >= 27.5 && dtl < 36.0;
+        const mv = Math.hypot(ptX - flyPX, ptY - flyPY); flyPX = ptX; flyPY = ptY;
+        flyAcc = flyOn ? flyAcc * Math.exp(-dt / 0.6) + Math.min(mv, 120) : 0;
+        const lastTap = Math.max(shk[2] * shk[3], shk[6] * shk[7], shk[10] * shk[11], shk[14] * shk[15]);
+        if (flyOn && flyAcc > 0.18 * Math.min(vw, vh) && now - flyT > 6.0 && now - lastTap > 6.0) { flyT = now; flyX = ptX; flyY = ptY; flyAcc = 0; }
+        gl!.uniform4f(u.fly, flyX, flyY, flyT, flyT > -9 ? 1 : 0);
+      }
       // 4次元の回り(4次元の間と、花びらの間は、なぞると回る)
       const spin = devOn && drawing && ((dtl >= 39.6 && dtl < 60) || (dtl >= 84 && dtl < 99)); // 機材の場面(〜39.6)では、なぞると機材が回る
       if (spin) { rv4[0] += penVX * 0.02; rv4[1] += penVY * 0.02; }

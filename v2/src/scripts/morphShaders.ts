@@ -65,6 +65,7 @@ uniform float uPenV;         // 48: 指の速さ
 uniform vec4 uTr[10]; uniform float uTrA[10]; // 48: 指の通った跡(位置と速さ、何秒前か)。跡に沿って、粒が流される
 uniform vec3 uFing;          // 48: 指の位置と、触っている度合い(なめらかに出入りする)
 uniform vec4 uShk[4];        // 48: タップ(押してすぐ離した)の画面の位置(xy)、時刻(z: uTime と同じ秒)、強さ(w)。古いものから入れ替わる
+uniform vec4 uFly;           // 2026-12-07: 動かし続けて綿毛を飛ばした所(xy)と時刻(z: uTime と同じ秒)。w = 1 で有効
 uniform vec4 uChlFx;         // 48: クラドニを叩いた跳ね(0..1)、叩いた回数、鳴らし続けた強さ(0..1)
 uniform vec4 uObjM;          // 48: 機材の移り(A → B, 0..1)、分解(0..1)、回す角(横)、傾き(縦)
 uniform vec4 uObjM2;         // 48: 面の点の濃さ(0..1)、A の下端、B の下端(立体の単位。どちらも 真ん中からの高さ)
@@ -2415,6 +2416,10 @@ DP dPlant(float t, float kt){
     vec2 aw = q2 / max(length(q2), 1.0);
     bend += vec2(aw.x, aw.y * 0.6) * 0.9 * exp(-ag * 2.3) * cos(ag * 9.0) * exp(-dq / 420.0);
   }
+  if (!burn && uFly.w > 0.5) { // 動かし続けると飛ぶ(押すのは足し算)
+    float ag = uTime - uFly.z;
+    if (ag >= 0.0 && ag <= 6.0 && length(sTop - uFly.xy) < 0.42 * max(uView.x, uView.y)) burst = burst < 0.0 ? ag : min(burst, ag);
+  }
   float bl = length(bend);
   Phi = max(bl, 0.02); lv = bl > 1e-4 ? bend / bl : lv;
   Phi = min(Phi, ty == 2 ? 2.6 : 2.2);
@@ -2527,10 +2532,13 @@ DP dPlant(float t, float kt){
           vec3 fly = dir * (70.0 + 50.0 * e3) * tf + vec3(110.0 + 70.0 * e3, 150.0 + 90.0 * e2, (e1 - 0.5) * 120.0) * tf * (0.5 + 0.25 * tf);
           fly += vec3(sin(tm * 2.3 + e2 * 6.28), 0.0, cos(tm * 1.9 + e3 * 6.28)) * 18.0 * min(tf, 1.0);
           P += fly;
-          col *= 1.0 - smoothstep(2.6, 4.2, tf);
+          // 2026-12-07(QA: 飛んで4.6秒ほどで 灰色の斜めの帯 → 画面が一色): 手前へ飛んだ粒が カメラの面に近づき、遠近で 画面より大きな板に広がっていた。近づく前に消す
+          float zf = 1.0 - smoothstep(650.0, 1050.0, dCam(P, kt).z);
+          col *= (1.0 - smoothstep(2.6, 4.2, tf)) * zf;
           sz *= mix(1.0, 0.6, smoothstep(0.0, 3.0, tf));
           vec3 vel = dir * (70.0 + 50.0 * e3) + vec3(110.0 + 70.0 * e3, 150.0 + 90.0 * e2, (e1 - 0.5) * 120.0) * (0.5 + 0.5 * tf); // 飛ぶ向き
           flyV = vel * 0.045 * smoothstep(0.0, 0.3, tf); // 点の雲に見えないよう、飛ぶ綿毛は流れの向きの短い画にする
+          if (zf < 0.01) { P = top; sz = 0.0; flyV = vec3(0.0); }
         } else { float rg = smoothstep(4.6, 6.0, burst); P = mix(top, P, rg); col *= rg; } // 新しい綿毛が、芯から ふくらんで戻る
       }
     }
