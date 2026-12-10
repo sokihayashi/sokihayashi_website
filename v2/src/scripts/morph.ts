@@ -372,7 +372,7 @@ export function mountMorph(root: HTMLElement) {
   const u = {
     view: U('uView'), dp: U('uDp'), w: U('uW'), time: U('uTime'), phase: U('uPhase'), k: U('uK'), twK: U('uTwK'), zK: U('uZK'),
     pass: U('uPass'), asp: U('uAsp'), pitch: U('uPitch'), cols: U('uCols'), cells: U('uCells'), step: U('uStep'),
-    focus: U('uFocus'), focusAsp: U('uFocusAsp'), from: U('uFrom'), to: U('uTo'), openW: U('uOpenW'), sharp: U('uSharp'), twLim: U('uTwLim'), map: U('uMap'), fold: U('uFold'), pen: U('uPen'), light: U('uLight'), cam: U('uCam'), tilt: U('uTilt'), part: U('uPart'), partT: U('uPartT'), dev: U('uDev'), chl: U('uChl'), chl2: U('uChl2'), rot4: U('uRot4'), bun: U('uBun'), penV: U('uPenV'), tr: U('uTr'), trA: U('uTrA'), fing: U('uFing'), km: U('uKm'), kf: U('uKf'), kl: U('uKl'), objOn: U('uObjOn'), sun: U('uSun'), print: U('uPrint'), slc: U('uSlc'), chlR: U('uChlR'), grassOld: U('uGrassOld'), joinOld: U('uJoinOld'), joinPrev: U('uJoinPrev'), shk: U('uShk'), fly: U('uFly'), chlFx: U('uChlFx'), objM: U('uObjM'), objM2: U('uObjM2'), objM3: U('uObjM3'), carOld: U('uCarOld'), carL: U('uCarL'), carV: U('uCarV'), carW: U('uCarW'), carS: U('uCarS'), carE: U('uCarE'), ring4: U('uRing4'), lab4: U('uLab4'), hint: U('uHint'), kOld: U('uKOld'), flat: U('uFlat'), sty: U('uSty'), sw: U('uSw'), nw: U('uNew'), old: U('uOld'), ret: U('uRet'),
+    focus: U('uFocus'), focusAsp: U('uFocusAsp'), from: U('uFrom'), to: U('uTo'), openW: U('uOpenW'), sharp: U('uSharp'), twLim: U('uTwLim'), map: U('uMap'), fold: U('uFold'), pen: U('uPen'), light: U('uLight'), cam: U('uCam'), tilt: U('uTilt'), part: U('uPart'), partT: U('uPartT'), dev: U('uDev'), chl: U('uChl'), chl2: U('uChl2'), rot4: U('uRot4'), bun: U('uBun'), penV: U('uPenV'), tr: U('uTr'), trA: U('uTrA'), fing: U('uFing'), km: U('uKm'), kf: U('uKf'), kl: U('uKl'), objOn: U('uObjOn'), sun: U('uSun'), print: U('uPrint'), slc: U('uSlc'), chlR: U('uChlR'), grassOld: U('uGrassOld'), joinOld: U('uJoinOld'), joinPrev: U('uJoinPrev'), shk: U('uShk'), fly: U('uFly'), lpF: U('uLpF'), chlFx: U('uChlFx'), objM: U('uObjM'), objM2: U('uObjM2'), objM3: U('uObjM3'), carOld: U('uCarOld'), carL: U('uCarL'), carV: U('uCarV'), carW: U('uCarW'), carS: U('uCarS'), carE: U('uCarE'), ring4: U('uRing4'), lab4: U('uLab4'), hint: U('uHint'), kOld: U('uKOld'), flat: U('uFlat'), sty: U('uSty'), sw: U('uSw'), nw: U('uNew'), old: U('uOld'), ret: U('uRet'),
   };
   gl.uniform1i(U('uPath'), 0);
   gl.uniform1i(U('uAtlas'), 1);
@@ -501,7 +501,7 @@ export function mountMorph(root: HTMLElement) {
   // 2026-12-08 試し ?gear=lp(本人「ワイヤーフレームやローポリと行き来する表現」): ビデオカメラ1台だけを、整えた稜線 → ローポリ(約5千本) → さらに粗く(約1.3千本) → ローポリ と張り替えて行き来させる。
   // 線は Blender で元の形(Poly Haven、CC0)から作り直したもの(vvc.*.edges.bin)。体の点(.s.bin)は いまのビデオカメラと同じ
   const GEAR_LP = qsObj.get('gear') === 'lp';
-  const LP_VAR = ['clean', 'lp1', 'lp2', 'lp1'];
+  const LP_VAR = ['c250', 'clean']; // 2026-12-11(本人「細かいのと粗いのの差が少ない」「指でインタラクティブに」): 粗い(約330本) と 整えた稜線 の2つだけ。指(マウス)の近くと、その通った跡だけ 細かくなる
   const devObjLoad = (idx: number) => {
     if (!devLazy || objAsked.has(idx) || dead) return;
     objAsked.add(idx);
@@ -529,7 +529,7 @@ export function mountMorph(root: HTMLElement) {
     if (!objReady) { applySubject(sb); objReady = true; } else if (subs.length > 1) applySubject(subs[objI], subs[(objI + 1) % subs.length]);
     });
   }).catch(() => {})); // 届かなかった立体は、使わないだけ
-  if (devLazy && GEAR_LP) { setTimeout(() => devObjLoad(100), 1500); setTimeout(() => { devObjLoad(101); devObjLoad(102); devObjLoad(103); }, 9000); }
+  if (devLazy && GEAR_LP) { setTimeout(() => devObjLoad(100), 1500); setTimeout(() => devObjLoad(101), 3000); }
   else if (devLazy) setTimeout(() => devObjLoad(6), 1500); // 最初の絵が出てから、1つ目(カメラ α7 IV)を読む
   if (devLazy && !GEAR_LP) { setTimeout(() => devObjLoad(0), 9000); setTimeout(() => devObjLoad(1), 16000); } // 機材の場面で次々に移すため、2つ目・3つ目も(ずらして)読む
   // 筆文字「林」の点(Magnific で生成した書を、塗りの点 4.4万と輪郭の点 4096 にしたもの。0.19MB)。届くまでは、前の網(線どうしを結ぶ)
@@ -2292,7 +2292,7 @@ export function mountMorph(root: HTMLElement) {
   let cutPh = 0, cutW = 1.2, cutA = 0, cutB = 0, cutBT = 0, cutC = 0, ringPost = 0;
   const LAB4 = new URLSearchParams(location.search).get('lab4') === '1'; // 確認用: 4次元を 2026-11-28 の迷路で見る
   const HINT = new URLSearchParams(location.search).get('hint') === '1'; // 試し: 1周の終わりだけ、送りの帯に墨の上向きの印を書く
-  const DEV_OBJ_ORDER = GEAR_LP ? [100, 101, 102, 103] : [6, 0, 1, 3, 4, 5, 7, 8, 9, 10, 11, 12]; // α7 IV から、並びの順に。MacBook(2)は外した(本人 2026-11-28「3Dオブジェクトの PC よくわからないかもね」)
+  const DEV_OBJ_ORDER = GEAR_LP ? [100, 101] : [6, 0, 1, 3, 4, 5, 7, 8, 9, 10, 11, 12]; // α7 IV から、並びの順に。MacBook(2)は外した(本人 2026-11-28「3Dオブジェクトの PC よくわからないかもね」)
   // 機材の場面(34.5〜39.6秒): 届いている立体を、並びの順に次々と移す(A の稜線 → B の稜線)。
   // なぞる = 回す(惰性) / タップ = 次へ / 長押し = 分解図。触っている間は、展開の時計を止める(遊べるように)
   let carA: Subj | null = null, carB: Subj | null = null, carM = 0, carMorph = false, carLast = 0, carSwapAt = -9, carQ = 0, carLastD = -99, objDrawD = -99; // …D: 展開の時刻で(2026-12-07 本人「機材が二周しちゃってない」= 重い端末では 展開の時刻が ゆっくり進むのに、入れ替えの間を 実時間で数えていたので、1周の機材の間に 何台も 替わっていた)
@@ -3273,6 +3273,7 @@ export function mountMorph(root: HTMLElement) {
   // 押した所と時刻を4つまで覚え、芽の衝撃の輪・植物(しなり・綿毛)・銀河の光が使う。クラドニの間は「板を叩く」: 押した所で次の鳴り方が決まり、砂が跳ねる
   const shk = new Float32Array(16);
   // 2026-12-07(本人「押す動作はプラスアルファ。ずっと動かしっぱなしが前提」): 植物の間、指(マウス)を動かし続けると綿毛が飛ぶ。飛んで生え戻る(6秒)ごとに、また飛ぶ
+  const lpTr: number[][] = [], lpBuf = new Float32Array(24); let lpLastT = -9;
   let flyX = 0, flyY = 0, flyT = -99, flyAcc = 0, flyPX = 0, flyPY = 0;
   let shkI = 0, chlHopT = -9, chlHopA = 0, chlSeed = 0, chlHold = 0, chlStepAt = 0;
   const tapFx = (x: number, y: number) => {
@@ -3354,7 +3355,7 @@ export function mountMorph(root: HTMLElement) {
     if (!drawing) return;
     drawing = false;
     // 機材の場面: 押してすぐ離した(タップ)なら、次の機材へ(長押しは分解図、なぞるは回す。押した瞬間に替えると、長押しでも替わってしまう)
-    if (devOn && e?.type === 'pointerup' && strayed < 8 && now - downT < 0.35) { const dl = devLoop(devT)[0]; if (dl >= 34.5 && dl < 39.6) carGo(ptX, ptY); if (dl >= 43.0 && dl < 54.0) cutBT += Math.PI / 2; if (!GASK_OLD && !GASK_PREV && dl >= 72 && dl < 83.6) gkTapS = [ptX, ptY, gkD, now]; if (KLEIN_PAT && dl >= 84 && dl < 99.5) { kpTapX = ptX / Math.max(1, vw); kpTapY = ptY / Math.max(1, vh); kpFlip = 1 - kpFlip; } } // 4次元の輪: タップで、切る向きが 90度 跳ぶ
+    if (devOn && e?.type === 'pointerup' && strayed < 8 && now - downT < 0.35) { const dl = devLoop(devT)[0]; if (dl >= 34.5 && dl < 39.6 && !GEAR_LP) carGo(ptX, ptY); if (dl >= 43.0 && dl < 54.0) cutBT += Math.PI / 2; if (!GASK_OLD && !GASK_PREV && dl >= 72 && dl < 83.6) gkTapS = [ptX, ptY, gkD, now]; if (KLEIN_PAT && dl >= 84 && dl < 99.5) { kpTapX = ptX / Math.max(1, vw); kpTapY = ptY / Math.max(1, vh); kpFlip = 1 - kpFlip; } } // 4次元の輪: タップで、切る向きが 90度 跳ぶ
     if (e3Tap && devOn && e?.type === 'pointerup' && strayed < 8 && now - downT < 0.35) { const dl = devLoop(devT)[0]; if (dl >= 72 && dl < 84) e3Tap(ptX, ptY); } // 網の別の版(?end=3d): タップで、指の下の窓をくぐって 隣の部屋へ
     stroke = false;
     idle = 0.9;
@@ -3842,6 +3843,18 @@ export function mountMorph(root: HTMLElement) {
       if (tracking) { fingX = ptX; fingY = ptY; }
       fingOn += ((tracking ? 1 : 0) - fingOn) * (1 - Math.exp(-dt / (tracking ? 0.15 : 0.7)));
       gl!.uniform3f(u.fing, fingX, fingY, devOn ? fingOn : 0);
+      // ?gear=lp: 細かくなる所 = 指(マウス)の今の位置と、通った跡(6点。古いほど弱い)。触っていない間は、機材のまわりを ひとりでに めぐる
+      if (GEAR_LP) {
+        const rad = 0.17 * Math.min(vw, vh);
+        let px = ptX, py = ptY;
+        if (!tracking && now - lpLastT > 1.2) { px = vw * 0.5 + rad * 1.1 * Math.cos(now * 0.6); py = vh * 0.5 + rad * 1.4 * Math.sin(now * 0.83); }
+        if (tracking) lpLastT = now;
+        const last = lpTr[lpTr.length - 1];
+        if (!last || Math.hypot(px - last[0], py - last[1]) > rad * 0.35 || now - last[2] > 0.25) { lpTr.push([px, py, now]); if (lpTr.length > 6) lpTr.shift(); }
+        else { last[0] = px; last[1] = py; last[2] = now; }
+        for (let i = 0; i < 6; i++) { const q = lpTr[i]; if (q) lpBuf.set([q[0], q[1], Math.exp(-(now - q[2]) / 0.9), rad], i * 4); else lpBuf.set([0, 0, 0, rad], i * 4); }
+        gl!.uniform4fv(u.lpF, lpBuf);
+      }
       // 太陽: 触っている間は指の所。離すと、ゆっくり空をめぐる(芽と植物が向きを追い、影がまわる)
       {
         const sa = now * 0.19;
@@ -3945,7 +3958,7 @@ export function mountMorph(root: HTMLElement) {
       // 機材の立体: 周ごとに替える(最初はカメラ α7 IV)。組み上がる少し前に入れ替える
       if (devOn && objReady && lastDevT < 33 && dtl >= 33 && subs.length) {
         // 決まった順(α7 IV から)に1つずつ。次の立体がまだ届いていなければ、いまの立体のまま(届いた周から替わる)
-        const want = DEV_OBJ_ORDER[devObjN % DEV_OBJ_ORDER.length], sb = subs.find((x) => x.idx === want);
+        const want = GEAR_LP ? 100 : DEV_OBJ_ORDER[devObjN % DEV_OBJ_ORDER.length], sb = subs.find((x) => x.idx === want);
         if (sb) { carSet(sb); devObjN++; } else if (subs.length) carSet(subs.find((x) => x.idx === carA?.idx) ?? subs[0]);
         for (let i = 0; i < 3; i++) devObjLoad(DEV_OBJ_ORDER[(devObjN + i) % DEV_OBJ_ORDER.length]); // この周で移す分と、次の周の分を、いまのうちに読む
       }
@@ -4175,7 +4188,7 @@ export function mountMorph(root: HTMLElement) {
             devObjN = DEV_OBJ_ORDER.indexOf(carA.idx) + 1; // 次の周は、続きの機材から
             if (carQ) { carQ = 0; carGo(); }
           }
-        } else if (!drawing && dtl >= 36.4 && dtl < (GEAR_LP ? 39.1 : 39.0) && dtl - objDrawD > (GEAR_LP ? 0.7 : 2.6) && dtl - carLastD > (GEAR_LP ? 0.35 : 1.6)) carGo(); // ?gear=lp: 1台の中で 細かい ↔ 粗い を何度も行き来させる
+        } else if (!GEAR_LP && !drawing && dtl >= 36.4 && dtl < 39.0 && dtl - objDrawD > 2.6 && dtl - carLastD > 1.6) carGo();
         if (lastDevT < 36.0 && dtl >= 36.0) { objDrawT = now; carLast = now; objDrawD = dtl; carLastD = dtl; } // 切った瞬間から、稜線を引きはじめる
         const inCar = dtl >= 34.5 && dtl < 39.6;
         const turning = inCar && drawing && strayed >= 8, pressing = inCar && drawing && strayed < 8 && now - downT > 0.35;

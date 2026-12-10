@@ -65,6 +65,7 @@ uniform float uPenV;         // 48: 指の速さ
 uniform vec4 uTr[10]; uniform float uTrA[10]; // 48: 指の通った跡(位置と速さ、何秒前か)。跡に沿って、粒が流される
 uniform vec3 uFing;          // 48: 指の位置と、触っている度合い(なめらかに出入りする)
 uniform vec4 uShk[4];        // 48: タップ(押してすぐ離した)の画面の位置(xy)、時刻(z: uTime と同じ秒)、強さ(w)。古いものから入れ替わる
+uniform vec4 uLpF[6];         // 2026-12-11 ?gear=lp: 機材の線が細かくなる所(xy 画面の位置、z 強さ、w 半径)。w = 0 なら使わない
 uniform vec4 uFly;           // 2026-12-07: 動かし続けて綿毛を飛ばした所(xy)と時刻(z: uTime と同じ秒)。w = 1 で有効
 uniform vec4 uChlFx;         // 48: クラドニを叩いた跳ね(0..1)、叩いた回数、鳴らし続けた強さ(0..1)
 uniform vec4 uObjM;          // 48: 機材の移り(A → B, 0..1)、分解(0..1)、回す角(横)、傾き(縦)
@@ -3815,13 +3816,20 @@ DP dObjLn(float t, float kt, float th4){
   vec2 EA = texelFetch(uObjEA, ivec2(ju, jv), 0).xy;
   float hs = hsh(uint(gI) * 41U + 3U);
   float at = EA.x, base = uObjM2.y, sp = spA, sc = uObjM3.x, R = uLn2.x, len = 1.0;
-  if (mor > 0.0) {
+  bool lpM = uLpF[0].w > 0.5; // ?gear=lp: A = 粗い線、B = 細かい線。指の近くだけ B
+  if (mor > 0.0 || lpM) {
     vec3 b0 = vec3(E1.z, E1.w, E2.x), b1 = vec3(E2.y, E2.z, E2.w), ma = (e0 + e1) * 0.5, mb = (b0 + b1) * 0.5;
     float hA = clamp((ma.y - base) / sp, 0.0, 1.0), prA; vec3 sA = dObjS3(dObjT(ma, hA, lnTh(hA, th4), prA), prA, sc);
     float hB = clamp((mb.y - uObjM2.z) / spB, 0.0, 1.0), prB; vec3 sB = dObjS3(dObjT(mb, hB, lnTh(hB, th4), prB), prB, uObjM3.y);
     float tA = lnWave(sA.xy) + 0.05 * hs;
     float mA = clamp((mor - tA) / 0.15, 0.0, 1.0);                                              // いまの線は、波が来るまで そのまま。波が通ると たぐられて消える
     float mB = clamp((mor - max(tA + 0.15, lnWave(sB.xy) + 0.15 + 0.05 * hs)) / 0.12, 0.0, 1.0); // 次の線は、波が通った後に引かれる(いまの線を離れてから)
+    if (lpM) {
+      float fA = 0.0, fB = 0.0;
+      for (int i = 0; i < 6; i++) { vec2 dA = sA.xy - uLpF[i].xy, dB = sB.xy - uLpF[i].xy; float r2 = 2.0 * uLpF[i].w * uLpF[i].w; fA = max(fA, uLpF[i].z * exp(-dot(dA, dA) / r2)); fB = max(fB, uLpF[i].z * exp(-dot(dB, dB) / r2)); }
+      mA = smoothstep(0.3, 0.5, fA + 0.06 * hs);  // 粗い線は、指が近づくと たぐられて消え
+      mB = smoothstep(0.45, 0.65, fB + 0.06 * hs); // 細かい線が、その中に引かれる
+    }
     if (mB > 0.0) { e0 = b0; e1 = b1; at = EA.y; base = uObjM2.z; sp = spB; sc = uObjM3.y; R = uLn2.y; len = mB; }
     else len = 1.0 - mA;
   }
