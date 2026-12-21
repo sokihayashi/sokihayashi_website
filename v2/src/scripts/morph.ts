@@ -2940,7 +2940,7 @@ export function mountMorph(root: HTMLElement) {
   const sgSt: (WebGLProgram | null)[] = [], sgLocS: (WebGLUniformLocation | null | undefined)[][] = [];
   const sgDv: (WebGLProgram | null)[] = [], sgLocD: (WebGLUniformLocation | null | undefined)[][] = [];
   const sgWarmed: boolean[] = [true];
-  let sgK = 0, sgSince = 0;
+  let sgK = 0, sgSince = -1;
   const sgStGet = (k: number): WebGLProgram | null => {
     if (sgSt[k] === undefined) { perfNote('st' + k); sgSt[k] = build(glslSpState(glslSeg(VS_FULL0, k)), ST_FS); sgLocS[k] = []; if (!sgSt[k]) console.error('seg: state build failed', k); }
     return sgSt[k];
@@ -4455,6 +4455,7 @@ export function mountMorph(root: HTMLElement) {
     const spNow = K > 0 && spWant() && !(lpSec && lpP > 0) && !mb3In && !e3On && !shadowOn && sFrom === 48 && sTo === 48 && devOn && devLoop(devT)[0] >= 1.25 && prog === progFirst && spPrep();
     const sgT = SEG && devOn ? devLoop(devT)[0] : 0;
     if (SEG && devOn) { const k = segOf(sgT); if (k !== sgK) { sgK = k; sgSince = performance.now(); } }
+    if (spNow && sgSince < 0) sgSince = performance.now(); // はじめの区間は、表を使いはじめた時から数える
     if (spNow && SEG && !sgWarmed[(sgK + 1) % SEGS.length] && performance.now() - sgSince > 1500) { const nk = (sgK + 1) % SEGS.length; sgWarmed[nk] = true; perfNote('warm' + nk); spState(nk); } // 次の区間の準備(止まるなら ここ)
     if (spNow) spState();
     const sgDraw = !spNow && SEG && sgK > 0 && prog === progFirst && sFrom === 48 && sTo === 48 && devOn && !shadowOn ? sgDvGet(sgK) : null;
