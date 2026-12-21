@@ -18,7 +18,7 @@
 // 確認用: window.__morph = { phase(v), auto(on), draw(pts), state }
 
 import { makeSfx } from './sfx';
-import { glslFirst, glslDev, glslSpState, glslSpDraw } from './morphGlsl';
+import { glslFirst, glslDev, glslSpState, glslSpDraw, glslSeg, segOf, SEGS } from './morphGlsl';
 import type { Poster, PosterLayer } from './typeKit';
 import type { TypeForm } from './typeForm';
 
@@ -105,7 +105,9 @@ export function mountMorph(root: HTMLElement) {
   // (軽量化 2026-12-07)既定のトップ: 使う表現は 帯(0)と 展開(48)だけなので、ほかの表現(1〜47)を外した版で ずっと描く(glslDev。式は同じ)。
   //   シェーダーが小さくなり、初めての準備が速く、描く時の負担も軽くなる見込み。作品を開くなど ほかの表現が要る時だけ、全部入りへ切り替える。&devp=0 で前のまま
   const VS_DEVM = !VS_SPLIT && root.dataset.set === '3d' && !(parseInt(vsQs.get('only') ?? '', 10) >= 0) && vsQs.get('flow') !== 'parts' && vsQs.get('vs') !== 'full' && vsQs.get('devp') !== '0' && !MB_ONE && !ST;
-  const progFirst = VS_SPLIT ? build(glslFirst(VS_FULL0, TYPE_FORM ? ['VS_FIRST', 'TY_FORM'] : ['VS_FIRST']), FS_FULL0) : VS_DEVM ? build(glslDev(VS_FULL0), FS_FULL0) : null;
+  // (軽量化 2026-12-22)区間ごとの小さい版(morphGlsl.ts の glslSeg): 既定のトップの頂点シェーダーを、展開の時刻の区間ごとに分ける。式は同じ。?seg=0 で前のまま(1本)
+  const SEG = VS_DEVM && vsQs.get('seg') !== '0' && !END3D;
+  const progFirst = VS_SPLIT ? build(glslFirst(VS_FULL0, TYPE_FORM ? ['VS_FIRST', 'TY_FORM'] : ['VS_FIRST']), FS_FULL0) : VS_DEVM ? build(glslDev(SEG ? glslSeg(VS_FULL0, 0) : VS_FULL0), FS_FULL0) : null;
   const VS_MB_USE = VS_DEVM && MB3 ? glslDev(VS_MB) : VS_MB; // ブラー入りも 同じく小さい版(ほかの表現が要る時は ブラーを切る)
   const prog0 = progFirst ?? build(VS_FULL, FS_FULL);
   const fade = build(FADE_VS, FADE_FS);
@@ -2894,8 +2896,9 @@ export function mountMorph(root: HTMLElement) {
     if (spSt) return true;
     const ss = glslSpState(VS_FULL0), ds = glslSpDraw(VS_FULL0, SP_NG);
     if (!ss || !ds) { spBad = true; return false; }
-    spSt = build(ss, ST_FS); spDr = build(ds, FS_FULL0);
+    spSt = build(SEG ? glslSpState(glslSeg(VS_FULL0, 0)) : ss, ST_FS); spDr = build(ds, FS_FULL0);
     if (!spSt || !spDr) { console.error('sp: build failed'); spBad = true; return false; }
+    if (SEG) { sgSt[0] = spSt; sgLocS[0] = spLocS; }
     if (!gl.getExtension('EXT_color_buffer_float')) { spBad = true; return false; } // 浮動小数の表へ描くのに要る
     gl.activeTexture(gl.TEXTURE28);
     for (let i = 0; i < 4; i++) {
@@ -2923,15 +2926,31 @@ export function mountMorph(root: HTMLElement) {
       const keep = h.l; h.l = l; uhPlay(h); h.l = keep;
     }
   };
-  const spState = () => {
-    gl.useProgram(spSt); spReplay(spSt!, spLocS);
-    if (spUH < 0) spUH = 0; o1f(gl.getUniformLocation(spSt!, 'uStH'), SP_H);
+  // (?seg)区間ごとの「書く回」と、表を使えない時(送りの途中など)の「じかに描く回」。要る時に作る。次の区間の分は、前の区間の間に 1粒だけ通して 準備を済ませる(segWarm)
+  const sgSt: (WebGLProgram | null)[] = [], sgLocS: (WebGLUniformLocation | null | undefined)[][] = [];
+  const sgDv: (WebGLProgram | null)[] = [], sgLocD: (WebGLUniformLocation | null | undefined)[][] = [];
+  const sgWarmed: boolean[] = [true];
+  let sgK = 0, sgSince = 0;
+  const sgStGet = (k: number): WebGLProgram | null => {
+    if (sgSt[k] === undefined) { sgSt[k] = build(glslSpState(glslSeg(VS_FULL0, k)), ST_FS); sgLocS[k] = []; if (!sgSt[k]) console.error('seg: state build failed', k); }
+    return sgSt[k];
+  };
+  const sgDvGet = (k: number): WebGLProgram | null => {
+    if (k === 0) return progFirst;
+    if (sgDv[k] === undefined) { sgDv[k] = build(glslDev(glslSeg(VS_FULL0, k)), FS_FULL0); sgLocD[k] = []; if (!sgDv[k]) console.error('seg: draw build failed', k); }
+    return sgDv[k];
+  };
+  const spState = (warmK = -1) => {
+    const sk = warmK >= 0 ? warmK : SEG ? sgK : -1;
+    const sp = sk >= 0 ? sgStGet(sk) ?? spSt : spSt, sl = sk >= 0 && sgSt[sk] ? sgLocS[sk] : spLocS;
+    gl.useProgram(sp); spReplay(sp!, sl);
+    if (spUH < 0) spUH = 0; o1f(gl.getUniformLocation(sp!, 'uStH'), SP_H);
     gl.bindFramebuffer(gl.FRAMEBUFFER, spFb); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3]);
     gl.viewport(0, 0, 1024, SP_H);
     const dt0 = gl.isEnabled(gl.DEPTH_TEST), bl0 = gl.isEnabled(gl.BLEND);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     gl.disableVertexAttribArray(0); gl.vertexAttrib2f(0, 0, 0);
-    gl.drawArrays(gl.POINTS, 0, SP_NG);
+    gl.drawArrays(gl.POINTS, 0, warmK >= 0 ? 1 : SP_NG); // 準備の回は 1粒だけ(その粒は、すぐ後の 本番の回が 書き直す)
     gl.enableVertexAttribArray(0);
     if (dt0) gl.enable(gl.DEPTH_TEST); if (bl0) gl.enable(gl.BLEND);
     gl.bindFramebuffer(gl.FRAMEBUFFER, drawFbo); gl.viewport(0, 0, cv.width, cv.height);
@@ -4416,12 +4435,16 @@ export function mountMorph(root: HTMLElement) {
     gl!.uniform4f(uFrmN, lpSec ? lpNs : 0, TILES - 4096, lpSec && lpP > 0 ? lpP : 0, lpOff);
     // (?sp。2026-12-07)粒ごとの式を 1回だけ通す: 既定の展開(48)の 1.2秒から先だけ。描く回は 表を読んで 角を組み立てる(絵は同じ)
     const spNow = K > 0 && spWant() && !(lpSec && lpP > 0) && !mb3In && !e3On && !shadowOn && sFrom === 48 && sTo === 48 && devOn && devLoop(devT)[0] >= 1.25 && prog === progFirst && spPrep();
+    const sgT = SEG && devOn ? devLoop(devT)[0] : 0;
+    if (SEG && devOn) { const k = segOf(sgT); if (k !== sgK) { sgK = k; sgSince = performance.now(); } }
+    if (spNow && SEG && !sgWarmed[(sgK + 1) % SEGS.length] && performance.now() - sgSince > 1500) { const nk = (sgK + 1) % SEGS.length; sgWarmed[nk] = true; spState(nk); } // 次の区間の準備(止まるなら ここ)
     if (spNow) spState();
+    const sgDraw = !spNow && SEG && sgK > 0 && prog === progFirst && sFrom === 48 && sTo === 48 && devOn && !shadowOn ? sgDvGet(sgK) : null;
     if (K > 0) {
       gl!.enable(gl!.DEPTH_TEST);
       gl!.enable(gl!.BLEND);
       if (e3On && !e3Hide) gl!.blendEquation(gl!.MAX); // 網の別の版(?end=3d)の間だけ: 重なった骨は 濃いほうを取る(既定では e3On は いつも false)
-      if (spNow) spDrawP(); else
+      if (spNow) spDrawP(); else if (sgDraw) { gl!.useProgram(sgDraw); spReplay(sgDraw, sgLocD[sgK]); gl!.drawArraysInstanced(gl!.TRIANGLE_STRIP, 0, 4, TILES); gl!.useProgram(prog); } else
       gl!.drawArraysInstanced(gl!.TRIANGLE_STRIP, 0, 4, TILES);
       if (ST && prog === mb3Prog && stUse(bkT)) stCapture(drawFbo); else stOk = false;
       if (e3On) gl!.blendEquation(gl!.FUNC_ADD);

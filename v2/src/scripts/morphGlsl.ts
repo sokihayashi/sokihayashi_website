@@ -104,3 +104,30 @@ export function glslSpDraw(src: string, ng: number): string {
   const out = src.slice(0, i) + 'O stateOf(int id)' + body + src.slice(j + 1);
   return glslFirst(out.replace('precision highp int;\n', 'precision highp int;\nuniform highp sampler2D uSt0, uSt1, uSt2; uniform highp usampler2D uSt3;\n'), null);
 }
+
+// ---- 区間ごとの小さい版(?seg。2026-12-22) ----
+// 実測(M4 Max): 既定の頂点シェーダー(13場面入り)は、初めて描く時の準備で 約4.8秒 止まる。最初の区間だけなら 約0.45秒。
+// 展開(sDev)の中の 場面の分かれ道は 時刻の鎖なので、その区間の時刻では 通らない場面の呼び出しを 空の答え(dSegNo)に置き換え、
+// どこからも呼ばれなくなった場面の関数を 外す(外すのは glslFirst)。通る式は 全部入りと 1文字も変えない。
+// 区間の表(展開の時刻 t。to = その区間の終わり)。鎖(morphShaders.ts の sDev)の区切りと そろえること
+const SEG_FN = ['dGlyph', 'dWeb', 'dDrop', 'dSand', 'dChl', 'dGrass', 'dPlant', 'dObj', 'd4D', 'dTubes', 'dGal', 'dGask', 'dKSphere'];
+export const SEGS: { to: number; keep: string[] }[] = [
+  { to: 9.5, keep: ['dGlyph', 'dWeb', 'dDrop', 'dSand'] },  // 線・林・網・しずく → 砂
+  { to: 17.5, keep: ['dSand', 'dChl'] },                    // 砂 → クラドニ
+  { to: 36.0, keep: ['dChl', 'dGrass', 'dPlant'] },         // 焼けた紙・毛・植物
+  { to: 54.0, keep: ['dPlant', 'dObj', 'd4D'] },            // 機材・4次元
+  { to: 72.0, keep: ['dTubes', 'dGal'] },                   // 管・銀河
+  { to: 87.0, keep: ['dGask', 'dKSphere'] },                // 網 → クライン
+  { to: 1e9, keep: ['dKSphere'] },                          // クライン → 線へ戻る
+];
+export const segOf = (t: number): number => { for (let k = 0; k < SEGS.length; k++) if (t < SEGS[k].to) return k; return SEGS.length - 1; };
+export function glslSeg(src: string, k: number): string {
+  const head = 'O sDev(){';
+  const i = src.indexOf(head);
+  if (i < 0 || src.indexOf(head, i + 1) >= 0 || !SEGS[k]) return src;
+  let d = 0, j = i + head.length - 1;
+  for (; j < src.length; j++) { if (src[j] === '{') d++; else if (src[j] === '}' && --d === 0) break; }
+  let body = src.slice(i, j + 1);
+  for (const n of SEG_FN) if (!SEGS[k].keep.includes(n)) body = body.replace(new RegExp('\\b' + n + '\\((?:[^()]|\\([^()]*\\))*\\)', 'g'), 'dSegNo()');
+  return src.slice(0, i) + 'DP dSegNo(){ return dDot(vec3(0.0), vec2(0.0), 0.0, vec3(0.0)); }\n' + body + src.slice(j + 1);
+}
