@@ -29,7 +29,11 @@ import {
 } from './morphShaders';
 
 export function mountMorph(root: HTMLElement) {
-  const PERF = new URLSearchParams(location.search).get('perf') === '1'; // 計測(?perf=1 の時だけ、隅に数字を出す)
+  const PERF_Q = new URLSearchParams(location.search).get('perf');
+  const PERF = PERF_Q === '1' || PERF_Q === '2'; // 計測(?perf=1 の時だけ、隅に数字を出す。?perf=2 は 止まった所の記録も出す)
+  // (?perf=2。2026-12-22 本人「定期的に止まります」)止まったコマで 何をしていたかを記録する: そのコマと 1つ前のコマで呼んだ 重い命令の回数(プログラム作り・絵の送り込み)と、付けた印(perfNote)
+  const perfCnt: Record<string, number> = {}, perfNotes: string[] = [];
+  const perfNote = (m: string) => { if (PERF_Q === '2') perfNotes.push(m); };
   const perfT0 = PERF ? performance.now() : 0;
   let perfT1 = 0;
   const cv = root.querySelector<HTMLCanvasElement>('[data-canvas]')!;
@@ -61,6 +65,12 @@ export function mountMorph(root: HTMLElement) {
   };
   // 字を絵に組み込む版(試し ?type=mix)。この時だけ、頂点シェーダーに字の式を入れる(既定のシェーダーは 1文字も変わらない)。
   // 頂点シェーダーが読む絵は 16枚(字の距離の絵で 15 → 16)。足りない端末では 字を出さない(絵は既定のまま)
+  if (PERF_Q === '2') {
+    const g = gl as unknown as Record<string, (...a: unknown[]) => unknown>;
+    for (const [n, k] of [['linkProgram', 'link'], ['texImage2D', 'tex'], ['texSubImage2D', 'sub'], ['texStorage2D', 'sto'], ['bufferData', 'buf'], ['getProgramParameter', 'ask'], ['readPixels', 'read']] as const) {
+      const o = g[n].bind(gl); g[n] = (...a: unknown[]) => { perfCnt[k] = (perfCnt[k] ?? 0) + 1; return o(...a); };
+    }
+  }
   const TYPE_FORM = root.dataset.set === '3d' && new URLSearchParams(location.search).get('type') === 'mix' && (gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) as number) >= 16;
   const VS_TY = TYPE_FORM ? VS.replace('precision highp int;\n', 'precision highp int;\n#define TY_FORM 1\n') : VS;
   // 網の別の版(試し ?end=3d。2026-12-01): 網の場面(72〜84秒)を、120胞体の骨組みを中から見る絵に差し替える。この時だけ、シェーダーに その式を入れる(既定のシェーダーは 前処理の後 1文字も変わらない)
@@ -2932,12 +2942,12 @@ export function mountMorph(root: HTMLElement) {
   const sgWarmed: boolean[] = [true];
   let sgK = 0, sgSince = 0;
   const sgStGet = (k: number): WebGLProgram | null => {
-    if (sgSt[k] === undefined) { sgSt[k] = build(glslSpState(glslSeg(VS_FULL0, k)), ST_FS); sgLocS[k] = []; if (!sgSt[k]) console.error('seg: state build failed', k); }
+    if (sgSt[k] === undefined) { perfNote('st' + k); sgSt[k] = build(glslSpState(glslSeg(VS_FULL0, k)), ST_FS); sgLocS[k] = []; if (!sgSt[k]) console.error('seg: state build failed', k); }
     return sgSt[k];
   };
   const sgDvGet = (k: number): WebGLProgram | null => {
     if (k === 0) return progFirst;
-    if (sgDv[k] === undefined) { sgDv[k] = build(glslDev(glslSeg(VS_FULL0, k)), FS_FULL0); sgLocD[k] = []; if (!sgDv[k]) console.error('seg: draw build failed', k); }
+    if (sgDv[k] === undefined) { perfNote('dv' + k); sgDv[k] = build(glslDev(glslSeg(VS_FULL0, k)), FS_FULL0); sgLocD[k] = []; if (!sgDv[k]) console.error('seg: draw build failed', k); }
     return sgDv[k];
   };
   const spState = (warmK = -1) => {
@@ -3551,12 +3561,19 @@ export function mountMorph(root: HTMLElement) {
     document.body.appendChild(el);
     const iv: number[] = [], at: number[] = [], js: number[] = [];
     const SC: [number, string][] = [[2, '線'], [4.6, '林'], [9.5, 'しずく'], [17.5, '砂・クラドニ'], [19.6, '焼けた紙'], [27.5, '芽'], [34.5, '植物'], [42.8, '機材'], [56, '4次元の輪'], [62, '管'], [72, '銀河'], [84, '網'], [99.5, 'クライン'], [1e9, '線へ戻る']];
-    let prev = 0, shown = 0, n = 0, first = '', stall = 0, stallAt = 0;
+    let prev = 0, shown = 0, n = 0, first = '', stall = 0, stallAt = 0, lastTags = '';
+    const stalls: string[] = [];
     return {
       el,
       frame(t: number, jsMs: number) {
         n++;
         if (n === 1) first = `mount ${perfT0.toFixed(0)}ms / build ${(perfT1 - perfT0).toFixed(0)} / 1st frame ${(performance.now() - perfT1).toFixed(0)}`;
+        if (PERF_Q === '2') {
+          let tags = ''; for (const k in perfCnt) { if (perfCnt[k]) tags += ` ${k}${perfCnt[k]}`; perfCnt[k] = 0; }
+          if (perfNotes.length) { tags += ' [' + perfNotes.join(',') + ']'; perfNotes.length = 0; }
+          if (prev && n > 3 && (t - prev > 120 || jsMs > 80)) { const d = devOn ? devLoop(devT)[0] : -1; stalls.push(`${d.toFixed(1)}s ${(t - prev).toFixed(0)}ms js${jsMs.toFixed(0)} |${lastTags}|${tags}`); if (stalls.length > 14) stalls.shift(); }
+          lastTags = tags;
+        }
         if (prev) { iv.push(t - prev); at.push(t); js.push(jsMs); if (t - prev > stall) { stall = t - prev; stallAt = t; } } // いちばん長く止まった所(最初の絵のシェーダーの準備、機材の読み込み など)
         prev = t;
         while (at.length && at[0] < t - 2000) { at.shift(); iv.shift(); js.shift(); }
@@ -3568,6 +3585,7 @@ export function mountMorph(root: HTMLElement) {
         let sc = devOn ? '' : 'band';
         if (devOn) for (const [e, name] of SC) if (dl < e) { sc = name; break; }
         el.textContent = `${avg.toFixed(1)}ms avg  ${mx.toFixed(0)} max  ${(1000 / avg).toFixed(0)}fps  >22ms ${Math.round((over / iv.length) * 100)}%  js ${(jsum / iv.length).toFixed(1)}\n${sc} ${dl >= 0 ? dl.toFixed(1) + 's' : ''}  ${cv.width}x${cv.height} @${(cv.width / Math.max(1, vw)).toFixed(2)} (dpr ${(window.devicePixelRatio || 1).toFixed(2)})${Q_AUTO || qLv ? ` q${qLv}${qLock ? ' lock' : Q_AUTO ? ' auto' : ''}` : ''}${progFirst ? (vsFirstOn ? ' vs:first' : ' vs:full') : ''}\n${first} / longest ${stall.toFixed(0)}ms @${(stallAt / 1000).toFixed(1)}s`;
+        if (PERF_Q === '2') { el.style.whiteSpace = 'pre-wrap'; el.style.maxWidth = '92vw'; el.textContent += '\n' + stalls.join('\n'); (window as unknown as Record<string, unknown>).__stalls = stalls; }
       },
     };
   })() : null;
@@ -4437,7 +4455,7 @@ export function mountMorph(root: HTMLElement) {
     const spNow = K > 0 && spWant() && !(lpSec && lpP > 0) && !mb3In && !e3On && !shadowOn && sFrom === 48 && sTo === 48 && devOn && devLoop(devT)[0] >= 1.25 && prog === progFirst && spPrep();
     const sgT = SEG && devOn ? devLoop(devT)[0] : 0;
     if (SEG && devOn) { const k = segOf(sgT); if (k !== sgK) { sgK = k; sgSince = performance.now(); } }
-    if (spNow && SEG && !sgWarmed[(sgK + 1) % SEGS.length] && performance.now() - sgSince > 1500) { const nk = (sgK + 1) % SEGS.length; sgWarmed[nk] = true; spState(nk); } // 次の区間の準備(止まるなら ここ)
+    if (spNow && SEG && !sgWarmed[(sgK + 1) % SEGS.length] && performance.now() - sgSince > 1500) { const nk = (sgK + 1) % SEGS.length; sgWarmed[nk] = true; perfNote('warm' + nk); spState(nk); } // 次の区間の準備(止まるなら ここ)
     if (spNow) spState();
     const sgDraw = !spNow && SEG && sgK > 0 && prog === progFirst && sFrom === 48 && sTo === 48 && devOn && !shadowOn ? sgDvGet(sgK) : null;
     if (K > 0) {
