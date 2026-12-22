@@ -11,7 +11,7 @@
 // 指: 触れた所の端子が その場で抜ける。なぞった向きが 風向きになる。触らなければ、数本が先に抜け、そのあと風上から順に抜ける。 ?perf=1 で 隅に数字。
 export function mountSeedhead(cv, hud, opt = {}) {
   const T0 = performance.now();
-  const EXT = !!opt.gl, PERF = !!opt.perf, TRAIL = opt.trail ?? 0, TAIL = opt.tail ?? 1, SPEED = opt.speed ?? 1, ZOOM = opt.zoom ?? 1, LOOP = opt.loop ?? true;
+  const EXT = !!opt.gl, PERF = !!opt.perf, TRAIL = opt.trail ?? 0, TAIL = opt.tail ?? 0, SPEED = opt.speed ?? 1, ZOOM = opt.zoom ?? 1, LOOP = opt.loop ?? true;
   const gl = opt.gl || cv.getContext('webgl2', { antialias: false, alpha: false, depth: true, powerPreference: 'high-performance' });
   if (!gl) return null;
   let W = 1, H = 1, A = 1, DPR = 1;
@@ -146,7 +146,7 @@ void seedFrame(int si, out vec3 pos, out vec3 ax, out vec3 e1, out vec3 e2, out 
 }`;
   const VS_LINE = COMMON + `
 layout(location=0) in vec2 q; layout(location=1) in vec3 a; layout(location=2) in vec3 b; layout(location=3) in vec4 m;
-uniform vec2 uRes; uniform float uPx, uTr; uniform float uPm[6]; uniform vec3 uF0, uF1;
+uniform vec2 uRes; uniform float uPx, uTr; uniform float uPm[6]; uniform vec3 uF0, uF1; uniform sampler2D uVl; uniform vec4 uVq; uniform int uNS; uniform float uVw;   // uVq: x = 露光(秒) / y = CSS px → この面の画素 / z = 道の外へ広げる幅(CSS px) / w = 動きの長さの上限(CSS px)
 out float vE; out float vW; out float vB;
 vec3 P(vec3 c, float e) {
   int md = int(m.x + 0.5);
@@ -172,10 +172,22 @@ vec3 P(vec3 c, float e) {
 }
 void main() {
   int md0 = int(m.x + 0.5); bool ok = md0 != 13;                               // 軌跡の回: 動いている物(挿さりに行く・抜ける・飛ぶ端子、落ちる花びら、指の筋)だけを描く
-  if (uTr > 0.5) { ok = md0 == 13; if (md0 == 1 || md0 == 2 || md0 == 12) ok = texelFetch(uS, ivec2(int(m.y + 0.5), 3), 0).w > 0.5; else if (md0 == 8) ok = uPm[int(m.y + 0.5)] > 0.5; }
+  bool core = abs(m.z - 0.123) < 0.0005;                                       // 速さの面にだけ書く芯の線
+  if (uTr > 1.5) ok = core; else if (core) ok = false;
+  else if (uTr > 0.5) { ok = md0 == 13; if (md0 == 1 || md0 == 2 || md0 == 12) ok = texelFetch(uS, ivec2(int(m.y + 0.5), 3), 0).w > 0.5; else if (md0 == 8) ok = uPm[int(m.y + 0.5)] > 0.5; }
   if (!ok) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vE = 0.0; vW = 0.0; vB = 0.0; return; }
   vec4 ca = uVP * vec4(P(a, 0.0), 1.0), cb = uVP * vec4(P(b, 1.0), 1.0);
   if (ca.w < 0.03 || cb.w < 0.03 || ca.w > 30.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vE = 0.0; vW = 0.0; vB = 0.0; return; }
+  if (uTr > 1.5) {                                                             // 速さの面(ヒーローの残像の入力): 露光の間に この線が通った所(少し前の位置 〜 いまの位置)を覆い、動き(CSS px)と重み 1 を足す
+    vec4 vl = texelFetch(uVl, ivec2(md0 == 8 ? uNS + int(m.y + 0.5) : int(m.y + 0.5), 0), 0);
+    vec2 mv = vl.xy * uVq.x; float ml = length(mv); if (ml > uVq.w) { mv *= uVq.w / ml; ml = uVq.w; }
+    if (vl.w < 0.5 || ml < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vE = 0.0; vW = 0.0; vB = 0.0; return; }
+    vec2 sa2 = ca.xy / ca.w * uRes * 0.5, sb2 = cb.xy / cb.w * uRes * 0.5, dd = sb2 - sa2; float LL = length(dd); dd = LL > 1e-4 ? dd / LL : vec2(1.0, 0.0);
+    vec2 vp = vec2(mv.x, -mv.y) * uVq.y, vn = vp / max(length(vp), 1e-4), pn = vec2(-vn.y, vn.x); float Wp = uVq.z * uVq.y, e = q.x * 2.0 - 1.0;
+    float sd = dot(pn, dd) * e; vec2 base = mix(sa2, sb2, q.x) + dd * (e * Wp) + pn * (Wp * (abs(sd) > 0.05 ? sign(sd) : e));
+    vec2 p2 = q.y > 0.0 ? base + vn * Wp : base - vp - vn * Wp;
+    gl_Position = vec4(p2 / (uRes * 0.5), 0.0, 1.0); vE = mv.x; vW = mv.y; vB = uVw; return;
+  }
   vec2 sa = ca.xy / ca.w * uRes * 0.5, sb = cb.xy / cb.w * uRes * 0.5, d = sb - sa; float L = length(d); d = L > 1e-4 ? d / L : vec2(1.0, 0.0);
   float w = m.z * uPx * 0.5 + 1.0; vec4 c = mix(ca, cb, q.x);
   vec2 off = vec2(-d.y, d.x) * (q.y * w) + d * ((q.x * 2.0 - 1.0) * 0.5);
@@ -185,7 +197,9 @@ void main() {
 }`;
   const FS_LINE = `#version 300 es
 precision highp float; in float vE; in float vW; in float vB; uniform float uTr; out vec4 o;
-void main() { float al = clamp(vW + 0.5 - abs(vE), 0.0, 1.0); o = uTr > 0.5 ? vec4(vec3(vB * al * 0.85), 1.0) : vec4(vec3(vB), al); }`;
+void main() {
+  if (uTr > 1.5) { o = vec4(vE * vB, vW * vB, vB, 1.0); return; }
+  float al = clamp(vW + 0.5 - abs(vE), 0.0, 1.0); o = uTr > 0.5 ? vec4(vec3(vB * al * 0.85), 1.0) : vec4(vec3(vB), al); }`;
   const VS_FILL = COMMON + `
 layout(location=0) in vec3 v; layout(location=1) in float seed; uniform int uMode;
 void main() {
@@ -201,7 +215,7 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   const prog = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p)); return p; };
   const pL = prog(VS_LINE, FS_LINE), pF = prog(VS_FILL, FS_FILL);
   const Ul = {}, Uf = {};
-  for (const n of ['uS', 'uVP', 'uCam', 'uR', 'uU', 'uRes', 'uPx', 'uWrap', 'uT', 'uH', 'uHC', 'uTail', 'uTr', 'uPm', 'uF0', 'uF1']) Ul[n] = gl.getUniformLocation(pL, n);
+  for (const n of ['uS', 'uVP', 'uCam', 'uR', 'uU', 'uRes', 'uPx', 'uWrap', 'uT', 'uH', 'uHC', 'uTail', 'uTr', 'uPm', 'uF0', 'uF1', 'uVl', 'uVq', 'uNS', 'uVw']) Ul[n] = gl.getUniformLocation(pL, n);
   for (const n of ['uS', 'uVP', 'uCam', 'uR', 'uU', 'uMode', 'uWrap', 'uT', 'uH', 'uHC']) Uf[n] = gl.getUniformLocation(pF, n);
   const tShader = performance.now() - T0;
 
@@ -209,6 +223,7 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   const seg = []; const S = (a, b, md, si, w, e) => seg.push(a[0], a[1], a[2], b[0], b[1], b[2], md, si, w, e || 0);
   let rt = 9; const r2 = () => { rt = (rt * 16807) % 2147483647; return rt / 2147483647; };
   for (let si = 0; si < NS; si++) {
+    S([0, 0, 0.050], [0, 0, 0.042], 0, si, 0.123);                                // 速さの面に書く芯(端子の軸)。ふつうの絵には出さない
     for (const side of [-1, 1]) {
       for (let k = 0; k < PROF.length - 1; k++) S([PROF[k][0] * mm, PROF[k][1] * mm, side], [PROF[k + 1][0] * mm, PROF[k + 1][1] * mm, side], 1, si, 1.5);
       S([0, 3.325 * mm, side], [-1, 3.325 * mm, side], 1, si, 1.5);                 // 切れ端のケーブルの外皮(径 6.65mm)
@@ -249,6 +264,7 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
     }
     for (let i = 0; i < NA; i++) for (let j = 0; j < NC; j++) { const A0 = base + i * (NC + 1) + j, B0 = A0 + 1, C0 = A0 + NC + 1, D0 = C0 + 1; ti.push(A0, C0, B0, B0, C0, D0); }
     for (let j = 0; j <= NC; j += 2) for (let i = 0; i < NA; i++) S(grid[i][j], grid[i + 1][j], 8, k, j === 0 || j === NC ? 1.5 : 0.8);
+    S(grid[12][NC / 2], grid[13][NC / 2], 8, k, 0.123);                         // 速さの面に書く芯(中央の脈)。ふつうの絵には出さない
     const dot_ = (q, w) => S(q, add(q, [0, 0, 0.0006]), 8, k, w);
     for (let i = 3; i <= NA - 3; i++) dot_(lerp3(grid[i][NC / 2], grid[i + 1][NC / 2], 0.5), 3.0);                       // 中央の脈に 鋲の列
     for (let n = 0; n < 26; n++) { const i = 2 + Math.floor(R01() * 9), j = 1 + Math.floor(R01() * (NC - 2)); if (j === NC / 2) continue; dot_(lerp3(grid[i][j], grid[i + 1][j + 1], R01()), 1.6 + 1.2 * R01()); }   // 喉もとの斑点
@@ -311,7 +327,7 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   // ---- 描く ----
   let t = 0, last = performance.now(), first = 0, frames = 0, fpsT = performance.now(), fps = 0, flying = 0, tGone = -1, byFinger = 0;
   LN = new Float32Array(NS * 3); const LV = new Float32Array(NS * 3);
-  const reset = () => { hist.fill(0); sow(); plan(); HD.fill(0); HV.fill(0); HA.fill(0); pdx = pdy = 0; wind = WD0.slice(); t = 0; TA = 0; PULL = 0; tGone = -1; byFinger = 0; LN.fill(0); LV.fill(0); for (let k = 0; k < 6; k++) { TA_[k] = 0; TV[k] = 0; TD[k] = null; } };
+  const reset = () => { hist.fill(0); pcOk.fill(0); sow(); plan(); HD.fill(0); HV.fill(0); HA.fill(0); pdx = pdy = 0; wind = WD0.slice(); t = 0; TA = 0; PULL = 0; tGone = -1; byFinger = 0; LN.fill(0); LV.fill(0); for (let k = 0; k < 6; k++) { TA_[k] = 0; TV[k] = 0; TD[k] = null; } };
   window.__seed = { n: NS, segs: NSEG, reset, state: () => ({ t, TA, byFinger, H: HD.slice(), pet: TA_.slice() }) };
   const proxAt = (w, r, x, y) => { const q = project(w); if (q[2] <= 0) return 0; const d2 = ((q[0] - x) ** 2 + (q[1] - y) ** 2) / (r * r); return d2 < 1 ? (1 - d2) ** 2 : 0; }, prox = (w, r) => proxAt(w, r, px, py);
   const pQ = prog(`#version 300 es
@@ -352,6 +368,18 @@ vec3 ramp(float x) {   // 0 = いちばん古い光(地へ溶ける)… 1 = 芯�
 }
 void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0.72 * u), a = smoothstep(1.0, 0.86, e) * pow(max(0.0, 1.0 - u), 1.15) * uK; o = vec4(ramp(x) * a, 1.0); }`), Ut: any = {}, vaoTl = gl.createVertexArray();
   for (const n of ['uHs', 'uVP', 'uRes', 'uHW', 'uPS', 'uMinPx', 'uNT', 'uM', 'uK']) Ut[n] = gl.getUniformLocation(pT_, n);
+  const vel = new Float32Array(NT * 4), pcs = new Float32Array(NT * 2), pcOk = new Uint8Array(NT), vTex = gl.createTexture(); let velDirty = false;
+  gl.bindTexture(gl.TEXTURE_2D, vTex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NT, 1, 0, gl.RGBA, gl.FLOAT, vel); gl.bindTexture(gl.TEXTURE_2D, tex);
+  // 速さの面を書く(呼ぶ側が 描く先・大きさ・足し算の合成を 用意しておく)。w・h = 面の大きさ / k = CSS px → 面の画素 / ex = 露光(秒) / W = 道の外へ広げる幅(CSS px) / lmax = 長さの上限(CSS px)
+  const velocity = (w, h, k, ex, Wd, lmax, wt = 1) => {
+    gl.useProgram(pL); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, vTex); if (velDirty) { gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NT, 1, gl.RGBA, gl.FLOAT, vel); velDirty = false; }
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniformMatrix4fv(Ul.uVP, false, VP); gl.uniform3fv(Ul.uCam, CAM); gl.uniform3fv(Ul.uR, RT); gl.uniform3fv(Ul.uU, UPV); gl.uniform1i(Ul.uS, 0); gl.uniform1i(Ul.uVl, 1); gl.uniform1i(Ul.uNS, NS);
+    gl.uniform2f(Ul.uRes, w, h); gl.uniform1f(Ul.uPx, 1); gl.uniform1f(Ul.uWrap, WRAP); gl.uniformMatrix4fv(Ul.uT, false, TM); gl.uniform3fv(Ul.uH, HD); gl.uniform3fv(Ul.uHC, sub(carry(CB, false), CB)); gl.uniform1f(Ul.uTail, NQ * PIECE - PULL - 0.03);
+    gl.uniform1f(Ul.uTr, 2); gl.uniform4f(Ul.uVq, ex, k, Wd, lmax); gl.uniform1f(Ul.uVw, wt);
+    gl.bindVertexArray(vaoL); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, NSEG); gl.bindVertexArray(null); gl.uniform1f(Ul.uTr, 0);
+  };
   let trW = 0, trH = 0, trI = 0, outW = 0, outH = 0, F0 = [0, 0, -50], F1 = [0, 0, -50], fOn = false;
   const draw = () => {
     const now = performance.now(), dt0 = Math.min(0.05, (now - last) / 1000), fr = 60 * dt0 * SPEED; last = now; const dt = dt0 * SPEED; t += dt; TA += dt;
@@ -408,6 +436,12 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
     if (left === 0) { if (tGone < 0) tGone = t; if (LOOP && t - tGone > 7 && now - lastTouch > 2500) reset(); }       // 全部飛んだら、また百合から(いまは切り替え)
     gl.bindTexture(gl.TEXTURE_2D, tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NS, 4, gl.RGBA, gl.FLOAT, sdata);
     const PM = TD.map((d) => (d ? 1 : 0));
+    { // 物ごとの 画面の上の速さ(CSS px / 秒)と「動いている」印。ヒーローの残像(速さの面)へ渡す
+      const put = (n, w, mv) => { const q = project(w), o = n * 4, x = q[0] / DPR, y = q[1] / DPR, okp = pcOk[n] && q[2] > 0 && dt0 > 1e-4;
+        vel[o] = okp ? (x - pcs[n * 2]) / dt0 : 0; vel[o + 1] = okp ? (y - pcs[n * 2 + 1]) / dt0 : 0; vel[o + 3] = mv; pcs[n * 2] = x; pcs[n * 2 + 1] = y; pcOk[n] = q[2] > 0 ? 1 : 0; };
+      for (let i = 0; i < NS; i++) { const o = i * 4; put(i, [sdata[o] + sdata[NS * 4 + o] * 0.046, sdata[o + 1] + sdata[NS * 4 + o + 1] * 0.046, sdata[o + 2] + sdata[NS * 4 + o + 2] * 0.046], sdata[NS * 12 + o + 3]); }
+      for (let k = 0; k < 6; k++) put(NS + k, tAt(k, TEP[k].pts[2]), TD[k] && t - TD[k].t < 5 ? 1 : 0);
+      velDirty = true; }
     if (TAIL) {                                                                    // 尾の道すじ: いまの位置(0番)と、40分の1秒ごとに取った 過去の位置(1〜22番)。動いていない物は 印 0(尾を出さない)
       const RW = NT * 4; hAcc += dt0;
       if (hAcc > 1 / 40) { hAcc = Math.min(hAcc - 1 / 40, 1 / 40); hist.copyWithin(RW, 0, RW * TM_); }
@@ -417,7 +451,7 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
     }
     const setL = (w, h, px, tr) => { gl.useProgram(pL); gl.uniformMatrix4fv(Ul.uVP, false, VP); gl.uniform3fv(Ul.uCam, CAM); gl.uniform3fv(Ul.uR, RT); gl.uniform3fv(Ul.uU, UPV); gl.uniform1i(Ul.uS, 0);
       gl.uniform2f(Ul.uRes, w, h); gl.uniform1f(Ul.uPx, px); gl.uniform1f(Ul.uWrap, WRAP); gl.uniformMatrix4fv(Ul.uT, false, TM); gl.uniform3fv(Ul.uH, HD); gl.uniform3fv(Ul.uHC, HC); gl.uniform1f(Ul.uTail, NQ * PIECE - PULL - 0.03);
-      gl.uniform1f(Ul.uTr, tr); gl.uniform1fv(Ul.uPm, PM); gl.uniform3fv(Ul.uF0, F0); gl.uniform3fv(Ul.uF1, F1); };
+      gl.uniform1f(Ul.uTr, tr); gl.uniform1i(Ul.uVl, 1); gl.uniform1i(Ul.uNS, NS); gl.uniform1fv(Ul.uPm, PM); gl.uniform3fv(Ul.uF0, F0); gl.uniform3fv(Ul.uF1, F1); };
     // 指の筋: 花の頭を通る面の上で、前のコマの指の位置から いまの位置まで
     { const unp = (x, y) => { const tx = (A >= 1 ? 0.45 : 0.29) / ZOOM, ty = tx / A, d = add(add(FW, mul(RT, (x / W * 2 - 1) * tx)), mul(UPV, (1 - y / H * 2) * ty)); return add(CAM, mul(d, dot(sub(add(CB, HD), CAM), FW))); };
       if (on) { const c = unp(px, py); F0 = fOn ? F1 : c; F1 = c; fOn = true; } else { fOn = false; F0 = F1 = [0, 0, -50]; } }
@@ -457,6 +491,6 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
     if (!EXT) requestAnimationFrame(draw);
   };
   if (!EXT) requestAnimationFrame(draw);
-  return { frame: draw, setSize, reset, texture: () => outT, state: () => ({ t, TA, byFinger, flying }),
+  return { frame: draw, setSize, reset, velocity, texture: () => outT, state: () => ({ t, TA, byFinger, flying }),
     down: (x, y) => { pOn = false; pdx = pdy = 0; onMove({ clientX: x, clientY: y, isPrimary: true }); poke = 1; kx = px; ky = py; }, move: (x, y) => onMove({ clientX: x, clientY: y, isPrimary: true }), up: () => { pOn = false; px = py = -1e4; } };
 }
