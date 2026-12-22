@@ -11,7 +11,7 @@
 // 指: 触れた所の端子が その場で抜ける。なぞった向きが 風向きになる。触らなければ、数本が先に抜け、そのあと風上から順に抜ける。 ?perf=1 で 隅に数字。
 export function mountSeedhead(cv, hud, opt = {}) {
   const T0 = performance.now();
-  const EXT = !!opt.gl, PERF = !!opt.perf, TRAIL = opt.trail ?? 1, SPEED = opt.speed ?? 1;
+  const EXT = !!opt.gl, PERF = !!opt.perf, TRAIL = opt.trail ?? 1, SPEED = opt.speed ?? 1, ZOOM = opt.zoom ?? 1, LOOP = opt.loop ?? true;
   const gl = opt.gl || cv.getContext('webgl2', { antialias: false, alpha: false, depth: true, powerPreference: 'high-performance' });
   if (!gl) return null;
   let W = 1, H = 1, A = 1, DPR = 1;
@@ -39,7 +39,7 @@ export function mountSeedhead(cv, hud, opt = {}) {
   const FW = nrm(sub(TGT, CAM)), RT = nrm(cross(FW, UP)), UPV = cross(RT, FW);
   const VP = new Float32Array(16);
   const setVP = () => {
-    const tx = A >= 1 ? 0.45 : 0.29, ty = tx / A, n = 0.02, f = 20;
+    const tx = (A >= 1 ? 0.45 : 0.29) / ZOOM, ty = tx / A, n = 0.02, f = 20;
     const V = [RT[0], UPV[0], -FW[0], 0, RT[1], UPV[1], -FW[1], 0, RT[2], UPV[2], -FW[2], 0, -dot(RT, CAM), -dot(UPV, CAM), dot(FW, CAM), 1];
     const P = [1 / tx, 0, 0, 0, 0, 1 / ty, 0, 0, 0, 0, -(f + n) / (f - n), -1, 0, 0, -2 * f * n / (f - n), 0];
     for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += P[k * 4 + r] * V[c * 4 + k]; VP[c * 4 + r] = s; }
@@ -372,14 +372,14 @@ precision highp float; in vec2 v; uniform sampler2D uT; uniform float uK, uSub; 
     }
     poke = 0;
     PULL += (PIECE * minQ - PULL) * (1 - Math.exp(-dt * 2.5));                      // 輪は、先頭が抜けたぶんだけ 根元へ たぐり寄せられる
-    if (left === 0) { if (tGone < 0) tGone = t; if (t - tGone > 7 && now - lastTouch > 2500) reset(); }       // 全部飛んだら、また百合から(いまは切り替え)
+    if (left === 0) { if (tGone < 0) tGone = t; if (LOOP && t - tGone > 7 && now - lastTouch > 2500) reset(); }       // 全部飛んだら、また百合から(いまは切り替え)
     gl.bindTexture(gl.TEXTURE_2D, tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NS, 4, gl.RGBA, gl.FLOAT, sdata);
     const PM = TD.map((d) => (d ? 1 : 0));
     const setL = (w, h, px, tr) => { gl.useProgram(pL); gl.uniformMatrix4fv(Ul.uVP, false, VP); gl.uniform3fv(Ul.uCam, CAM); gl.uniform3fv(Ul.uR, RT); gl.uniform3fv(Ul.uU, UPV); gl.uniform1i(Ul.uS, 0);
       gl.uniform2f(Ul.uRes, w, h); gl.uniform1f(Ul.uPx, px); gl.uniform1f(Ul.uWrap, WRAP); gl.uniformMatrix4fv(Ul.uT, false, TM); gl.uniform3fv(Ul.uH, HD); gl.uniform3fv(Ul.uHC, HC); gl.uniform1f(Ul.uTail, NQ * PIECE - PULL - 0.03);
       gl.uniform1f(Ul.uTr, tr); gl.uniform1fv(Ul.uPm, PM); gl.uniform3fv(Ul.uF0, F0); gl.uniform3fv(Ul.uF1, F1); };
     // 指の筋: 花の頭を通る面の上で、前のコマの指の位置から いまの位置まで
-    { const unp = (x, y) => { const tx = A >= 1 ? 0.45 : 0.29, ty = tx / A, d = add(add(FW, mul(RT, (x / W * 2 - 1) * tx)), mul(UPV, (1 - y / H * 2) * ty)); return add(CAM, mul(d, dot(sub(add(CB, HD), CAM), FW))); };
+    { const unp = (x, y) => { const tx = (A >= 1 ? 0.45 : 0.29) / ZOOM, ty = tx / A, d = add(add(FW, mul(RT, (x / W * 2 - 1) * tx)), mul(UPV, (1 - y / H * 2) * ty)); return add(CAM, mul(d, dot(sub(add(CB, HD), CAM), FW))); };
       if (on) { const c = unp(px, py); F0 = fOn ? F1 : c; F1 = c; fOn = true; } else { fOn = false; F0 = F1 = [0, 0, -50]; } }
     if (TRAIL) {                                                                   // 軌跡: 前のコマまでの軌跡を薄めて敷き、動いている物だけを 重ねて焼く(半分の解像度)
       const tw = Math.max(2, W >> 1), th = Math.max(2, H >> 1);

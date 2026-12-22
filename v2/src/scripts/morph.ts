@@ -18,6 +18,7 @@
 // 確認用: window.__morph = { phase(v), auto(on), draw(pts), state }
 
 import { makeSfx } from './sfx';
+import { mountSeedhead } from './seedhead';
 import { glslFirst, glslDev, glslSpState, glslSpDraw, glslSeg, segOf, SEGS } from './morphGlsl';
 import type { Poster, PosterLayer } from './typeKit';
 import type { TypeForm } from './typeForm';
@@ -84,6 +85,8 @@ export function mountMorph(root: HTMLElement) {
   // (試作 ?mb=2。2026-12-05 本人「色あるのかっこいいじゃん」)?mb=1 の続き: 網・焼けた紙・毛のクラドニ・管・銀河 だけに、色の順を参照どおりに。シェーダーの式(MB4)は ?mb=1 と同じ物を使う
   // ?nav=1(入口の試作)は、動きのブラー(?mb=3&mball=1)も一緒に入れる。&mb=0 で外す / &mb=… や &mball=… を書けば そちらが先
   const NAV1 = new URLSearchParams(location.search).get('nav') === '1';
+  const SEED_K = parseFloat(new URLSearchParams(location.search).get('seedk') ?? '1') || 1, SEED_K2 = parseFloat(new URLSearchParams(location.search).get('seedk2') ?? '1') || 1;
+  const SEED1 = new URLSearchParams(location.search).get('seed') === '1'; // 試し: 端子の百合 → 綿毛の球 を 27〜39.5秒に重ねる(既定は off)
   // (試作 ?st=1。2026-12-07 本人「やってみて」)速さの面を、ふつうの描画が書き残した 粒の位置から描く(粒の形の式を 1コマに 1回しか通さない)
   const ST = NAV1 && new URLSearchParams(location.search).get('st') === '1';
   const MBQ = new URLSearchParams(location.search).get('mb') ?? (NAV1 ? '3' : null);
@@ -3589,6 +3592,48 @@ export function mountMorph(root: HTMLElement) {
       },
     };
   })() : null;
+  // ---- (試し ?seed=1)端子の百合 → 綿毛の球 を ヒーローに重ねる ----
+  let seedApi: any = null, seedIn = false, seedQP: WebGLProgram | null = null, seedQU: any = null, seedVao: WebGLVertexArrayObject | null = null, seedSeen = 0;
+  const seedInWin = () => SEED1 && devOn && devLoop(devT)[0] >= 27 && devLoop(devT)[0] < 39.5;
+  const seedXY = (e: PointerEvent): [number, number] => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  if (SEED1) {
+    root.addEventListener('pointerdown', (e) => { if (seedApi && seedInWin() && e.isPrimary) { const [x, y] = seedXY(e); seedApi.down(x, y); } });
+    root.addEventListener('pointermove', (e) => { if (seedApi && seedInWin() && e.isPrimary) { const [x, y] = seedXY(e); seedApi.move(x, y); } });
+    const upS = (e: PointerEvent) => { if (seedApi && e.pointerType !== 'mouse') seedApi.up(); };
+    root.addEventListener('pointerup', upS); root.addEventListener('pointercancel', upS);
+  }
+  const seedDraw = (w: number) => {
+    if (w <= 0) { seedIn = false; return; }
+    const g = gl!;
+    // この GL の状態を 覚えておいて、描いたあとに戻す(ヒーローは 既定の頂点配列・決まった番のテクスチャに頼っている)
+    const sv = { prog: g.getParameter(g.CURRENT_PROGRAM), vao: g.getParameter(g.VERTEX_ARRAY_BINDING), ab: g.getParameter(g.ARRAY_BUFFER_BINDING), fb: g.getParameter(g.DRAW_FRAMEBUFFER_BINDING), rfb: g.getParameter(g.READ_FRAMEBUFFER_BINDING), rb: g.getParameter(g.RENDERBUFFER_BINDING), vp: g.getParameter(g.VIEWPORT), at: g.getParameter(g.ACTIVE_TEXTURE),
+      blend: g.isEnabled(g.BLEND), depth: g.isEnabled(g.DEPTH_TEST), pof: g.isEnabled(g.POLYGON_OFFSET_FILL), dm: g.getParameter(g.DEPTH_WRITEMASK), df: g.getParameter(g.DEPTH_FUNC), cc: g.getParameter(g.COLOR_CLEAR_VALUE),
+      be: g.getParameter(g.BLEND_EQUATION_RGB), bs: g.getParameter(g.BLEND_SRC_RGB), bd: g.getParameter(g.BLEND_DST_RGB), bsa: g.getParameter(g.BLEND_SRC_ALPHA), bda: g.getParameter(g.BLEND_DST_ALPHA), fy: g.getParameter(g.UNPACK_FLIP_Y_WEBGL), pm: g.getParameter(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL), t0: null as any, t1: null as any };
+    g.activeTexture(g.TEXTURE0); sv.t0 = g.getParameter(g.TEXTURE_BINDING_2D); g.activeTexture(g.TEXTURE1); sv.t1 = g.getParameter(g.TEXTURE_BINDING_2D); g.activeTexture(g.TEXTURE0);
+    g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, false); g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    if (!seedApi) {
+      seedApi = mountSeedhead(cv, null, { gl: g, speed: 1.7, trail: 1, zoom: 1.3, loop: false });
+      const mk = (ty: number, src: string) => { const o = g.createShader(ty)!; g.shaderSource(o, src); g.compileShader(o); return o; };
+      seedQP = g.createProgram()!; g.attachShader(seedQP, mk(g.VERTEX_SHADER, `#version 300 es
+out vec2 v; void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); v = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`)); g.attachShader(seedQP, mk(g.FRAGMENT_SHADER, `#version 300 es
+precision highp float; in vec2 v; uniform sampler2D uT; uniform float uK; out vec4 o; void main() { o = vec4(texture(uT, v).rgb * uK, 1.0); }`)); g.linkProgram(seedQP);
+      seedQU = { uT: g.getUniformLocation(seedQP, 'uT'), uK: g.getUniformLocation(seedQP, 'uK') }; seedVao = g.createVertexArray();
+    }
+    if (!seedIn) { seedIn = true; seedApi.reset(); seedSeen++; }
+    seedApi.setSize(cv.width, cv.height, cv.width / Math.max(1, cv.clientWidth));
+    seedApi.frame();
+    // 仕上げの前の面へ 足す(明るいほうを取る)
+    g.bindFramebuffer(g.FRAMEBUFFER, drawFbo); g.viewport(0, 0, cv.width, cv.height); g.disable(g.DEPTH_TEST); g.depthMask(false); g.enable(g.BLEND); g.blendEquation(g.MAX); g.blendFunc(g.ONE, g.ONE);
+    g.useProgram(seedQP); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, seedApi.texture()); g.uniform1i(seedQU.uT, 0); g.uniform1f(seedQU.uK, w * SEED_K * (devLoop(devT)[0] >= 34.4 ? SEED_K2 : 1)); // 34.4秒から先(焼き付けの版)は 線が太って潰れるので 明るさを落とす(?seedk2=)
+    g.bindVertexArray(seedVao); g.drawArrays(g.TRIANGLES, 0, 3);
+    // 戻す
+    g.bindVertexArray(sv.vao); g.bindBuffer(g.ARRAY_BUFFER, sv.ab); g.useProgram(sv.prog);
+    g.activeTexture(g.TEXTURE1); g.bindTexture(g.TEXTURE_2D, sv.t1); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, sv.t0); g.activeTexture(sv.at);
+    g.bindFramebuffer(g.DRAW_FRAMEBUFFER, sv.fb); g.bindFramebuffer(g.READ_FRAMEBUFFER, sv.rfb); g.bindRenderbuffer(g.RENDERBUFFER, sv.rb); g.viewport(sv.vp[0], sv.vp[1], sv.vp[2], sv.vp[3]);
+    sv.blend ? g.enable(g.BLEND) : g.disable(g.BLEND); sv.depth ? g.enable(g.DEPTH_TEST) : g.disable(g.DEPTH_TEST); sv.pof ? g.enable(g.POLYGON_OFFSET_FILL) : g.disable(g.POLYGON_OFFSET_FILL);
+    g.depthMask(sv.dm); g.depthFunc(sv.df); g.clearColor(sv.cc[0], sv.cc[1], sv.cc[2], sv.cc[3]); g.blendEquation(sv.be); g.blendFuncSeparate(sv.bs, sv.bd, sv.bsa, sv.bda);
+    g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, sv.fy); g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, sv.pm);
+  };
   const tickR: (t: number) => void = perfHud ? (t) => { const a = performance.now(); tick(t); perfHud.frame(t, performance.now() - a); } : tick;
   let shDirty = false; // 影の地図に、前のコマの影が残っているか
   function tick(t: number) {
@@ -4459,7 +4504,11 @@ export function mountMorph(root: HTMLElement) {
     if (spNow && SEG && !sgWarmed[(sgK + 1) % SEGS.length] && performance.now() - sgSince > 1500) { const nk = (sgK + 1) % SEGS.length; sgWarmed[nk] = true; perfNote('warm' + nk); spState(nk); } // 次の区間の準備(止まるなら ここ)
     if (spNow) spState();
     const sgDraw = !spNow && SEG && sgK > 0 && prog === progFirst && sFrom === 48 && sTo === 48 && devOn && !shadowOn ? sgDvGet(sgK) : null;
-    if (K > 0) {
+    // (試し ?seed=1。2026-12-23)端子の百合 → 綿毛の球(seedhead.ts)を、植物〜綿毛の区間(27〜39.5秒)に 重ねる。その間、もとの粒は描かない(入りと出の 0.5秒だけ 重なる)。
+    //   既定(?seed なし)では 何もしない。絵は 仕上げの前の面に足すので、フィルムの見え方・版・にじみは ほかの場面と同じに掛かる。
+    const seedDl = SEED1 && devOn ? devLoop(devT)[0] : -1;
+    const seedW = seedDl >= 27 && seedDl < 39.5 ? Math.max(0, Math.min(1, (seedDl - 27) / 0.5, (39.5 - seedDl) / 0.4)) : 0;
+    if (K > 0 && seedW < 0.99) {
       gl!.enable(gl!.DEPTH_TEST);
       gl!.enable(gl!.BLEND);
       if (e3On && !e3Hide) gl!.blendEquation(gl!.MAX); // 網の別の版(?end=3d)の間だけ: 重なった骨は 濃いほうを取る(既定では e3On は いつも false)
@@ -4470,6 +4519,7 @@ export function mountMorph(root: HTMLElement) {
       if (vsFirstOn) vsDrawn++;
       if (IMG_LATER && !imgLaterOn && ++imgDrawn >= 2 && (imgFirstLeft <= 0 || imgDrawn > 240)) imgLaterGo(); // 軽量化: 後回しにした画像を、ここから取りに行く(はじめの 10枚が届かなくても、240コマ後には始める)
     }
+    if (SEED1) seedDraw(seedW);
     // 奥行きは このコマの中でしか使わない: 書き出さなくてよいと伝える(タイル式の GPU で 画面ぶんの書き出しが省ける)
     if (INV_OK) { gl!.bindFramebuffer(gl!.FRAMEBUFFER, drawFbo); gl!.invalidateFramebuffer(gl!.FRAMEBUFFER, [gl!.DEPTH_ATTACHMENT]); } // &inv=0 で外す(Safari の Metal で invalidate が画面のちらつきを起こした報告がある: WebKit bug 280799。2024年に修正)
     // 3) 残像用に取っておき、画面へ写す(じかに描いた時は もう 残像用の絵に入っている)
