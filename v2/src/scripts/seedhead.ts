@@ -338,37 +338,84 @@ precision highp float; in vec2 v; uniform sampler2D uT; uniform float uK, uSub; 
   const trT = [mkT(), mkT()], trF = [gl.createFramebuffer(), gl.createFramebuffer()], outT = mkT(), outF = gl.createFramebuffer(), outD = gl.createRenderbuffer(); gl.bindTexture(gl.TEXTURE_2D, tex);
   // ---- 光の尾(Spotify Wrapped の参照。ヒーローの残像と同じ色の並び): 動いている物の うしろに、通った道に沿って伸びる 細い光の筋。
   //      先へ行くほど細く・薄く。幅の方向に 色が並ぶ(芯 白に近い青 → 水色 → 緑 → 橙・赤 → 地)。物そのものは ぼかさない(尾は別の層で、物の下に敷く)。
-  const TM_ = 22, NT = NS + 6, hist = new Float32Array(NT * (TM_ + 1) * 4), hTex = gl.createTexture(); let hAcc = 0;
+  const TM_ = 22, NT = NS + 6, hist = new Float32Array(NT * (TM_ + 2) * 4), hTex = gl.createTexture(); let hAcc = 0;
   gl.bindTexture(gl.TEXTURE_2D, hTex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NT, TM_ + 1, 0, gl.RGBA, gl.FLOAT, hist); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NT, TM_ + 2, 0, gl.RGBA, gl.FLOAT, hist); gl.bindTexture(gl.TEXTURE_2D, tex);
+  // 光の尾(2026-12-23、参照 = Spotify 2026 Wrapped の Time Machine の画面。録画をコマで見て、色を画素で測った):
+  //   彗星の形。頭は丸く太く、通った道の古いほうへ 尖って消える。1つの「明るさの場」を先に作り、それを 色の表に通す(等高線のように 色が入れ子になる)。
+  //   だから 縁も 尾の先も 同じ外側の色(赤)になり、芯は頭に寄る。物はぼかさない。
   const pT_ = prog(`#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
-uniform sampler2D uHs; uniform mat4 uVP; uniform vec2 uRes; uniform float uHW, uPS, uMinPx; uniform int uNT, uM;
-out vec2 vQ;
-vec2 scr(vec4 c) { return c.xy / c.w * uRes * 0.5; }
+uniform sampler2D uHs; uniform mat4 uVP; uniform vec2 uRes; uniform float uPS, uFr; uniform int uNT, uM;
+flat out vec4 vS; flat out vec4 vI; out vec2 vP;
+vec2 scr(vec4 c) { return (c.xy / c.w * 0.5 + 0.5) * uRes; }
 void main() {
-  int i = gl_InstanceID % uNT, k = gl_InstanceID / uNT, n = k + (gl_VertexID >> 1); float side = float(gl_VertexID & 1) * 2.0 - 1.0;
-  vec4 h = texelFetch(uHs, ivec2(i, n), 0), ha = texelFetch(uHs, ivec2(i, max(n - 1, 0)), 0), hb = texelFetch(uHs, ivec2(i, min(n + 1, uM)), 0);
-  float w = min(texelFetch(uHs, ivec2(i, k), 0).w, texelFetch(uHs, ivec2(i, k + 1), 0).w);
-  vec4 c = uVP * vec4(h.xyz, 1.0), ca = uVP * vec4(ha.xyz, 1.0), cb = uVP * vec4(hb.xyz, 1.0);
-  if (w < 0.5 || c.w < 0.02 || ca.w < 0.02 || cb.w < 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vQ = vec2(0.0, 1.0); return; }
-  vec2 d = scr(ha.w > 0.5 ? ca : c) - scr(hb.w > 0.5 ? cb : c); float l = length(d); vec2 t = l > 1e-3 ? d / l : vec2(1.0, 0.0);
-  float u = float(n) / float(uM), wd = max(uHW * uPS / c.w * (1.0 - 0.85 * u), uMinPx * (1.0 - 0.6 * u));
-  gl_Position = vec4(c.xy + vec2(-t.y, t.x) * side * wd * 2.0 / uRes * c.w, c.zw); vQ = vec2(side, u);
+  int i = gl_InstanceID % uNT, k = gl_InstanceID / uNT;
+  vec4 h0 = texelFetch(uHs, ivec2(i, k), 0), h1 = texelFetch(uHs, ivec2(i, k + 1), 0), inf = texelFetch(uHs, ivec2(i, uM + 1), 0);   // inf: 道の長さ(齢) / 濃さ / 太さ(m)
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vS = vec4(0.0); vI = vec4(0.0); vP = vec2(0.0);
+  if (max(h0.w, h1.w) < 0.5 || inf.y < 0.01) return;
+  vec4 c0 = uVP * vec4(h0.xyz, 1.0), c1 = uVP * vec4(h1.xyz, 1.0); if (c0.w < 0.05 || c1.w < 0.05) return;
+  float a0 = k == 0 ? 0.0 : float(k - 1) + uFr, a1 = float(k) + uFr, R = inf.z * uPS / c0.w;
+  vec2 s0 = scr(c0), s1 = scr(c1), d = s1 - s0; float l = length(d); d = l > 1e-3 ? d / l : vec2(1.0, 0.0);
+  vec2 q = vec2(float(gl_VertexID >> 1), float(gl_VertexID & 1) * 2.0 - 1.0);
+  vP = mix(s0, s1, q.x) + d * (q.x * 2.0 - 1.0) * R + vec2(-d.y, d.x) * q.y * R;
+  vS = vec4(s0, s1); vI = vec4(clamp(a0 / inf.x, 0.0, 1.0), clamp(a1 / inf.x, 0.0, 1.0), R, inf.y);
+  gl_Position = vec4(vP / uRes * 2.0 - 1.0, 0.0, 1.0);
 }`, `#version 300 es
-precision highp float; in vec2 vQ; uniform float uK; out vec4 o;
-vec3 ramp(float x) {   // 0 = いちばん古い光(地へ溶ける)… 1 = 芯。ヒーロー(morphShaders.ts の ramp)と同じ、参照を測った色
-  const vec3 c1 = vec3(158.0, 76.0, 70.0) / 255.0, c2 = vec3(142.0, 121.0, 91.0) / 255.0, c3 = vec3(56.0, 190.0, 120.0) / 255.0, c4 = vec3(40.0, 182.0, 165.0) / 255.0, c5 = vec3(61.0, 171.0, 205.0) / 255.0, c6 = vec3(129.0, 208.0, 247.0) / 255.0, c7 = vec3(200.0, 242.0, 255.0) / 255.0;
-  if (x < 0.30) return mix(c1 * 0.55, c1, x / 0.30);
-  if (x < 0.42) return mix(c1, c2, smoothstep(0.30, 0.42, x));
-  if (x < 0.54) return mix(c2, c3, smoothstep(0.36, 0.54, x));
-  if (x < 0.64) return mix(c3, c4, smoothstep(0.54, 0.64, x));
-  if (x < 0.73) return mix(c4, c5, smoothstep(0.64, 0.73, x));
-  if (x < 0.84) return mix(c5, c6, smoothstep(0.73, 0.84, x));
-  return mix(c6, c7, smoothstep(0.84, 0.97, x));
-}
-void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0.72 * u), a = smoothstep(1.0, 0.86, e) * pow(max(0.0, 1.0 - u), 1.15) * uK; o = vec4(ramp(x) * a, 1.0); }`), Ut: any = {}, vaoTl = gl.createVertexArray();
-  for (const n of ['uHs', 'uVP', 'uRes', 'uHW', 'uPS', 'uMinPx', 'uNT', 'uM', 'uK']) Ut[n] = gl.getUniformLocation(pT_, n);
+precision highp float; flat in vec4 vS; flat in vec4 vI; in vec2 vP; out vec4 o;
+void main() {
+  vec2 e = vS.zw - vS.xy; float h = clamp(dot(vP - vS.xy, e) / max(dot(e, e), 1e-4), 0.0, 1.0), u = mix(vI.x, vI.y, h);
+  float r = vI.z * pow(max(1.0 - u, 0.0), 0.85), d = length(vP - mix(vS.xy, vS.zw, h)) / max(r, 1e-3);
+  float bell = max(0.0, 1.0 - pow(d, 2.4));   // 箱に近い断面: 頭の縁の 緑と赤は 細い。赤は 尾の先に出る
+  o = vec4(bell * pow(max(1.0 - u, 0.0), 0.95) * (0.45 + 0.55 * vI.w), 0.0, 0.0, 1.0);
+}`), Ut: any = {}, vaoTl = gl.createVertexArray();
+  for (const n of ['uHs', 'uVP', 'uRes', 'uPS', 'uFr', 'uNT', 'uM']) Ut[n] = gl.getUniformLocation(pT_, n);
+  const pC_ = prog(`#version 300 es
+out vec2 v; void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); v = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`, `#version 300 es
+precision highp float; in vec2 v; uniform sampler2D uT; uniform vec2 uK; out vec4 o;   // uK: 濃さ / 地が白いか
+vec3 C[9] = vec3[9](vec3(0.0), vec3(168., 72., 70.), vec3(134., 122., 82.), vec3(28., 210., 112.), vec3(34., 172., 166.), vec3(42., 140., 214.), vec3(100., 192., 238.), vec3(178., 243., 255.), vec3(160., 184., 250.));   // 赤い地の画面で測った値(外 → 芯)
+float S[9] = float[9](0.0, 0.13, 0.24, 0.34, 0.46, 0.56, 0.66, 0.80, 1.0);   // 色の切り替わる明るさ
+void main() {
+  vec2 px = 1.0 / vec2(textureSize(uT, 0)); float f = texture(uT, v).r * 0.4;
+  f += (texture(uT, v + px * vec2(1.2, 0.4)).r + texture(uT, v + px * vec2(-1.2, -0.4)).r + texture(uT, v + px * vec2(-0.4, 1.2)).r + texture(uT, v + px * vec2(0.4, -1.2)).r) * 0.15;
+  f = clamp(f, 0.0, 1.0); int k = 0; for (int i = 1; i < 8; i++) if (f >= S[i]) k = i;
+  float x = float(k); vec3 c = mix(C[k], C[k + 1], clamp((f - S[k]) / (S[k + 1] - S[k]), 0.0, 1.0)) / 255.0;
+  if (uK.y > 0.5) { float a = smoothstep(0.02, 0.16, f) * uK.x; o = vec4(mix(vec3(1.0), mix(C[1] / 255.0, c, smoothstep(0.12, 0.2, f)), a), 1.0); } else o = vec4(c * uK.x, 1.0);
+}`), Uc: any = { uT: gl.getUniformLocation(pC_, 'uT'), uK: gl.getUniformLocation(pC_, 'uK') };
+  const fT = gl.createTexture(), fF = gl.createFramebuffer(); let fW = 0, fH = 0;
+  gl.bindTexture(gl.TEXTURE_2D, fT); for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b); gl.bindTexture(gl.TEXTURE_2D, tex);
+  const TPICK = new Uint8Array(NT).fill(1, NS); {                                // 尾を引く端子: 向きが互いに離れたものだけ(隣同士だと くっついて 板になる)
+    const dv = SEEDS.map((q) => wrapJS(q.th, q.ph)[1]), got = [Math.floor(NS * 0.37)], n = Math.round(opt.tailCount ?? 17);
+    while (got.length < n) { let b = -1, bd = -1; for (let i = 0; i < NS; i++) { let m = 9; for (const k of got) m = Math.min(m, Math.hypot(dv[i][0] - dv[k][0], dv[i][1] - dv[k][1], dv[i][2] - dv[k][2])); if (m > bd) { bd = m; b = i; } } got.push(b); }
+    for (const k of got) TPICK[k] = 1; }
+  const HSTEP = opt.tailStep ?? 0.046;                                          // 道を取る間隔(秒)。22点で 約0.8秒ぶん
+  const histStep = (dt0) => {                                                    // 動きの1歩ごとに 道を取る(コマが粗くても 道は なめらか)
+    const RW = NT * 4; hAcc += dt0; if (hAcc >= HSTEP) { hAcc = Math.min(hAcc - HSTEP, HSTEP * 0.99); hist.copyWithin(RW, 0, RW * TM_); }
+    for (let i = 0; i < NS; i++) { const o = i * 4; for (let a = 0; a < 3; a++) hist[o + a] = sdata[o + a] + sdata[NS * 4 + o + a] * 0.046; hist[o + 3] = sdata[NS * 12 + o + 3]; }
+    for (let k = 0; k < 6; k++) { const o = (NS + k) * 4, q = tAt(k, TEP[k].pts[2]); hist[o] = q[0]; hist[o + 1] = q[1]; hist[o + 2] = q[2]; hist[o + 3] = TD[k] && t - TD[k].t < 5 ? 1 : 0; }
+  };
+  const hs = new Float32Array(hist.length);                                      // なめらかにした道(描く用)
+  const tailField = () => {                                                      // 明るさの場(半分の解像度)
+    const RW = NT * 4, fr = Math.min(1, hAcc / HSTEP);
+    for (let i = 0; i < NT; i++) { let last_ = 0, len = 0; const o = i * 4, h2 = Math.abs((Math.sin(i * 311.7 + 1.3) * 24634.6345) % 1), pick = TPICK[i], R = i < NS ? 0.0095 + 0.0085 * h2 : 0.018;   // 全部が引くと 1枚の青い面になる。参照は 少数の太い彗星と 間の黒
+      for (let n = 0; n <= TM_; n++) if (hist[n * RW + o + 3] > 0.5) last_ = Math.min(TM_, n + 1);
+      for (let n = 0; n < last_; n++) { const a = n * RW + o, b = a + RW; len += Math.hypot(hist[a] - hist[b], hist[a + 1] - hist[b + 1], hist[a + 2] - hist[b + 2]); }
+      for (let n = 0; n <= TM_; n++) for (let a = 0; a < 4; a++) hs[n * RW + o + a] = hist[n * RW + o + a];
+      for (let q = 0; q < 3; q++) for (let a = 0; a < 3; a++) { let pv = hs[o + a]; for (let n = 1; n < last_; n++) { const c = hs[n * RW + o + a]; hs[n * RW + o + a] = pv * 0.3 + c * 0.4 + hs[(n + 1) * RW + o + a] * 0.3; pv = c; } }
+      const e = last_ * RW + o, str = len > 1e-5 ? Math.hypot(hist[o] - hist[e], hist[o + 1] - hist[e + 1], hist[o + 2] - hist[e + 2]) / len : 0;   // まっすぐさ。行って戻る揺れは 尾にしない(団子になる)
+      const z = (TM_ + 1) * RW + o; hist[z] = Math.max(1, last_ - 1 + fr); hist[z + 1] = last_ && pick ? sm((len / R - 1.2) / 4.0) * sm((str - (i < NS && t < SEEDS[i].t0 ? 0.42 : 0.68)) / 0.25) * (0.62 + 0.38 * Math.abs((h2 * 7.31) % 1)) : 0; hist[z + 2] = R; hs[z] = hist[z]; if (hist[z + 1] < 0.12) hist[z + 1] = 0; hs[z + 1] = hist[z + 1]; hs[z + 2] = R * Math.min(1, 0.25 + hist[z + 1] * 1.25); }   // 弱い尾は 薄いシミでなく 細い尾に
+    const w = Math.max(2, W >> 1), h = Math.max(2, H >> 1);
+    if (w !== fW || h !== fH) { fW = w; fH = h; gl.bindTexture(gl.TEXTURE_2D, fT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); gl.bindFramebuffer(gl.FRAMEBUFFER, fF); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fT, 0); gl.bindTexture(gl.TEXTURE_2D, tex); }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fF); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(pT_); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, hTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NT, TM_ + 2, gl.RGBA, gl.FLOAT, hs); gl.uniform1i(Ut.uHs, 1); gl.activeTexture(gl.TEXTURE0);
+    gl.uniformMatrix4fv(Ut.uVP, false, VP); gl.uniform2f(Ut.uRes, w, h); gl.uniform1f(Ut.uPS, h * 0.5 / (((A >= 1 ? 0.45 : 0.29) / ZOOM) / A)); gl.uniform1f(Ut.uFr, fr); gl.uniform1i(Ut.uNT, NT); gl.uniform1i(Ut.uM, TM_);
+    gl.bindVertexArray(vaoTl); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, NT * TM_); gl.blendEquation(gl.FUNC_ADD);
+  };
+  const tailDraw = (k, white) => {                                               // 色の表を通して、いまの描き先へ重ねる(黒地 = 明るいほう / 白地 = 暗いほう)
+    gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendEquation(white ? gl.MIN : gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(pC_); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, fT); gl.uniform1i(Uc.uT, 1); gl.activeTexture(gl.TEXTURE0); gl.uniform2f(Uc.uK, k, white ? 1 : 0);
+    gl.bindVertexArray(vaoTl); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.blendEquation(gl.FUNC_ADD);
+  };
   const vel = new Float32Array(NT * 4), pcs = new Float32Array(NT * 2), pcOk = new Uint8Array(NT), vTex = gl.createTexture(); let velDirty = false;
   gl.bindTexture(gl.TEXTURE_2D, vTex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NT, 1, 0, gl.RGBA, gl.FLOAT, vel); gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -436,6 +483,7 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
     poke = 0;
     PULL += (PIECE * minQ - PULL) * (1 - Math.exp(-dt * 2.5));                      // 輪は、先頭が抜けたぶんだけ 根元へ たぐり寄せられる
     if (left === 0) { if (tGone < 0) tGone = t; if (LOOP && t - tGone > 7 && now - lastTouch > 2500) reset(); }       // 全部飛んだら、また百合から(いまは切り替え)
+    if (TAIL) histStep(dt0);
   };
   const draw = (dtExt) => {                                                      // ヒーローの中では、ヒーローの時刻の進み(秒)を受け取る。動きは 小さな歩みに分けて進める(コマが粗くても ばねが暴れない)
     const now = performance.now(); let dt0 = EXT && typeof dtExt === 'number' ? dtExt : Math.min(0.05, (now - last) / 1000); last = now; dt0 = Math.max(0, Math.min(0.25, dt0));
@@ -448,13 +496,7 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
       for (let i = 0; i < NS; i++) { const o = i * 4; put(i, [sdata[o] + sdata[NS * 4 + o] * 0.046, sdata[o + 1] + sdata[NS * 4 + o + 1] * 0.046, sdata[o + 2] + sdata[NS * 4 + o + 2] * 0.046], sdata[NS * 12 + o + 3]); }
       for (let k = 0; k < 6; k++) put(NS + k, tAt(k, TEP[k].pts[2]), TD[k] && t - TD[k].t < 5 ? 1 : 0);
       velDirty = true; }
-    if (TAIL) {                                                                    // 尾の道すじ: いまの位置(0番)と、40分の1秒ごとに取った 過去の位置(1〜22番)。動いていない物は 印 0(尾を出さない)
-      const RW = NT * 4; hAcc += dt0;
-      if (hAcc > 1 / 40) { hAcc = Math.min(hAcc - 1 / 40, 1 / 40); hist.copyWithin(RW, 0, RW * TM_); }
-      for (let i = 0; i < NS; i++) { const o = i * 4; hist[o] = sdata[o] + sdata[NS * 4 + o] * 0.046; hist[o + 1] = sdata[o + 1] + sdata[NS * 4 + o + 1] * 0.046; hist[o + 2] = sdata[o + 2] + sdata[NS * 4 + o + 2] * 0.046; hist[o + 3] = sdata[NS * 12 + o + 3]; }
-      for (let k = 0; k < 6; k++) { const o = (NS + k) * 4, q = tAt(k, TEP[k].pts[2]); hist[o] = q[0]; hist[o + 1] = q[1]; hist[o + 2] = q[2]; hist[o + 3] = TD[k] && t - TD[k].t < 5 ? 1 : 0; }
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, hTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NT, TM_ + 1, gl.RGBA, gl.FLOAT, hist); gl.activeTexture(gl.TEXTURE0);
-    }
+    if (TAIL) tailField();
     const setL = (w, h, px, tr) => { gl.useProgram(pL); gl.uniformMatrix4fv(Ul.uVP, false, VP); gl.uniform3fv(Ul.uCam, CAM); gl.uniform3fv(Ul.uR, RT); gl.uniform3fv(Ul.uU, UPV); gl.uniform1i(Ul.uS, 0);
       gl.uniform2f(Ul.uRes, w, h); gl.uniform1f(Ul.uPx, px); gl.uniform1f(Ul.uWrap, WRAP); gl.uniformMatrix4fv(Ul.uT, false, TM); gl.uniform3fv(Ul.uH, HD); gl.uniform3fv(Ul.uHC, HC); gl.uniform1f(Ul.uTail, NQ * PIECE - PULL - 0.03);
       gl.uniform1f(Ul.uTr, tr); gl.uniform1i(Ul.uVl, 1); gl.uniform1i(Ul.uNS, NS); gl.uniform1fv(Ul.uPm, PM); gl.uniform3fv(Ul.uF0, F0); gl.uniform3fv(Ul.uF1, F1); };
@@ -477,10 +519,7 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
     gl.bindFramebuffer(gl.FRAMEBUFFER, EXT ? outF : null);
     gl.viewport(0, 0, W, H); gl.clearColor(EXT ? 0 : 0.0196, EXT ? 0 : 0.0196, EXT ? 0 : 0.0235, 1); gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     if (TRAIL) { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(pQ); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, trT[trI]); gl.uniform1i(Uq.uT, 1); gl.uniform1f(Uq.uK, 0.62); gl.uniform1f(Uq.uSub, 0); gl.bindVertexArray(vaoQ); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.activeTexture(gl.TEXTURE0); }
-    if (TAIL) { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
-      gl.useProgram(pT_); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, hTex); gl.uniform1i(Ut.uHs, 1); gl.activeTexture(gl.TEXTURE0);
-      gl.uniformMatrix4fv(Ut.uVP, false, VP); gl.uniform2f(Ut.uRes, W, H); gl.uniform1f(Ut.uHW, 0.0062); gl.uniform1f(Ut.uPS, H * 0.5 / (((A >= 1 ? 0.45 : 0.29) / ZOOM) / A)); gl.uniform1f(Ut.uMinPx, 1.6 * DPR); gl.uniform1i(Ut.uNT, NT); gl.uniform1i(Ut.uM, TM_); gl.uniform1f(Ut.uK, 1.0);
-      gl.bindVertexArray(vaoTl); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, NT * TM_); gl.blendEquation(gl.FUNC_ADD); }
+    if (TAIL && !EXT) { tailDraw(1, false); gl.viewport(0, 0, W, H); }
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2.0);
     gl.useProgram(pF); gl.uniformMatrix4fv(Uf.uVP, false, VP); gl.uniform3fv(Uf.uCam, CAM); gl.uniform3fv(Uf.uR, RT); gl.uniform3fv(Uf.uU, UPV); gl.uniform1i(Uf.uS, 0); gl.uniform1f(Uf.uWrap, WRAP); gl.uniformMatrix4fv(Uf.uT, false, TM); gl.uniform3fv(Uf.uH, HD); gl.uniform3fv(Uf.uHC, HC);
@@ -498,6 +537,6 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
   };
   if (!EXT) requestAnimationFrame(draw);
   const resetAt = (skip = 0) => { reset(); const sp0 = SPEED; SPEED = 1; for (let u = 0; u < skip; u += 0.035) sim(0.035, performance.now()); SPEED = sp0; };   // skip 秒ぶん 先へ進めた所から始める(ヒーローの中で、はじめの静止を省く)
-  return { frame: draw, setSize, reset: resetAt, velocity, setSpeed: (x) => { SPEED = x; }, texture: () => outT, state: () => ({ t, TA, byFinger, flying }),
+  return { frame: draw, setSize, reset: resetAt, velocity, tailDraw, setSpeed: (x) => { SPEED = x; }, texture: () => outT, state: () => ({ t, TA, byFinger, flying }),
     down: (x, y) => { pOn = false; pdx = pdy = 0; onMove({ clientX: x, clientY: y, isPrimary: true }); poke = 1; kx = px; ky = py; }, move: (x, y) => onMove({ clientX: x, clientY: y, isPrimary: true }), up: () => { pOn = false; px = py = -1e4; } };
 }
