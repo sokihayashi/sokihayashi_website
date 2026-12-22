@@ -11,7 +11,8 @@
 // 指: 触れた所の端子が その場で抜ける。なぞった向きが 風向きになる。触らなければ、数本が先に抜け、そのあと風上から順に抜ける。 ?perf=1 で 隅に数字。
 export function mountSeedhead(cv, hud, opt = {}) {
   const T0 = performance.now();
-  const EXT = !!opt.gl, PERF = !!opt.perf, TRAIL = opt.trail ?? 0, TAIL = opt.tail ?? 0, SPEED = opt.speed ?? 1, ZOOM = opt.zoom ?? 1, LOOP = opt.loop ?? true;
+  const EXT = !!opt.gl, PERF = !!opt.perf, TRAIL = opt.trail ?? 0, TAIL = opt.tail ?? 0, ZOOM = opt.zoom ?? 1, LOOP = opt.loop ?? true;
+  let SPEED = opt.speed ?? 1;
   const gl = opt.gl || cv.getContext('webgl2', { antialias: false, alpha: false, depth: true, powerPreference: 'high-performance' });
   if (!gl) return null;
   let W = 1, H = 1, A = 1, DPR = 1;
@@ -180,7 +181,7 @@ void main() {
   if (ca.w < 0.03 || cb.w < 0.03 || ca.w > 30.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vE = 0.0; vW = 0.0; vB = 0.0; return; }
   if (uTr > 1.5) {                                                             // 速さの面(ヒーローの残像の入力): 露光の間に この線が通った所(少し前の位置 〜 いまの位置)を覆い、動き(CSS px)と重み 1 を足す
     vec4 vl = texelFetch(uVl, ivec2(md0 == 8 ? uNS + int(m.y + 0.5) : int(m.y + 0.5), 0), 0);
-    vec2 mv = vl.xy * uVq.x; float ml = length(mv); if (ml > uVq.w) { mv *= uVq.w / ml; ml = uVq.w; }
+    vec2 mv = vl.xy * uVq.x; float ml = length(mv); if (ml > 1e-3) { float m2 = uVq.w * tanh(ml / uVq.w); mv *= m2 / ml; ml = m2; }   // 長さは速さに比例(速い物ほど長い)。上限へは なめらかに寄る
     if (vl.w < 0.5 || ml < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vE = 0.0; vW = 0.0; vB = 0.0; return; }
     vec2 sa2 = ca.xy / ca.w * uRes * 0.5, sb2 = cb.xy / cb.w * uRes * 0.5, dd = sb2 - sa2; float LL = length(dd); dd = LL > 1e-4 ? dd / LL : vec2(1.0, 0.0);
     vec2 vp = vec2(mv.x, -mv.y) * uVq.y, vn = vp / max(length(vp), 1e-4), pn = vec2(-vn.y, vn.x); float Wp = uVq.z * uVq.y, e = q.x * 2.0 - 1.0;
@@ -381,12 +382,13 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
     gl.bindVertexArray(vaoL); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, NSEG); gl.bindVertexArray(null); gl.uniform1f(Ul.uTr, 0);
   };
   let trW = 0, trH = 0, trI = 0, outW = 0, outH = 0, F0 = [0, 0, -50], F1 = [0, 0, -50], fOn = false;
-  const draw = () => {
-    const now = performance.now(), dt0 = Math.min(0.05, (now - last) / 1000), fr = 60 * dt0 * SPEED; last = now; const dt = dt0 * SPEED; t += dt; TA += dt;
+  let onG = false, HC = [0, 0, 0], left = 0;
+  const sim = (dt0, now) => {                                                    // 1歩ぶんの動き(描かない)
+    const fr = 60 * dt0 * SPEED, dt = dt0 * SPEED; t += dt; TA += dt;
     setVP();
     // 指の速さ(画面の px/コマ)を 奥行きのない世界の向きに直す。動かさなければ すぐ消える
     pdx *= Math.exp(-dt * 9); pdy *= Math.exp(-dt * 9);
-    const UQ = Math.min(W, H) / 800, sp = Math.hypot(pdx, pdy) / DPR, on = pOn && sp > 0.3, cmp = sp > 1e-3 ? 2.6 * sp ** 0.6 / (sp * DPR) : 0, fv = add(mul(RT, pdx * cmp), mul(UPV, -pdy * cmp));
+    const UQ = Math.min(W, H) / 800, sp = Math.hypot(pdx, pdy) / DPR, on = pOn && sp > 0.3, cmp = sp > 1e-3 ? 2.6 * sp ** 0.6 / (sp * DPR) : 0, fv = add(mul(RT, pdx * cmp), mul(UPV, -pdy * cmp)); onG = on;
     // 茎: 花の頭を ばねで支える。指の近くを通ると押され、離すと揺れ戻る。そよ風で 止まりはしない
     const away = (w, r) => { const q = project(w); if (q[2] <= 0) return null; const dx = q[0] - kx, dy = q[1] - ky, d = Math.hypot(dx, dy); if (d > r) return null; const g = (1 - d / r) ** 2 / Math.max(d, 8 * UQ); return add(mul(RT, dx * g), mul(UPV, -dy * g)); };   // つついた点から 外向き
     if (poke) { const a = away(add(CB, HD), 260 * UQ); if (a) { HV[0] += a[0] * 0.42; HV[1] += a[1] * 0.42; } }
@@ -405,9 +407,9 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
       if (TA_[k] > 0.95 && t - TFt[k] > 0.6) { TA_[k] = 0.95; TV[k] = Math.min(0, TV[k]); }     // 指が触れていない花びらは 揺れだけでは ちぎれない
       if (TA_[k] > 1.05 || TA > due) { TD[k] = { t, a: TA_[k] + TILT * dot(HD, rh), w: TV[k], h: sub(carry(TEP[k].O, false), TEP[k].O) }; if (TA <= due) byFinger++; }
     }
-    tepals(t); const HC = sub(carry(CB, false), CB);
+    tepals(t); HC = sub(carry(CB, false), CB);
     if (on && sp > 1.5) wind = nrm(lerp3(wind, nrm(add(add(mul(RT, pdx), mul(UPV, -pdy)), mul(FW, -0.25 * sp * DPR))), 0.2));
-    flying = 0; let left = 0, minQ = NQ;
+    flying = 0; left = 0; let minQ = NQ;
     for (let i = 0; i < NS; i++) {
       const sd = SEEDS[i], o = i * 4, j = i * 3, p = pose(sd, t, sdata, o), dn = [sdata[NS * 4 + o], sdata[NS * 4 + o + 1], sdata[NS * 4 + o + 2]];
       if (t > sd.t0 + sd.tp) {                                                      // 飛んでいる: 指の起こす風で 流される(空気の抵抗で 収まる)
@@ -434,6 +436,10 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
     poke = 0;
     PULL += (PIECE * minQ - PULL) * (1 - Math.exp(-dt * 2.5));                      // 輪は、先頭が抜けたぶんだけ 根元へ たぐり寄せられる
     if (left === 0) { if (tGone < 0) tGone = t; if (LOOP && t - tGone > 7 && now - lastTouch > 2500) reset(); }       // 全部飛んだら、また百合から(いまは切り替え)
+  };
+  const draw = (dtExt) => {                                                      // ヒーローの中では、ヒーローの時刻の進み(秒)を受け取る。動きは 小さな歩みに分けて進める(コマが粗くても ばねが暴れない)
+    const now = performance.now(); let dt0 = EXT && typeof dtExt === 'number' ? dtExt : Math.min(0.05, (now - last) / 1000); last = now; dt0 = Math.max(0, Math.min(0.25, dt0));
+    { const n = Math.max(1, Math.ceil(dt0 * SPEED / 0.035)); for (let k = 0; k < n; k++) sim(dt0 / n, now); }
     gl.bindTexture(gl.TEXTURE_2D, tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NS, 4, gl.RGBA, gl.FLOAT, sdata);
     const PM = TD.map((d) => (d ? 1 : 0));
     { // 物ごとの 画面の上の速さ(CSS px / 秒)と「動いている」印。ヒーローの残像(速さの面)へ渡す
@@ -454,7 +460,7 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
       gl.uniform1f(Ul.uTr, tr); gl.uniform1i(Ul.uVl, 1); gl.uniform1i(Ul.uNS, NS); gl.uniform1fv(Ul.uPm, PM); gl.uniform3fv(Ul.uF0, F0); gl.uniform3fv(Ul.uF1, F1); };
     // 指の筋: 花の頭を通る面の上で、前のコマの指の位置から いまの位置まで
     { const unp = (x, y) => { const tx = (A >= 1 ? 0.45 : 0.29) / ZOOM, ty = tx / A, d = add(add(FW, mul(RT, (x / W * 2 - 1) * tx)), mul(UPV, (1 - y / H * 2) * ty)); return add(CAM, mul(d, dot(sub(add(CB, HD), CAM), FW))); };
-      if (on) { const c = unp(px, py); F0 = fOn ? F1 : c; F1 = c; fOn = true; } else { fOn = false; F0 = F1 = [0, 0, -50]; } }
+      if (onG) { const c = unp(px, py); F0 = fOn ? F1 : c; F1 = c; fOn = true; } else { fOn = false; F0 = F1 = [0, 0, -50]; } }
     if (TRAIL) {                                                                   // 軌跡: 前のコマまでの軌跡を薄めて敷き、動いている物だけを 重ねて焼く(半分の解像度)
       const tw = Math.max(2, W >> 1), th = Math.max(2, H >> 1);
       if (tw !== trW || th !== trH) { trW = tw; trH = th; for (let i = 0; i < 2; i++) { gl.bindTexture(gl.TEXTURE_2D, trT[i]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, tw, th, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); gl.bindFramebuffer(gl.FRAMEBUFFER, trF[i]); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, trT[i], 0); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); } gl.bindTexture(gl.TEXTURE_2D, tex); }
@@ -491,6 +497,7 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
     if (!EXT) requestAnimationFrame(draw);
   };
   if (!EXT) requestAnimationFrame(draw);
-  return { frame: draw, setSize, reset, velocity, texture: () => outT, state: () => ({ t, TA, byFinger, flying }),
+  const resetAt = (skip = 0) => { reset(); const sp0 = SPEED; SPEED = 1; for (let u = 0; u < skip; u += 0.035) sim(0.035, performance.now()); SPEED = sp0; };   // skip 秒ぶん 先へ進めた所から始める(ヒーローの中で、はじめの静止を省く)
+  return { frame: draw, setSize, reset: resetAt, velocity, setSpeed: (x) => { SPEED = x; }, texture: () => outT, state: () => ({ t, TA, byFinger, flying }),
     down: (x, y) => { pOn = false; pdx = pdy = 0; onMove({ clientX: x, clientY: y, isPrimary: true }); poke = 1; kx = px; ky = py; }, move: (x, y) => onMove({ clientX: x, clientY: y, isPrimary: true }), up: () => { pOn = false; px = py = -1e4; } };
 }

@@ -86,7 +86,8 @@ export function mountMorph(root: HTMLElement) {
   // ?nav=1(入口の試作)は、動きのブラー(?mb=3&mball=1)も一緒に入れる。&mb=0 で外す / &mb=… や &mball=… を書けば そちらが先
   const NAV1 = new URLSearchParams(location.search).get('nav') === '1';
   let seedWNow = 0, seedVelHook: ((vw2: number, vh2: number, ex: number, Wd: number, lmaxCss: number) => void) | null = null;
-  const SEED_MB = (new URLSearchParams(location.search).get('seedmb') ?? '0.25,2,0.12,0.1,0').split(',').map(Number);
+  const SEED_T = (new URLSearchParams(location.search).get('seedt') ?? '32.2,2.54,1.0,2.2').split(',').map(Number); let seedDlNow = 0, seedPrev = 0;
+  const SEED_MB = (new URLSearchParams(location.search).get('seedmb') ?? '0.17,2,0.25,0.15,0').split(',').map(Number);
   const SEED_K = parseFloat(new URLSearchParams(location.search).get('seedk') ?? '1') || 1, SEED_K2 = parseFloat(new URLSearchParams(location.search).get('seedk2') ?? '1') || 1;
   const SEED1 = new URLSearchParams(location.search).get('seed') === '1'; // 試し: 端子の百合 → 綿毛の球 を 27〜39.5秒に重ねる(既定は off)
   // (試作 ?st=1。2026-12-07 本人「やってみて」)速さの面を、ふつうの描画が書き残した 粒の位置から描く(粒の形の式を 1コマに 1回しか通さない)
@@ -3641,9 +3642,10 @@ out vec2 v; void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_
 precision highp float; in vec2 v; uniform sampler2D uT; uniform float uK; out vec4 o; void main() { o = vec4(texture(uT, v).rgb * uK, 1.0); }`)); g.linkProgram(seedQP);
       seedQU = { uT: g.getUniformLocation(seedQP, 'uT'), uK: g.getUniformLocation(seedQP, 'uK') }; seedVao = g.createVertexArray();
     }
-    if (!seedIn) { seedIn = true; seedApi.reset(); seedSeen++; }
+    if (!seedIn) { seedIn = true; seedApi.reset(SEED_T[3] ?? 2.2); seedSeen++; seedPrev = seedDlNow; }
     seedApi.setSize(cv.width, cv.height, cv.width / Math.max(1, cv.clientWidth));
-    seedApi.frame();
+    seedApi.setSpeed(seedDlNow < SEED_T[0] ? SEED_T[1] : SEED_T[2]); // 綿毛の球が開くまでは速く、飛ぶところは実時間に近く(?seedt=切り替えの秒,前の速さ,後の速さ,はじめに省く秒)
+    seedApi.frame(Math.max(0, Math.min(0.25, seedDlNow - seedPrev))); seedPrev = seedDlNow; // ヒーローの時刻で進める(コマが落ちても 場面の進みは ずれない)
     // 仕上げの前の面へ 足す(明るいほうを取る)
     g.bindFramebuffer(g.FRAMEBUFFER, drawFbo); g.viewport(0, 0, cv.width, cv.height); g.disable(g.DEPTH_TEST); g.depthMask(false); g.enable(g.BLEND); g.blendEquation(g.MAX); g.blendFunc(g.ONE, g.ONE);
     g.useProgram(seedQP); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, seedApi.texture()); g.uniform1i(seedQU.uT, 0); g.uniform1f(seedQU.uK, w * SEED_K * (devLoop(devT)[0] >= 34.4 ? SEED_K2 : 1)); // 34.4秒から先(焼き付けの版)は 線が太って潰れるので 明るさを落とす(?seedk2=)
@@ -4535,7 +4537,7 @@ precision highp float; in vec2 v; uniform sampler2D uT; uniform float uK; out ve
       if (vsFirstOn) vsDrawn++;
       if (IMG_LATER && !imgLaterOn && ++imgDrawn >= 2 && (imgFirstLeft <= 0 || imgDrawn > 240)) imgLaterGo(); // 軽量化: 後回しにした画像を、ここから取りに行く(はじめの 10枚が届かなくても、240コマ後には始める)
     }
-    if (SEED1) seedDraw(seedW);
+    if (SEED1) { seedDlNow = seedDl; seedDraw(seedW); }
     // 奥行きは このコマの中でしか使わない: 書き出さなくてよいと伝える(タイル式の GPU で 画面ぶんの書き出しが省ける)
     if (INV_OK) { gl!.bindFramebuffer(gl!.FRAMEBUFFER, drawFbo); gl!.invalidateFramebuffer(gl!.FRAMEBUFFER, [gl!.DEPTH_ATTACHMENT]); } // &inv=0 で外す(Safari の Metal で invalidate が画面のちらつきを起こした報告がある: WebKit bug 280799。2024年に修正)
     // 3) 残像用に取っておき、画面へ写す(じかに描いた時は もう 残像用の絵に入っている)
