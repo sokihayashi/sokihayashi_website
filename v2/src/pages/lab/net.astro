@@ -27,6 +27,8 @@
 (() => {
   const T0 = performance.now();
   const qs = new URLSearchParams(location.search), PERF = qs.get('perf') === '1';
+  // 見え方の案(?look=)。0 = 円をすべて描く(2版) / 1 = まばら(大きい円だけ。小さい円は淡く) / 2 = 弧(円を閉じない。3つの弧が回る) / 3 = 網の目(円は描かず、接している円どうしの中心を結ぶ)
+  const LOOK = +(qs.get('look') || 0);
   const cv = document.getElementById('c'), hud = document.getElementById('hud');
   const gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
   if (!gl) { document.body.textContent = 'WebGL2 が使えません'; return; }
@@ -56,30 +58,35 @@
   const OUT = mk(-1, 0, 0), T1 = mk(2, 0.5, 0), T2 = mk(2, -0.5, 0), S1 = mk(3, 0, 2 / 3), S2 = mk(3, 0, -2 / 3);
   const fourth = (a, b, c, d) => { const k = 2 * (a.k + b.k + c.k) - d.k; return mk(k, (2 * (a.k * a.x + b.k * b.x + c.k * c.x) - d.k * d.x) / k, (2 * (a.k * a.y + b.k * b.y + c.k * c.y) - d.k * d.y) / k); };
   const o4 = [0, 0, 0, 0];
-  let MINR = 0.001, NESTR = 0.03, minPx = 1.2; // minPx: 数える円の いちばん小さい半径(画素)。数が多すぎたら 上げ、余れば 下げる
+  let lx = 0, ly = 0; const segs = new Float32Array(CAP * 12); let nS = 0;
+  const seg = (p, q) => { if (!p || !q || nS >= CAP * 3) return; if ((Math.abs(p[0]) > 2 && Math.abs(q[0]) > 2) || (Math.abs(p[1]) > 2 && Math.abs(q[1]) > 2)) return; segs[nS * 4] = p[0]; segs[nS * 4 + 1] = p[1]; segs[nS * 4 + 2] = q[0]; segs[nS * 4 + 3] = q[1]; nS++; };
+  let MINR = 0.001, NESTR = 0.03, minPx = LOOK ? 4 : 1.2; // minPx: 数える円の いちばん小さい半径(画素)。数が多すぎたら 上げ、余れば 下げる
   // 円を1つ: 描く・中へ入る。返すのは 像の半径(0 = 小さすぎ。負 = 画面の外)
   const visit = (N, c, depth, lv) => {
     const r = 1 / c.k; img(N, c.x, c.y, r, o4); const ir = o4[2], ix = o4[0], iy = o4[1], inv = o4[3];
+    lx = ix; ly = iy;
     if (!(ir > MINR)) return 0;
     const dc = Math.hypot(ix, iy), edge = Math.abs(dc - ir) < RS + 0.01, inside = inv ? dc - ir > RS : dc + RS < ir; // inside = 画面が 丸ごと この円の中
     const on = edge || inside;
-    if (edge && nI < CAP && ir < 400) { inst[nI * 4] = ix; inst[nI * 4 + 1] = iy; inst[nI * 4 + 2] = ir; inst[nI * 4 + 3] = (lv + depth) % 2 ? 1 : -1; nI++; }
+    if (edge && nI < CAP && ir < 400 && LOOK !== 3) { inst[nI * 4] = ix; inst[nI * 4 + 1] = iy; inst[nI * 4 + 2] = ir; inst[nI * 4 + 3] = (lv + depth) % 2 ? 1 : -1; nI++; }
     if (on && ir > NESTR && depth < 6 && nodes < CAP * 12) {
       const S = sim(c.x, c.y, r); if (inside && depth === 0 && !inv) reroot = S;
       gasket(mm(N, S), depth + 1);
     }
+    lx = ix; ly = iy;
     return on ? ir : -ir;
   };
-  const rec = (N, a, b, c, d, depth, lv) => {
+  const rec = (N, a, b, c, d, depth, lv, ia, ib, ic) => {
     if (nodes++ > CAP * 12 || lv > 70) return;
     const n = fourth(a, b, c, d); if (!(n.k > 0)) return;
     const v = visit(N, n, depth, lv); if (v === 0) return;
+    const inn = [lx, ly]; if (LOOK === 3) { seg(inn, ia); seg(inn, ib); seg(inn, ic); }
     if (v < 0 && -v < 0.06) return; // 画面の外の 小さい円の先は 追わない
-    rec(N, a, b, n, c, depth, lv + 1); rec(N, a, c, n, b, depth, lv + 1); rec(N, b, c, n, a, depth, lv + 1);
+    rec(N, a, b, n, c, depth, lv + 1, ia, ib, inn); rec(N, a, c, n, b, depth, lv + 1, ia, ic, inn); rec(N, b, c, n, a, depth, lv + 1, ib, ic, inn);
   };
   function gasket(N, depth) {
-    visit(N, T1, depth, 0); visit(N, T2, depth, 0);
-    for (const s of [S1, S2]) { visit(N, s, depth, 1); rec(N, OUT, T1, s, T2, depth, 2); rec(N, OUT, T2, s, T1, depth, 2); rec(N, T1, T2, s, OUT, depth, 2); }
+    visit(N, T1, depth, 0); const i1 = [lx, ly]; visit(N, T2, depth, 0); const i2 = [lx, ly]; if (LOOK === 3) seg(i1, i2);
+    for (const s of [S1, S2]) { visit(N, s, depth, 1); const is = [lx, ly]; if (LOOK === 3) { seg(is, i1); seg(is, i2); } rec(N, OUT, T1, s, T2, depth, 2, null, i1, is); rec(N, OUT, T2, s, T1, depth, 2, null, i2, is); rec(N, T1, T2, s, OUT, depth, 2, i1, i2, is); }
   }
 
   // ---- 描く(円を1つ = 四角1枚。線は 画面の上で 同じ間隔の粒) ----
@@ -100,7 +107,7 @@ void main(){
 }`));
   gl.attachShader(P, sh(gl.FRAGMENT_SHADER, `#version 300 es
 precision highp float;
-uniform vec4 uV; in vec2 vQ; in vec3 vR; out vec4 o;
+uniform vec4 uV; uniform float uL; in vec2 vQ; in vec3 vR; out vec4 o;
 void main(){
   float d = abs(length(vQ) - vR.x) / uV.y;          // 線からの距離(画素)
   float ln = 1.0 - smoothstep(uV.w * 0.5, uV.w * 0.5 + 1.0, d);
@@ -108,11 +115,32 @@ void main(){
   float s = atan(vQ.y, vQ.x) * vR.x / (uV.y * 3.2) + uV.z * 9.0 * vR.y; // 縁に沿った長さ(粒 1つ = 3.2画素)。粒は 縁を ゆっくり回る
   float dot1 = 0.5 + 0.5 * cos(6.2831853 * s);
   float small = smoothstep(1.0, 4.0, vR.x / uV.y);  // ごく小さい円は 淡く
-  o = vec4(vec3(0.93, 0.93, 0.9) * ln * (0.42 + 0.58 * dot1) * mix(0.35, 1.0, small), 1.0);
+  float k = 1.0, rp = vR.x / uV.y;
+  if (uL > 0.5) k *= mix(0.22, 1.0, smoothstep(6.0, 70.0, rp));                                   // 小さい円は淡く
+  if (uL > 1.5 && uL < 2.5) k *= smoothstep(0.55, 0.45, fract(atan(vQ.y, vQ.x) / 6.2831853 * 3.0 + vR.y * uV.z * 0.06 + fract(vR.x * 57.3))); // 弧: 円を閉じない
+  o = vec4(vec3(0.93, 0.93, 0.9) * ln * (0.42 + 0.58 * dot1) * mix(0.35, 1.0, small) * k, 1.0);
 }`));
   gl.linkProgram(P); if (!gl.getProgramParameter(P, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(P));
   const tCompile = performance.now() - tC;
-  const uV = gl.getUniformLocation(P, 'uV');
+  const uV = gl.getUniformLocation(P, 'uV'), uL = gl.getUniformLocation(P, 'uL');
+  // 線分(網の目の案)
+  const P2 = gl.createProgram();
+  gl.attachShader(P2, sh(gl.VERTEX_SHADER, `#version 300 es
+precision highp float;
+layout(location = 0) in vec4 aS; uniform vec4 uV; out vec2 vU;
+void main(){
+  float t = float(gl_VertexID & 1), sd = float(gl_VertexID >> 1) * 2.0 - 1.0;
+  vec2 dv = aS.zw - aS.xy; float len = length(dv); vec2 dir = dv / max(len, 1e-9), nr = vec2(-dir.y, dir.x);
+  float hw = uV.w * 0.5 + 1.0;
+  vec2 p = mix(aS.xy, aS.zw, t) + nr * sd * hw * uV.y;
+  vU = vec2(sd * hw, t * len / uV.y);
+  gl_Position = vec4(p.x / uV.x * 2.0, p.y * 2.0, 0.0, 1.0);
+}`));
+  gl.attachShader(P2, sh(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float; uniform vec4 uV; in vec2 vU; out vec4 o;
+void main(){ float ln = 1.0 - smoothstep(uV.w * 0.5, uV.w * 0.5 + 1.0, abs(vU.x)); o = vec4(vec3(0.93, 0.93, 0.9) * ln * (0.42 + 0.58 * (0.5 + 0.5 * cos(6.2831853 * vU.y / 3.2))) * 0.8, 1.0); }`));
+  gl.linkProgram(P2); const uV2 = gl.getUniformLocation(P2, 'uV');
+  const buf2 = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf2); gl.bufferData(gl.ARRAY_BUFFER, segs.byteLength, gl.DYNAMIC_DRAW);
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 1);
 
@@ -142,16 +170,17 @@ void main(){
     const Hm = new Float64Array([1, 0, -fx, -fy, 1, 0, -gx, -gy]), Hi = new Float64Array([-gx, -gy, fx, fy, -1, 0, 1, 0]), D = new Float64Array([lr, li, 0, 0, 0, 0, 1, 0]);
     M = norm(mm(mm(Hi, mm(D, Hm)), M));
     // 数える
-    MINR = minPx / HC; NESTR = 64 / HC; nI = 0; nodes = 0; reroot = null;
+    MINR = minPx / HC; NESTR = (LOOK ? 150 : 64) / HC; nI = 0; nS = 0; nodes = 0; reroot = null;
     gasket(M, 0);
-    minPx = nI > 6500 ? Math.min(minPx * 1.12, 6) : nI < 4000 ? Math.max(minPx * 0.94, 0.9) : minPx;
+    minPx = nI + nS / 3 > 6500 ? Math.min(minPx * 1.12, 8) : nI + nS / 3 < 4000 ? Math.max(minPx * 0.94, LOOK ? 4 : 0.9) : minPx;
     if (reroot) { M = norm(mm(M, reroot)); roots++; } // 円が画面を覆った → その円の中の網を 土台にする(絵は変わらない)
     const js = performance.now() - j0;
     gl.viewport(0, 0, W, H); gl.clearColor(0.02, 0.02, 0.024, 1); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(P);
-    gl.uniform4f(uV, A, 1 / H, t / 1000, 1.15 * DPR);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst, 0, nI * 4);
+    gl.uniform4f(uV, A, 1 / H, t / 1000, 1.15 * DPR); gl.uniform1f(uL, LOOK);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst, 0, nI * 4);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nI);
+    if (nS) { gl.useProgram(P2); gl.uniform4f(uV2, A, 1 / H, t / 1000, 1.0 * DPR); gl.bindBuffer(gl.ARRAY_BUFFER, buf2); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.bufferSubData(gl.ARRAY_BUFFER, 0, segs, 0, nS * 4); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nS); }
     if (!first) first = performance.now() - T0;
     frames++;
     if (PERF) {
