@@ -1,0 +1,169 @@
+---
+// 試作(2026-12-22): 花。手本 = synomare「3D家庭菜園study」(claude/ref-synomare-garden-2026-12-22.md)。
+// 手本から持ち込んだもの: (1) 1つの花の部品を替えずに 姿だけ替える (2) 4秒ごとに 締まった形(つぼみ)へ戻り、ひらく (3) 締まった形は小さく、ひらいた形は画面いっぱい
+// (4) 花びら = 筋(平行の線)の面、根 = 細い線の束 (5) 姿ごとに 見る向きと寄りが替わる。
+// 指: なぞった所の花びらだけが、なぞった量だけ 余計にひらく(離すと ゆっくり戻る)。花の芯を速くなぞると 花粉が散る。
+// 作り: 点の置き場所は 1本の小さな式(場面用の大きなシェーダーは無い)。 ?col=1 で色あり。 ?perf=1 で数字。
+---
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="robots" content="noindex" />
+    <title>flower (試作)</title>
+    <style is:inline>
+      html, body { margin: 0; height: 100%; background: #050506; overflow: hidden; overscroll-behavior: none; }
+      canvas { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; touch-action: none; -webkit-user-select: none; user-select: none; }
+      #hud { position: fixed; left: 8px; top: 8px; font: 11px/1.5 ui-monospace, Menlo, monospace; color: #ddd; background: rgba(0,0,0,.6); padding: 4px 6px; white-space: pre; pointer-events: none; display: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <div id="hud"></div>
+    <script is:inline>
+(() => {
+  const T0 = performance.now();
+  const qs = new URLSearchParams(location.search), PERF = qs.get('perf') === '1', COL = qs.get('col') === '1' ? 1 : 0;
+  const cv = document.getElementById('c'), hud = document.getElementById('hud');
+  const gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+  if (!gl) { document.body.textContent = 'WebGL2 が使えません'; return; }
+  let W = 1, H = 1, A = 1, DPR = 1, HC = 1;
+  const size = () => { DPR = Math.min(window.devicePixelRatio || 1, 2); HC = cv.clientHeight; W = Math.round(cv.clientWidth * DPR); H = Math.round(HC * DPR); cv.width = W; cv.height = H; A = W / H; };
+  size(); addEventListener('resize', size);
+
+  // ---- 点(種類、番号、u、v / 乱数4つ) ----
+  const NP = 6, NV = 15, PU = 230, NR = 64, RU = 260, SU = 90, AN = 70;
+  const N = NP * NV * PU + NP * 260 + NR * RU + NP * SU + NP * AN;
+  const a0 = new Float32Array(N * 4), a1 = new Float32Array(N * 4); let n = 0;
+  const put = (k, i, u, v, seed) => { const o = n * 4; a0[o] = k; a0[o + 1] = i; a0[o + 2] = u; a0[o + 3] = v; if (seed) { a1[o] = seed[0]; a1[o + 1] = seed[1]; a1[o + 2] = seed[2]; a1[o + 3] = Math.random(); } else { a1[o] = Math.random(); a1[o + 1] = Math.random(); a1[o + 2] = Math.random(); a1[o + 3] = Math.random(); } n++; };
+  for (let i = 0; i < NP; i++) for (let k = 0; k < NV; k++) for (let j = 0; j < PU; j++) put(0, i, (j + Math.random()) / PU, (k + 0.5) / NV * 2 - 1); // 花びらの筋
+  for (let i = 0; i < NP; i++) for (let j = 0; j < 260; j++) put(4, i, 0.12 + 0.6 * Math.random(), (Math.random() * 2 - 1) * 0.8);                 // 斑点
+  for (let i = 0; i < NR; i++) { const sd = [Math.random(), Math.random(), Math.random()]; for (let j = 0; j < RU; j++) put(2, i, (j + Math.random()) / RU, 0, sd); } // 根の線
+  for (let i = 0; i < NP; i++) for (let j = 0; j < SU; j++) put(1, i, (j + 0.5) / SU, 0);                                                           // しべ
+  for (let i = 0; i < NP; i++) for (let j = 0; j < AN; j++) put(3, i, 1, 0);                                                                         // 花粉
+
+  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(o)); return o; };
+  const tC = performance.now(), P = gl.createProgram();
+  gl.attachShader(P, sh(gl.VERTEX_SHADER, `#version 300 es
+precision highp float;
+layout(location = 0) in vec4 a0; layout(location = 1) in vec4 a1;
+uniform float uB[6];   // 花びらごとの ひらき(0 = つぼみ、1 = 反り返る)
+uniform vec4 uCam;     // 横向き、見下ろし、大きさ、横/縦
+uniform vec4 uP;       // 時刻、根の巻き、花粉の散り、点の大きさ
+uniform float uCol;
+out vec4 vC;
+const float PI = 3.14159265;
+// 花びらの芯の線: 根元から s 進んだ所(半径方向 r、高さ y)。傾き α0 から 曲がり κ の弧
+vec2 arc(float b, float s){ float al = mix(1.0, 0.5, b), k = mix(-3.6, 3.2, b); if (abs(k) < 1e-3) k = 1e-3; return vec2((cos(al) - cos(al + k * s)) / k, (sin(al + k * s) - sin(al)) / k); }
+void main(){
+  int kind = int(a0.x + 0.5), id = int(a0.y + 0.5); float u = a0.z, v = a0.w, t = uP.x;
+  vec3 p; vec3 col = vec3(0.9); float al = 0.5, sz = 1.0;
+  float bAll = (uB[0] + uB[1] + uB[2] + uB[3] + uB[4] + uB[5]) / 6.0;
+  if (kind == 0 || kind == 4) {
+    float b = uB[id], inner = float(id % 2), az = float(id) * PI / 3.0, L = mix(0.6, 0.52, inner);
+    vec2 c = arc(b, u * L);
+    float w = 0.15 * pow(sin(PI * pow(u, 0.75)), 0.9) * mix(1.0, 0.8, inner);
+    float ruf = 0.012 * b * sin(u * 17.0 + v * 4.0 + t * 0.7 + float(id));
+    vec3 rd = vec3(cos(az), 0.0, sin(az)), tg = vec3(-sin(az), 0.0, cos(az));
+    p = rd * (c.x + ruf - 0.035 * v * v * w / 0.15) + vec3(0.0, c.y, 0.0) + tg * v * w;
+    if (kind == 0) { float mid = 1.0 - abs(v); al = 0.34 + 0.3 * mid; col = mix(vec3(0.92), mix(vec3(1.0, 0.42, 0.52), vec3(0.97, 0.9, 0.88), inner), uCol); }
+    else { al = 0.95; sz = 1.9; col = mix(vec3(1.0), vec3(0.75, 0.1, 0.2), uCol); }
+  } else if (kind == 2) {
+    float coil = uP.y, s = u, a = a1.x * 2.0 * PI + (1.5 + 7.0 * a1.y) * s * coil, len = 0.75 * (0.55 + 0.7 * a1.z);
+    float rho = (0.05 + 0.34 * a1.y) * pow(s, 0.7) * (0.5 + 0.5 * coil) + 0.012 * sin(s * 23.0 + a1.x * 40.0 + t * 0.8);
+    p = vec3(cos(a) * rho, -s * len * mix(1.0, 0.45, min(coil / 3.0, 1.0)), sin(a) * rho);
+    al = 0.3; col = mix(vec3(0.5), vec3(0.55, 0.45, 0.36), uCol);
+  } else {
+    float az = (float(id) + 0.5) * PI / 3.0, lean = 0.12 + 0.45 * bAll, L = 0.36;
+    float s = (kind == 1 ? u : 1.0) * L; vec3 rd = vec3(cos(az), 0.0, sin(az));
+    p = rd * (sin(lean) * s + 0.25 * lean * s * s) + vec3(0.0, cos(lean) * s, 0.0);
+    if (kind == 1) { al = 0.45; col = mix(vec3(0.75), vec3(0.75, 0.85, 0.6), uCol); }
+    else { // 花粉: しべの先の かたまり。散ると 外へ飛んで落ちる
+      vec3 d = normalize(a1.xyz - 0.5); float sd = uP.z * (0.4 + 1.6 * a1.w);
+      p += d * (0.018 + sd * 0.5) + vec3(0.0, -0.35 * sd * sd, 0.0);
+      al = 0.9 * (1.0 - 0.6 * uP.z); sz = 1.6; col = mix(vec3(1.0), vec3(1.0, 0.62, 0.12), uCol);
+    }
+  }
+  p.y -= 0.12;
+  float cy = cos(uCam.x), sy = sin(uCam.x), cp = cos(uCam.y), sp = sin(uCam.y);
+  p = vec3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+  p = vec3(p.x, p.y * cp - p.z * sp, p.y * sp + p.z * cp);
+  float pr = 2.4 / (2.4 + p.z);
+  gl_Position = vec4(p.x * pr * uCam.z / uCam.w * 2.0, p.y * pr * uCam.z * 2.0, 0.0, 1.0);
+  gl_PointSize = uP.w * sz * pr * mix(0.8, 1.25, clamp(uCam.z - 0.5, 0.0, 1.0));
+  vC = vec4(col * al * mix(0.7, 1.15, clamp(pr - 0.5, 0.0, 1.0)), 1.0);
+}`));
+  gl.attachShader(P, sh(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float; in vec4 vC; out vec4 o;
+void main(){ vec2 q = gl_PointCoord - 0.5; float d = dot(q, q); if (d > 0.25) discard; o = vec4(vC.rgb * (1.0 - d * 2.6), 1.0); }`));
+  gl.linkProgram(P); if (!gl.getProgramParameter(P, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(P));
+  const tCompile = performance.now() - tC;
+  const mkb = (d, loc) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 0, 0); };
+  mkb(a0, 0); mkb(a1, 1);
+  const uB = gl.getUniformLocation(P, 'uB'), uCam = gl.getUniformLocation(P, 'uCam'), uP = gl.getUniformLocation(P, 'uP'), uCol = gl.getUniformLocation(P, 'uCol');
+
+  // ---- 姿(4秒ごとに つぼみへ戻って、次の姿へ ひらく) ----
+  const POSE = [
+    { B: 1.0, pitch: 0.3, sc: 1.0, coil: 0.6, yv: 0.25 },   // 立ち姿
+    { B: 0.8, pitch: 1.15, sc: 1.5, coil: 1.5, yv: 0.12 },  // 正面の大輪(見下ろす)
+    { B: 0.42, pitch: -0.1, sc: 1.15, coil: 2.3, yv: 0.3 }, // かぶさる花(半びらき)と 巻いた根
+    { B: 1.2, pitch: 0.4, sc: 1.4, coil: 0.25, yv: 0.18 }, // 横からの寄り(反り返る)
+  ];
+  const BUD = { B: 0.0, pitch: 0.2, sc: 0.62, coil: 3.0 };
+  const arc = (b, s) => { const al = 1.0 + (0.5 - 1.0) * b; let k = -3.6 + 6.8 * b; if (Math.abs(k) < 1e-3) k = 1e-3; return [(Math.cos(al) - Math.cos(al + k * s)) / k, (Math.sin(al + k * s) - Math.sin(al)) / k]; };
+  const bl = new Float32Array(6), extra = new Float32Array(6);
+  let yaw = 0, pitch = 0.3, sc = 0.62, coil = 3, shed = 0;
+  // ---- 指 ----
+  let fx = 0, fy = 0, fOn = false, lastMove = -1e9;
+  const toH = (e) => [(e.clientX / cv.clientWidth - 0.5) * A, 0.5 - e.clientY / HC];
+  const petalAt = (i) => { // 花びら i の 中ほどの点が 画面のどこにあるか(式は シェーダーと同じ)
+    const az = i * Math.PI / 3, L = i % 2 ? 0.52 : 0.6, c = arc(bl[i], 0.62 * L);
+    let x = Math.cos(az) * c[0], y = c[1] - 0.12, z = Math.sin(az) * c[0];
+    const cyw = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const x1 = x * cyw + z * syw, z1 = -x * syw + z * cyw, y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp, pr = 2.4 / (2.4 + z2);
+    return [x1 * pr * sc, y2 * pr * sc];
+  };
+  const move = (e) => {
+    const [x, y] = toH(e), now = performance.now();
+    if (fOn) {
+      const d = Math.hypot(x - fx, y - fy), dt = Math.max(8, now - lastMove) / 1000;
+      for (let i = 0; i < 6; i++) { const q = petalAt(i), r2 = ((q[0] - x) ** 2 + (q[1] - y) ** 2) / (0.03 * sc * sc + 0.004); extra[i] = Math.min(1.3, extra[i] + d * 3.2 * Math.exp(-r2)); } // なぞった所の花びらに、なぞった長さぶん
+      const cen = Math.hypot(x, y + 0.02 * sc); if (cen < 0.12 * sc) shed = Math.min(1, shed + d / dt * 0.02);                                                                         // 芯を速くなぞると 花粉が散る
+    }
+    fx = x; fy = y; fOn = true; lastMove = now;
+  };
+  cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); fOn = false; move(e); });
+  cv.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons || e.pressure > 0) move(e); });
+  const up = (e) => { if (e.pointerType !== 'mouse') fOn = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('pointerleave', () => { fOn = false; });
+
+  let prev = 0, frames = 0, first = 0, acc = 0, accN = 0, worst = 0, shown = 0;
+  const frame = (t) => {
+    const dtMs = prev ? t - prev : 16.7; prev = t; const dt = Math.min(dtMs, 50) / 1000, ts = t / 1000;
+    const k = Math.floor(ts / 4) % POSE.length, ph = (ts % 4) / 4, bud = ph < 0.19, tg = bud ? BUD : POSE[k];
+    const kf = 1 - Math.exp(-dt * 9), ks = 1 - Math.exp(-dt * 5);
+    pitch += (tg.pitch - pitch) * kf; sc += (tg.sc - sc) * kf; coil += (tg.coil - coil) * ks; yaw += (bud ? 1.6 : POSE[k].yv) * dt;
+    for (let i = 0; i < 6; i++) {
+      const base = tg.B * (bud ? 1 : 0.9 + 0.1 * Math.sin(ts * 0.9 + i * 1.7)) * (i % 2 ? 0.92 : 1), want = Math.min(1.4, base + extra[i]);
+      bl[i] += (want - bl[i]) * (1 - Math.exp(-dt * (bud && extra[i] < 0.05 ? 10 : 6)));
+      extra[i] *= Math.exp(-dt * 0.35);
+    }
+    shed *= Math.exp(-dt * 0.9);
+    gl.viewport(0, 0, W, H); gl.clearColor(0.02, 0.02, 0.024, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(P);
+    gl.uniform1fv(uB, bl); gl.uniform4f(uCam, yaw, pitch, sc, A); gl.uniform4f(uP, ts, coil, shed, 1.7 * DPR); gl.uniform1f(uCol, COL);
+    gl.drawArrays(gl.POINTS, 0, N);
+    if (!first) first = performance.now() - T0;
+    frames++;
+    if (PERF) {
+      if (frames > 5) { acc += dtMs; accN++; worst = Math.max(worst, dtMs); }
+      if (t - shown > 500 && accN) { shown = t; hud.style.display = 'block'; hud.textContent = `${(1000 / (acc / accN)).toFixed(0)}fps  worst ${worst.toFixed(0)}ms\nfirst picture ${first.toFixed(0)}ms (shader ${tCompile.toFixed(0)}ms)\n${N} points  ${W}x${H}`; acc = 0; accN = 0; }
+    }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+})();
+    </script>
+  </body>
+</html>
