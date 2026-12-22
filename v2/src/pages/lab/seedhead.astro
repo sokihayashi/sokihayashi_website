@@ -89,7 +89,7 @@
     } }
   const pathAt = (sg) => { sg = Math.max(0, sg); let lo = 0, hi = PL.length - 1; if (sg >= PL[hi]) return PT[hi]; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (PL[m] <= sg) lo = m; else hi = m; } return lerp3(PT[lo], PT[hi], (sg - PL[lo]) / (PL[hi] - PL[lo] || 1)); };
   let NQ = 1;
-  const plan = () => { let q = 0; SEEDS.forEach((sd, i) => { sd.q = i < 6 ? -1 : q++; }); NQ = q; SEEDS.forEach((sd) => { sd.aL = 6.0 + TW * (sd.q / NQ) ** (1 / 1.8); sd.tl = sd.q < 0 ? -1e9 : Infinity; sd.aO = 13.4 + 0.9 * (1 - sd.u[2]) / 2; sd.to = Infinity; sd.a0 = 15.0 + sd.t0; sd.t0 = Infinity; sd.h0 = [0, 0, 0]; }); };
+  const plan = () => { let q = 0; SEEDS.forEach((sd, i) => { sd.q = i < 6 ? -1 : q++; }); NQ = q; SEEDS.forEach((sd) => { sd.aL = 6.0 + TW * (sd.q / NQ) ** (1 / 1.8); sd.tl = sd.q < 0 ? -1e9 : Infinity; sd.aO = 13.4 + 0.9 * (1 - sd.u[2]) / 2; sd.to = Infinity; sd.a0 = 15.0 + sd.t0; sd.t0 = Infinity; sd.h0 = [0, 0, 0]; sd.fl = false; }); };
   sow(); plan();
   const NS = SEEDS.length;
 
@@ -136,7 +136,7 @@
       const p0 = add(CB, mul(u, SEAT + 0.032 + 0.030 * (1 - Math.exp(-s / 0.25))));
       pos = add(add(add(p0, mul(sd.w, d)), mul(UP, -0.018 * s + 0.020 * wob * Math.sin(1.9 * s + f[2]) + 0.008 * wob * Math.sin(4.3 * s + f[3]))), mul(side, 0.024 * wob * Math.sin(1.3 * s + f[4]) + 0.007 * wob * Math.sin(3.7 * s + f[5])));
       const a = 1 - Math.exp(-s / 0.55), hang = nrm(add([0.30 * Math.sin(2.1 * s + f[0]), 0.30 * Math.cos(1.7 * s + f[1]), -1], mul(sd.w, -0.35)));
-      dn = nrm(lerp3(mul(u, -1), hang, a)); op = 0.72 + 0.28 * Math.min(1, s / 0.5);
+      dn = nrm(lerp3(mul(u, -1), hang, a)); op = 0.72 + 0.28 * Math.min(1, s / 0.5); if (sd.fl) pos = add(pos, [LN[o * 3 / 4], LN[o * 3 / 4 + 1], LN[o * 3 / 4 + 2]]);
     }
     { const fly = t > sd.t0 + sd.tp; if (fly) pos = add(pos, sd.h0); else { const q = carry(pos, false); sd.h0 = sub(q, pos); pos = q; if (!(qi >= 0 && t < sd.tl)) dn = carry(dn, true); }
       const a2 = carry(an, false), n2 = carry(nn, true); out[NS * 8 + o] = a2[0]; out[NS * 8 + o + 1] = a2[1]; out[NS * 8 + o + 2] = a2[2]; out[NS * 12 + o] = n2[0]; out[NS * 12 + o + 1] = n2[1]; out[NS * 12 + o + 2] = n2[2]; }   // 茎のしなり: 花に付いている間は 一緒に揺れる
@@ -336,7 +336,11 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
     flying = 0; let left = 0, minQ = NQ;
     for (let i = 0; i < NS; i++) {
       const sd = SEEDS[i], o = i * 4, j = i * 3, p = pose(sd, t, sdata, o), dn = [sdata[NS * 4 + o], sdata[NS * 4 + o + 1], sdata[NS * 4 + o + 2]];
-      if (t > sd.t0 + sd.tp) { flying++; continue; }
+      if (t > sd.t0 + sd.tp) {                                                      // 飛んでいる: 指の起こす風で 流される(空気の抵抗で 収まる)
+        flying++; if (!sd.fl) { sd.fl = true; for (let a = 0; a < 3; a++) { LV[j + a] = LN[j + a] * 0.35; LN[j + a] = 0; } }
+        const g = on ? prox(p, 90 * DPR) : 0, dr = Math.exp(-dt * 1.3);
+        for (let a = 0; a < 3; a++) { LV[j + a] = LV[j + a] * dr + fv[a] * g * 0.011 * fr; LN[j + a] += LV[j + a] * dt; }
+        continue; }
       if (t > sd.t0) continue;
       left++;
       const inRing = sd.tl === Infinity, seated = t > sd.tl + TT + TI;
