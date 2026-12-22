@@ -292,9 +292,9 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NS, 4, 0, gl.RGBA, gl.FLOAT, sdata);
 
   // ---- 指: 触れた所の端子が抜ける。なぞった向きが風向き ----
-  let px = -1e4, py = -1e4, pdx = 0, pdy = 0, pOn = false, lastTouch = -1e9, wind = WD0.slice();
-  const onMove = (e) => { const x = e.clientX * DPR, y = e.clientY * DPR; if (pOn) { pdx = pdx * 0.7 + (x - px) * 0.3; pdy = pdy * 0.7 + (y - py) * 0.3; } px = x; py = y; pOn = true; lastTouch = performance.now(); };
-  cv.addEventListener('pointerdown', (e) => { pOn = false; onMove(e); }); cv.addEventListener('pointermove', onMove);
+  let px = -1e4, py = -1e4, pdx = 0, pdy = 0, pOn = false, lastTouch = -1e9, wind = WD0.slice(), pT = 0, poke = 0, kx = 0, ky = 0;
+  const onMove = (e) => { const x = e.clientX * DPR, y = e.clientY * DPR, now = performance.now(), de = Math.min(100, Math.max(4, now - pT)); if (pOn) { const k = 1 - Math.exp(-de / 40), sc = 16.7 / de; pdx += ((x - px) * sc - pdx) * k; pdy += ((y - py) * sc - pdy) * k; } px = x; py = y; pT = now; pOn = true; lastTouch = now; };   // 速さは 時刻から(px / 60分の1秒)。イベントの頻度に よらない
+  cv.addEventListener('pointerdown', (e) => { pOn = false; pdx = pdy = 0; onMove(e); poke = 1; kx = px; ky = py; }); cv.addEventListener('pointercancel', () => { pOn = false; px = py = -1e4; }); cv.addEventListener('pointermove', onMove);
   cv.addEventListener('pointerup', () => { if (matchMedia('(hover: none)').matches) { pOn = false; px = py = -1e4; } }); cv.addEventListener('pointerleave', () => { pOn = false; px = py = -1e4; });
 
   // ---- 描く ----
@@ -302,7 +302,7 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   LN = new Float32Array(NS * 3); const LV = new Float32Array(NS * 3);
   const reset = () => { sow(); plan(); t = 0; TA = 0; PULL = 0; tGone = -1; byFinger = 0; LN.fill(0); LV.fill(0); for (let k = 0; k < 6; k++) { TA_[k] = 0; TV[k] = 0; TD[k] = null; } };
   window.__seed = { n: NS, segs: NSEG, reset, state: () => ({ t, TA, byFinger, H: HD.slice(), pet: TA_.slice() }) };
-  const prox = (w, r) => { const q = project(w); if (q[2] <= 0) return 0; const d2 = ((q[0] - px) ** 2 + (q[1] - py) ** 2) / (r * r); return d2 < 1 ? (1 - d2) ** 2 : 0; };
+  const proxAt = (w, r, x, y) => { const q = project(w); if (q[2] <= 0) return 0; const d2 = ((q[0] - x) ** 2 + (q[1] - y) ** 2) / (r * r); return d2 < 1 ? (1 - d2) ** 2 : 0; }, prox = (w, r) => proxAt(w, r, px, py);
   const draw = () => {
     const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000), fr = dt * 60; last = now; t += dt; TA += dt;
     setVP();
@@ -310,6 +310,8 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
     pdx *= Math.exp(-dt * 9); pdy *= Math.exp(-dt * 9);
     const sp = Math.hypot(pdx, pdy), on = pOn && sp > 0.3, cmp = sp > 1e-3 ? 2.6 * (sp / DPR) ** 0.6 / sp : 0, fv = add(mul(RT, pdx * cmp), mul(UPV, -pdy * cmp));
     // 茎: 花の頭を ばねで支える。指の近くを通ると押され、離すと揺れ戻る。そよ風で 止まりはしない
+    const away = (w, r) => { const q = project(w); if (q[2] <= 0) return null; const dx = q[0] - kx, dy = q[1] - ky, d = Math.hypot(dx, dy); if (d > r) return null; const g = (1 - d / r) ** 2 / Math.max(d, 8 * DPR); return add(mul(RT, dx * g), mul(UPV, -dy * g)); };   // つついた点から 外向き
+    if (poke) { const a = away(add(CB, HD), 260 * DPR); if (a) { HV[0] += a[0] * 0.42; HV[1] += a[1] * 0.42; } }
     { const g = on ? Math.max(prox(add(CB, HD), 230 * DPR), 0.7 * prox(add(add(CB, mul(HD, 0.5)), [0, 0, -0.2]), 150 * DPR)) : 0;
       const hm = Math.hypot(HD[0], HD[1]);
       const br = [0.16 * Math.sin(0.9 * t) + 0.09 * Math.sin(2.3 * t + 1), 0.12 * Math.sin(1.3 * t + 2), 0];
@@ -320,6 +322,7 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
       const { th, pts } = TEP[k], rh = [th[1], -th[0], 0], due = 3.2 + 0.7 * [0, 3, 1, 4, 2, 5][k], loose = sm((TA - due + 1.2) / 1.2);
       let push = 0; if (on) { let g = 0; for (const w of pts) g = Math.max(g, prox(add(w, HD), 60 * DPR)); push = g * (dot(fv, rh) * 0.6 - fv[2] * 0.9) * 0.16 * fr; }
       const w0 = 11 * (1 - 0.55 * loose), acc = -w0 * w0 * (TA_[k] - 0.38 * loose) - 2 * 0.13 * w0 * TV[k] - 9 * dot(HA, rh) + 6 * loose * Math.sin(23 * t + k);
+      if (poke) { let g = 0; for (const w of pts) g = Math.max(g, proxAt(add(w, HD), 70 * DPR, kx, ky)); TV[k] += 5.5 * g; }
       TV[k] += acc * dt + push; TA_[k] += TV[k] * dt; if (TA_[k] < -0.5) { TA_[k] = -0.5; TV[k] = Math.max(0, TV[k]); }
       if (TA_[k] > 1.05 || TA > due) { TD[k] = { t, a: TA_[k] + TILT * dot(HD, rh), w: TV[k], h: sub(carry(TEP[k].O, false), TEP[k].O) }; if (TA <= due) byFinger++; }
     }
@@ -337,13 +340,15 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
         const g = on ? prox(add(p, mul(dn, inRing ? 0.046 : -0.06)), (inRing ? 42 : 58) * DPR) : 0, wl = inRing ? 9 : 14;
         for (let a = 0; a < 3; a++) { LV[j + a] += (-wl * wl * LN[j + a] - 2 * 0.2 * wl * LV[j + a] - (seated ? 7 : 3) * HA[a]) * dt + fv[a] * g * 0.19 * fr; LN[j + a] += LV[j + a] * dt; }
       } else { LN[j] *= 0.9; LN[j + 1] *= 0.9; LN[j + 2] *= 0.9; }
+      if (poke && (inRing || seated)) { const a = away(add(p, mul(dn, inRing ? 0.046 : -0.06)), 90 * DPR); if (a) for (let c = 0; c < 3; c++) LV[j + c] += a[c] * 4.2; }
       const lean = Math.hypot(LN[j], LN[j + 1], LN[j + 2]);
       if (inRing) { if (TA > sd.aL) { sd.tl = t; sd.p0 = sub(p, sd.h0); sd.d0 = dn; } else if (sd.q < minQ) minQ = sd.q; }
       else if (seated && sd.to === Infinity) { if (t > sd.tl + TT + TI + 0.4 && TA > sd.aO) sd.to = t; }
-      else if (seated && lean > 0.42 && t > sd.to + 0.6) {                          // 強く払われた端子は、倒れた向きへ抜けて飛ぶ
+      else if (seated && lean > 0.42 && t > sd.to + 1.2) {                          // 強く払われた端子は、倒れた向きへ抜けて飛ぶ
         sd.t0 = t; sd.tp = 0.30 + 0.25 * ((i * 13) % 7) / 7; sd.w = nrm(add(add(wind, mul(sd.w, 0.35)), mul([LN[j], LN[j + 1], LN[j + 2]], 1.5))); byFinger++; }
       else if (seated && sd.to < Infinity && TA > sd.a0) sd.t0 = t;
     }
+    poke = 0;
     PULL += (PIECE * minQ - PULL) * (1 - Math.exp(-dt * 2.5));                      // 輪は、先頭が抜けたぶんだけ 根元へ たぐり寄せられる
     if (left === 0) { if (tGone < 0) tGone = t; if (t - tGone > 7 && now - lastTouch > 2500) reset(); }       // 全部飛んだら、また百合から(いまは切り替え)
     gl.bindTexture(gl.TEXTURE_2D, tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NS, 4, gl.RGBA, gl.FLOAT, sdata);
