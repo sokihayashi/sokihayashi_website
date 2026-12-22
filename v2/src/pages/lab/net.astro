@@ -1,9 +1,11 @@
 ---
-// 試作(2026-12-22): 網(アポロニウスの網)の場面を、「式」ではなく「データ + 小さな共通の式」で描く版。
-// - 粒の行き先(円の縁の点)は、ページを開いた時に JS で 1回だけ計算して 表(テクスチャ)に入れる。場面ごとの大きなシェーダーは無い。
-// - 粒は 位置と速さを持つ(表に書き戻す)。指は その場の粒を押し、なぞった量だけ その場所の隙間に 次の世代の円が詰まっていく。
-// - 奥へ潜り続ける動きは、まだ入れていない(本番の網の場面との差)。
-// ?perf=1 で 隅に数字。?n=40000 で粒の数。
+// 試作(2026-12-22、2版): 網(アポロニウスの網)。指の動きを、この図形の性質から作る。
+// 性質: メビウス変換(等角の変換)をかけても、円は円のまま、接点は接点のまま。
+// - 指の場所が「湧き出し口」になる: そこから網が湧き出して、指の下の円が ふくらみ、画面の外の一点へ 巻きながら 流れ込む。
+//   どの瞬間も、すべての円は真円で、接したまま(歪んで潰れる円は 1つも無い)。
+// - 円の中には、また網が入っている(入れ子)。円が画面を覆ったら、その円を新しい土台にする → 終わりなく潜れる。
+// - 式は 円を1つ描く小さなシェーダー1本だけ。円の並びは 毎コマ JS で、画面に見える分だけ 数える(デカルトの円定理)。
+// 1版(押すと歪む・なぞった量で小さい円が出る)は コミット d7301d4。 ?perf=1 で 隅に数字。
 ---
 <!doctype html>
 <html lang="ja">
@@ -24,199 +26,142 @@
     <script is:inline>
 (() => {
   const T0 = performance.now();
-  const qs = new URLSearchParams(location.search);
-  const PERF = qs.get('perf') === '1';
+  const qs = new URLSearchParams(location.search), PERF = qs.get('perf') === '1';
   const cv = document.getElementById('c'), hud = document.getElementById('hud');
   const gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
   if (!gl) { document.body.textContent = 'WebGL2 が使えません'; return; }
-  const F32 = !!gl.getExtension('EXT_color_buffer_float');
-  const F16 = F32 || !!gl.getExtension('EXT_color_buffer_half_float');
-  if (!F16) { document.body.textContent = 'この端末では 粒の表を書けません'; return; }
-  const IFMT = F32 ? gl.RGBA32F : gl.RGBA16F;
+  let W = 1, H = 1, A = 1, DPR = 1, HC = 1, RS = 1;
+  const size = () => { DPR = Math.min(window.devicePixelRatio || 1, 2); HC = cv.clientHeight; W = Math.round(cv.clientWidth * DPR); H = Math.round(HC * DPR); cv.width = W; cv.height = H; A = W / H; RS = Math.hypot(A / 2, 0.5); };
+  size(); addEventListener('resize', size);
 
-  // ---- 画面 ----
-  let W = 1, H = 1, A = 1, DPR = 1;
-  const size = () => {
-    DPR = Math.min(window.devicePixelRatio || 1, 2);
-    W = Math.round(cv.clientWidth * DPR); H = Math.round(cv.clientHeight * DPR);
-    cv.width = W; cv.height = H; A = W / H;
+  // ---- メビウス変換(複素数の 2x2。[ar, ai, br, bi, cr, ci, dr, di] で (a z + b) / (c z + d)) ----
+  const mm = (P, Q) => { const o = new Float64Array(8); for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { let re = 0, im = 0; for (let k = 0; k < 2; k++) { const pr = P[(i * 2 + k) * 2], pi = P[(i * 2 + k) * 2 + 1], qr = Q[(k * 2 + j) * 2], qi = Q[(k * 2 + j) * 2 + 1]; re += pr * qr - pi * qi; im += pr * qi + pi * qr; } o[(i * 2 + j) * 2] = re; o[(i * 2 + j) * 2 + 1] = im; } return o; };
+  const norm = (M) => { let s = 0; for (let i = 0; i < 8; i++) s = Math.max(s, Math.abs(M[i])); for (let i = 0; i < 8; i++) M[i] /= s; return M; };
+  const ap = (M, x, y, o) => { const nr = M[0] * x - M[1] * y + M[2], ni = M[0] * y + M[1] * x + M[3], dr = M[4] * x - M[5] * y + M[6], di = M[4] * y + M[5] * x + M[7], d = dr * dr + di * di; o[0] = (nr * dr + ni * di) / d; o[1] = (ni * dr - nr * di) / d; };
+  const tA = [0, 0], tB = [0, 0];
+  // 円(中心 x, y、半径 r)の像。o = [中心x, 中心y, 半径, 極が円の中にあれば 1]
+  const img = (M, x, y, r, o) => {
+    const g2 = M[4] * M[4] + M[5] * M[5];
+    if (g2 < 1e-24) { ap(M, x, y, tA); ap(M, x + r, y, tB); o[0] = tA[0]; o[1] = tA[1]; o[2] = Math.hypot(tB[0] - tA[0], tB[1] - tA[1]); o[3] = 0; return; }
+    const pr = -(M[6] * M[4] + M[7] * M[5]) / g2, pi = -(M[7] * M[4] - M[6] * M[5]) / g2; // 極 = -d / c
+    let dx = pr - x, dy = pi - y, d2 = dx * dx + dy * dy; if (d2 < 1e-30) { dx = 1e-15; d2 = 1e-30; }
+    ap(M, x + r * r * dx / d2, y + r * r * dy / d2, tA); ap(M, x + r, y, tB); // 極の鏡像の点が、像の中心へ行く
+    o[0] = tA[0]; o[1] = tA[1]; o[2] = Math.hypot(tB[0] - tA[0], tB[1] - tA[1]); o[3] = d2 < r * r ? 1 : 0;
   };
-  size();
+  const sim = (x, y, r) => new Float64Array([0, r, x, y, 0, 0, 1, 0]); // z → c + r i z(中の網は 90度 回して入れる)
 
-  // ---- 網を作る(高さ = 1 の単位。y は上が +) ----
-  // デカルトの円定理: 互いに接する3つの円と、4つめ(k4, z4)が分かっていれば、反対側の4つめは k = 2(k1+k2+k3) - k4、k z = 2(k1 z1 + k2 z2 + k3 z3) - k4 z4
-  // 大きい円の中は 空になるので、大きい円を「外の円」として、その中に また網を入れる(入れ子。向きは 90度ずつ変える)
-  const circles = []; // {x, y, r, lv, px, py}  lv = 世代、(px, py) = 親(接している いちばん大きい円)との接点
+  // ---- 網を数える(毎コマ。画面に見える分だけ) ----
+  const CAP = 12000, inst = new Float32Array(CAP * 4); let nI = 0, nodes = 0, reroot = null;
   const mk = (k, x, y) => ({ k, x, y });
-  const RMIN = Math.max(2.4 / cv.clientHeight, 0.0028), VIEW_X = A / 2 + 0.02, VIEW_Y = 0.52, R_NEST = 0.085;
-  const seen = (c) => { const r = 1 / Math.abs(c.k); return Math.abs(c.x) - r < VIEW_X && Math.abs(c.y) - r < VIEW_Y; };
+  const OUT = mk(-1, 0, 0), T1 = mk(2, 0.5, 0), T2 = mk(2, -0.5, 0), S1 = mk(3, 0, 2 / 3), S2 = mk(3, 0, -2 / 3);
   const fourth = (a, b, c, d) => { const k = 2 * (a.k + b.k + c.k) - d.k; return mk(k, (2 * (a.k * a.x + b.k * b.x + c.k * c.x) - d.k * d.x) / k, (2 * (a.k * a.y + b.k * b.y + c.k * c.y) - d.k * d.y) / k); };
-  const add = (c, lv, tri, rot) => {
-    const r = 1 / c.k;
-    let p = tri[0]; for (const t of tri) if (Math.abs(1 / t.k) > Math.abs(1 / p.k)) p = t; // 親 = 接している中で いちばん大きい円
-    const pr = 1 / Math.abs(p.k), sg = p.k < 0 ? 1 : 1, dx = (c.x - p.x) * sg, dy = (c.y - p.y) * sg, d = Math.hypot(dx, dy) || 1;
-    circles.push({ x: c.x, y: c.y, r, lv, px: p.x + dx / d * pr, py: p.y + dy / d * pr, nest: r > R_NEST });
-    if (r > R_NEST) gasket(c.x, c.y, r, rot + Math.PI / 2, lv + 1);
-  };
-  const rec = (a, b, c, d, lv, rot) => { // a, b, c の隙間に、d の反対側の円を入れて、その先の3つの隙間へ
-    const n = fourth(a, b, c, d);
-    if (1 / n.k < RMIN || lv > 22) return;
-    if (seen(n)) add(n, lv, [a, b, c], rot); else if (1 / n.k < 0.02) return; // 画面の外の 小さい円の先は 追わない
-    rec(a, b, n, c, lv + 1, rot); rec(a, c, n, b, lv + 1, rot); rec(b, c, n, a, lv + 1, rot);
-  };
-  function gasket(cx, cy, R, rot, lv) {
-    const ux = Math.cos(rot), uy = Math.sin(rot), outer = mk(-1 / R, cx, cy);
-    const t1 = mk(2 / R, cx + ux * R / 2, cy + uy * R / 2), t2 = mk(2 / R, cx - ux * R / 2, cy - uy * R / 2);
-    const s1 = mk(3 / R, cx - uy * R * 2 / 3, cy + ux * R * 2 / 3), s2 = mk(3 / R, cx + uy * R * 2 / 3, cy - ux * R * 2 / 3);
-    for (const t of [t1, t2]) if (seen(t)) add(t, lv, [outer], rot);
-    for (const q of [s1, s2]) { if (seen(q)) add(q, lv + 1, [outer, t1, t2], rot); rec(outer, t1, q, t2, lv + 2, rot); rec(outer, t2, q, t1, lv + 2, rot); rec(t1, t2, q, outer, lv + 2, rot); }
-  }
-  gasket(0, 0, 0.62, Math.PI / 2, 0);
-
-  // ---- 粒を配る ----
-  const NWANT = Math.max(8000, Math.min(200000, +(qs.get('n') || 81920)));
-  const TW = 320, TH = Math.ceil(NWANT / TW), N = TW * TH;
-  // 触らなくても見えている世代(半径が これ以上)。それより小さい円は、指で なぞった量に応じて 出てくる
-  const R_BASE = 0.036;
-  let total = 0; const w = circles.map((c) => { const rings = c.nest ? 1 : c.r > 0.04 ? 2 : 1; c.rings = rings; const v = c.r * (rings > 1 ? 1 + 0.75 * (rings - 1) : 1) + 0.004; total += v; return v; });
-  const tgt = new Float32Array(N * 4), cir = new Float32Array(N * 4), st0 = new Float32Array(N * 4);
-  let i = 0; const TAU = Math.PI * 2;
-  let maxHid = 1; for (const c of circles) if (c.r < R_BASE) maxHid = Math.max(maxHid, Math.log2(R_BASE / c.r));
-  circles.forEach((c, ci) => {
-    let n = Math.round(N * w[ci] / total); if (ci === circles.length - 1) n = N - i; n = Math.min(n, N - i);
-    const hidden = c.r < R_BASE, a0 = Math.atan2(c.py - c.y, c.px - c.x);
-    const thrBase = hidden ? 0.05 + 0.6 * (Math.log2(R_BASE / c.r) / maxHid) : 0;
-    for (let j = 0; j < n; j++, i++) {
-      const ring = j % c.rings, u = (Math.floor(j / c.rings) + 0.5) / Math.ceil(n / c.rings);
-      const rr = c.r * (1 - 0.055 * ring) , ang = a0 + (u - 0.5) * TAU; // 接点の向きから 両側へ
-      const o = i * 4;
-      tgt[o] = c.x + Math.cos(ang) * rr; tgt[o + 1] = c.y + Math.sin(ang) * rr;
-      // 出る前の居場所 = 親との接点(少しだけ 親の縁に沿って ばらす)
-      const jit = (Math.random() - 0.5) * c.r * 1.6, nx = -(c.py - c.y), ny = c.px - c.x, nl = Math.hypot(nx, ny) || 1;
-      tgt[o + 2] = hidden ? c.px + nx / nl * jit : tgt[o]; tgt[o + 3] = hidden ? c.py + ny / nl * jit : tgt[o + 1];
-      cir[o] = c.x; cir[o + 1] = c.y; cir[o + 2] = (c.lv % 2 ? 1 : -1) * (ring % 2 ? -0.5 : 1) * Math.min(0.06, 0.004 / c.r); // 縁に沿って回る速さ(世代ごとに逆向き)
-      cir[o + 3] = hidden ? thrBase + 0.16 * Math.abs(u - 0.5) * 2 : -1; // 出る しきい値: 接点から 順に 巻いて出る
-      const s = 2.2, q = Math.random() * TAU; st0[o] = tgt[o + 2] * s + Math.cos(q) * 0.02; st0[o + 1] = tgt[o + 3] * s + Math.sin(q) * 0.02; // はじめは 外から 集まる
+  const o4 = [0, 0, 0, 0];
+  let MINR = 0.001, NESTR = 0.03, minPx = 1.2; // minPx: 数える円の いちばん小さい半径(画素)。数が多すぎたら 上げ、余れば 下げる
+  // 円を1つ: 描く・中へ入る。返すのは 像の半径(0 = 小さすぎ。負 = 画面の外)
+  const visit = (N, c, depth, lv) => {
+    const r = 1 / c.k; img(N, c.x, c.y, r, o4); const ir = o4[2], ix = o4[0], iy = o4[1], inv = o4[3];
+    if (!(ir > MINR)) return 0;
+    const dc = Math.hypot(ix, iy), edge = Math.abs(dc - ir) < RS + 0.01, inside = inv ? dc - ir > RS : dc + RS < ir; // inside = 画面が 丸ごと この円の中
+    const on = edge || inside;
+    if (edge && nI < CAP && ir < 400) { inst[nI * 4] = ix; inst[nI * 4 + 1] = iy; inst[nI * 4 + 2] = ir; inst[nI * 4 + 3] = (lv + depth) % 2 ? 1 : -1; nI++; }
+    if (on && ir > NESTR && depth < 6 && nodes < CAP * 12) {
+      const S = sim(c.x, c.y, r); if (inside && depth === 0 && !inv) reroot = S;
+      gasket(mm(N, S), depth + 1);
     }
-  });
+    return on ? ir : -ir;
+  };
+  const rec = (N, a, b, c, d, depth, lv) => {
+    if (nodes++ > CAP * 12 || lv > 70) return;
+    const n = fourth(a, b, c, d); if (!(n.k > 0)) return;
+    const v = visit(N, n, depth, lv); if (v === 0) return;
+    if (v < 0 && -v < 0.06) return; // 画面の外の 小さい円の先は 追わない
+    rec(N, a, b, n, c, depth, lv + 1); rec(N, a, c, n, b, depth, lv + 1); rec(N, b, c, n, a, depth, lv + 1);
+  };
+  function gasket(N, depth) {
+    visit(N, T1, depth, 0); visit(N, T2, depth, 0);
+    for (const s of [S1, S2]) { visit(N, s, depth, 1); rec(N, OUT, T1, s, T2, depth, 2); rec(N, OUT, T2, s, T1, depth, 2); rec(N, T1, T2, s, OUT, depth, 2); }
+  }
 
-  // ---- GL ----
+  // ---- 描く(円を1つ = 四角1枚。線は 画面の上で 同じ間隔の粒) ----
   const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
-  const prog = (v, f) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, v)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, f)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p)); return p; };
-  const tex = (ifmt, fmt, type, w2, h2, data, filt) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w2, h2, 0, fmt, type, data); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; };
   const tC = performance.now();
-  const QUAD = `#version 300 es
-void main(){ vec2 p = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 4.0 - 1.0; gl_Position = vec4(p, 0.0, 1.0); }`;
-  const SIM = `#version 300 es
-precision highp float; precision highp sampler2D;
-uniform sampler2D uS, uT, uC, uF;
-uniform vec4 uFin;   // 指の位置(xy)、速さ(zw)
-uniform vec4 uP;     // 時刻、dt、画面の横/縦、叩いた強さ
-out vec4 o;
+  const P = gl.createProgram();
+  gl.attachShader(P, sh(gl.VERTEX_SHADER, `#version 300 es
+precision highp float;
+layout(location = 0) in vec4 aC; // 中心 xy、半径、回る向き
+uniform vec4 uV;                 // 横/縦、1画素の大きさ(高さ = 1)、時刻、線の太さ(画素)
+out vec2 vQ; out vec3 vR;
 void main(){
-  ivec2 id = ivec2(gl_FragCoord.xy);
-  vec4 s = texelFetch(uS, id, 0), T = texelFetch(uT, id, 0), C = texelFetch(uC, id, 0);
-  vec2 p = s.xy, v = s.zw;
-  // 円は 縁に沿って ゆっくり回る(接している円どうしが 逆向き)
-  float an = uP.x * C.z; vec2 d = T.xy - C.xy; vec2 tg = C.xy + vec2(d.x * cos(an) - d.y * sin(an), d.x * sin(an) + d.y * cos(an));
-  // なぞった量(その円の中心の場所)。しきい値を越えた粒から、親の縁を離れて 隙間の円になる
-  float f = texture(uF, vec2(C.x / uP.z + 0.5, C.y + 0.5)).r * 1.5;
-  float a = C.w < 0.0 ? 1.0 : smoothstep(C.w - 0.03, C.w + 0.03, f);
-  vec2 goal = mix(T.zw, tg, a);
-  vec2 acc = (goal - p) * mix(26.0, 60.0, a) - v * mix(7.0, 9.5, a);
-  // 指: 近くの粒を、指の進む向きへ 速さに比例して 押す。叩くと 外へ はじく
-  vec2 r = p - uFin.xy; float w = exp(-dot(r, r) / 0.0042);
-  acc += uFin.zw * w * 20.0 + normalize(r + 1e-5) * w * uP.w * 9.0;
-  v += acc * uP.y; p += v * uP.y;
-  o = vec4(p, v);
-}`;
-  const DRAW_V = `#version 300 es
-precision highp float; precision highp sampler2D;
-uniform sampler2D uS, uC, uF;
-uniform vec4 uV; // 横/縦、点の大きさ、-, -
-out float vA;
+  vec2 q = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+  float pad = aC.z + uV.y * (uV.w + 1.5);
+  vQ = q * pad; vR = vec3(aC.z, aC.w, 0.0);
+  vec2 p = aC.xy + q * pad;
+  gl_Position = vec4(p.x / uV.x * 2.0, p.y * 2.0, 0.0, 1.0);
+}`));
+  gl.attachShader(P, sh(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+uniform vec4 uV; in vec2 vQ; in vec3 vR; out vec4 o;
 void main(){
-  ivec2 id = ivec2(gl_VertexID % ${TW}, gl_VertexID / ${TW});
-  vec4 s = texelFetch(uS, id, 0), C = texelFetch(uC, id, 0);
-  float sp = length(s.zw);
-  vA = (C.w < 0.0 ? 0.62 : 0.5) + min(sp * 1.6, 0.5);
-  gl_Position = vec4(s.x / uV.x * 2.0, s.y * 2.0, 0.0, 1.0);
-  gl_PointSize = uV.y * (1.0 + min(sp * 1.2, 0.8));
-}`;
-  const DRAW_F = `#version 300 es
-precision highp float; in float vA; out vec4 o;
-void main(){ vec2 q = gl_PointCoord - 0.5; float d = dot(q, q); if (d > 0.25) discard; o = vec4(vec3(0.93, 0.93, 0.9) * vA * (1.0 - d * 2.4), 1.0); }`;
-  const pSim = prog(QUAD, SIM), pDraw = prog(DRAW_V, DRAW_F);
+  float d = abs(length(vQ) - vR.x) / uV.y;          // 線からの距離(画素)
+  float ln = 1.0 - smoothstep(uV.w * 0.5, uV.w * 0.5 + 1.0, d);
+  if (ln <= 0.0) discard;
+  float s = atan(vQ.y, vQ.x) * vR.x / (uV.y * 3.2) + uV.z * 9.0 * vR.y; // 縁に沿った長さ(粒 1つ = 3.2画素)。粒は 縁を ゆっくり回る
+  float dot1 = 0.5 + 0.5 * cos(6.2831853 * s);
+  float small = smoothstep(1.0, 4.0, vR.x / uV.y);  // ごく小さい円は 淡く
+  o = vec4(vec3(0.93, 0.93, 0.9) * ln * (0.42 + 0.58 * dot1) * mix(0.35, 1.0, small), 1.0);
+}`));
+  gl.linkProgram(P); if (!gl.getProgramParameter(P, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(P));
   const tCompile = performance.now() - tC;
-  const tT = tex(gl.RGBA32F, gl.RGBA, gl.FLOAT, TW, TH, tgt, gl.NEAREST), tCi = tex(gl.RGBA32F, gl.RGBA, gl.FLOAT, TW, TH, cir, gl.NEAREST);
-  const sA = tex(IFMT, gl.RGBA, gl.FLOAT, TW, TH, st0, gl.NEAREST), sB = tex(IFMT, gl.RGBA, gl.FLOAT, TW, TH, null, gl.NEAREST);
-  const fb = [sA, sB].map((t) => { const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return f; });
-  const st = [sA, sB]; let cur = 0;
-  // なぞった量の面(CPU で塗って、毎コマ 小さな絵として送る)
-  const GW = 40, GH = Math.round(GW / A), fld = new Float32Array(GW * GH), fld8 = new Uint8Array(GW * GH);
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  const tF = tex(gl.R8, gl.RED, gl.UNSIGNED_BYTE, GW, GH, fld8, gl.LINEAR);
-  const U = (p, n) => gl.getUniformLocation(p, n);
-  const uS = { S: U(pSim, 'uS'), T: U(pSim, 'uT'), C: U(pSim, 'uC'), F: U(pSim, 'uF'), fin: U(pSim, 'uFin'), P: U(pSim, 'uP') };
-  const uD = { S: U(pDraw, 'uS'), C: U(pDraw, 'uC'), V: U(pDraw, 'uV') };
+  const uV = gl.getUniformLocation(P, 'uV');
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 1);
 
   // ---- 指 ----
-  let fx = 9, fy = 9, fvx = 0, fvy = 0, fOn = false, lastMove = 0, tap = 0, down = 0, moved = 0;
-  const toH = (e) => [(e.clientX / cv.clientWidth - 0.5) * A, 0.5 - e.clientY / cv.clientHeight];
-  const paint = (x, y, amt) => { // その場所に、なぞった長さ ぶん 足す
-    const gx = (x / A + 0.5) * GW, gy = (y + 0.5) * GH, R = 3.2;
-    for (let yy = Math.max(0, Math.floor(gy - R * 2)); yy < Math.min(GH, gy + R * 2); yy++) for (let xx = Math.max(0, Math.floor(gx - R * 2)); xx < Math.min(GW, gx + R * 2); xx++) {
-      const d2 = ((xx + 0.5 - gx) ** 2 + (yy + 0.5 - gy) ** 2) / (R * R); fld[yy * GW + xx] = Math.min(1, fld[yy * GW + xx] + amt * Math.exp(-d2 * 2.0));
-    }
-  };
-  const move = (e) => {
-    const [x, y] = toH(e), now = performance.now(), dt = Math.max(8, now - lastMove) / 1000;
-    if (fOn) { const dx = x - fx, dy = y - fy, d = Math.hypot(dx, dy); fvx += (dx / dt - fvx) * 0.5; fvy += (dy / dt - fvy) * 0.5; moved += d; paint(x, y, d * 4.0); }
-    fx = x; fy = y; fOn = true; lastMove = now;
-  };
-  cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); fOn = false; move(e); down = performance.now(); moved = 0; });
+  let fx = 0, fy = 0, tx = 0, ty = 0, fOn = false, lastMove = -1e9, speed = 0, dirx = 0, diry = 1;
+  const toH = (e) => [(e.clientX / cv.clientWidth - 0.5) * A, 0.5 - e.clientY / HC];
+  const move = (e) => { const [x, y] = toH(e), now = performance.now(); if (fOn) { const d = Math.hypot(x - tx, y - ty), dt = Math.max(8, now - lastMove) / 1000; speed += (d / dt - speed) * 0.4; } tx = x; ty = y; if (!fOn) { fx = x; fy = y; } fOn = true; lastMove = now; };
+  cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); move(e); });
   cv.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons || e.pressure > 0) move(e); });
-  const up = () => { if (performance.now() - down < 250 && moved < 0.02) tap = 1; if (matchMedia('(pointer: coarse)').matches) fOn = false; };
-  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-  cv.addEventListener('pointerleave', () => { fOn = false; });
-  addEventListener('resize', () => { size(); });
+  const up = (e) => { if (e.pointerType !== 'mouse') fOn = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('pointerleave', () => { fOn = false; });
 
   // ---- 1コマ ----
-  let prev = 0, frames = 0, first = 0, acc = 0, accN = 0, worst = 0, shown = 0;
+  let M = new Float64Array([0, 0.62, 0, 0, 0, 0, 1, 0]); // はじめ: z → 0.62 i z
+  let prev = 0, frames = 0, first = 0, acc = 0, accN = 0, worst = 0, shown = 0, jsAcc = 0, sig = 0.16, roots = 0;
   const frame = (t) => {
-    const dtMs = prev ? t - prev : 16.7; prev = t; const dt = Math.min(dtMs, 34) / 1000;
-    // 量は ゆっくり引く(放っておくと 小さい円から 親の縁へ帰る)
-    for (let k = 0; k < fld.length; k++) { const v = fld[k] * (1 - 0.05 * dt); fld[k] = v; fld8[k] = Math.min(255, v * 170); }
-    gl.bindTexture(gl.TEXTURE_2D, tF); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GW, GH, gl.RED, gl.UNSIGNED_BYTE, fld8);
-    if (performance.now() - lastMove > 60) { fvx *= 0.8; fvy *= 0.8; }
-    gl.disable(gl.BLEND);
-    for (let sub = 0; sub < 2; sub++) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fb[1 - cur]); gl.viewport(0, 0, TW, TH); gl.useProgram(pSim);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, st[cur]); gl.uniform1i(uS.S, 0);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tT); gl.uniform1i(uS.T, 1);
-      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, tCi); gl.uniform1i(uS.C, 2);
-      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, tF); gl.uniform1i(uS.F, 3);
-      const on = fOn ? 1 : 0; gl.uniform4f(uS.fin, fOn ? fx : 9, fOn ? fy : 9, fvx * on, fvy * on);
-      gl.uniform4f(uS.P, t / 1000, dt / 2, A, sub === 0 ? tap : 0);
-      gl.drawArrays(gl.TRIANGLES, 0, 3); cur = 1 - cur;
-    }
-    tap = 0;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.clearColor(0.02, 0.02, 0.024, 1); gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(pDraw);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, st[cur]); gl.uniform1i(uD.S, 0);
-    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, tCi); gl.uniform1i(uD.C, 2);
-    gl.uniform4f(uD.V, A, Math.max(1.5, 1.35 * DPR), 0, 0);
-    gl.drawArrays(gl.POINTS, 0, N);
+    const dtMs = prev ? t - prev : 16.7; prev = t; const dt = Math.min(dtMs, 50) / 1000, j0 = performance.now();
+    // 湧き出し口: 指があれば 指の場所。なければ、ゆっくり さまよう点
+    const idle = !fOn && performance.now() - lastMove > 1200;
+    if (idle) { tx = 0.13 * A * Math.sin(t * 0.00023); ty = 0.17 * Math.sin(t * 0.00031 + 1.0); }
+    const fk = 1 - Math.exp(-dt * (fOn ? 18 : 2.5)); fx += (tx - fx) * fk; fy += (ty - fy) * fk; speed *= Math.exp(-dt * 3);
+    const want = fOn ? 0.55 + Math.min(speed * 1.1, 1.5) : idle ? 0.16 : 0.3; sig += (want - sig) * (1 - Math.exp(-dt * 4));
+    const fl = Math.hypot(fx, fy); if (fl > 0.03) { const k = 1 - Math.exp(-dt * 3); dirx += (fx / fl - dirx) * k; diry += (fy / fl - diry) * k; }
+    const dl = Math.hypot(dirx, diry) || 1, gx = -dirx / dl * 1.35, gy = -diry / dl * 1.35; // 流れ込む先(画面の外。指の反対側)
+    // 流れ L = H^-1 diag(λ, 1) H、H(w) = (w - f) / (w - g)、λ = exp((σ + iτ) dt): f から湧いて、巻きながら g へ
+    const lr = Math.exp(sig * dt) * Math.cos(0.45 * sig * dt), li = Math.exp(sig * dt) * Math.sin(0.45 * sig * dt);
+    const Hm = new Float64Array([1, 0, -fx, -fy, 1, 0, -gx, -gy]), Hi = new Float64Array([-gx, -gy, fx, fy, -1, 0, 1, 0]), D = new Float64Array([lr, li, 0, 0, 0, 0, 1, 0]);
+    M = norm(mm(mm(Hi, mm(D, Hm)), M));
+    // 数える
+    MINR = minPx / HC; NESTR = 64 / HC; nI = 0; nodes = 0; reroot = null;
+    gasket(M, 0);
+    minPx = nI > 6500 ? Math.min(minPx * 1.12, 6) : nI < 4000 ? Math.max(minPx * 0.94, 0.9) : minPx;
+    if (reroot) { M = norm(mm(M, reroot)); roots++; } // 円が画面を覆った → その円の中の網を 土台にする(絵は変わらない)
+    const js = performance.now() - j0;
+    gl.viewport(0, 0, W, H); gl.clearColor(0.02, 0.02, 0.024, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(P);
+    gl.uniform4f(uV, A, 1 / H, t / 1000, 1.15 * DPR);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst, 0, nI * 4);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nI);
     if (!first) first = performance.now() - T0;
     frames++;
     if (PERF) {
-      if (frames > 5) { acc += dtMs; accN++; worst = Math.max(worst, dtMs); }
-      if (t - shown > 500 && accN) { shown = t; hud.style.display = 'block'; hud.textContent = `${(1000 / (acc / accN)).toFixed(0)}fps  worst ${worst.toFixed(0)}ms\nfirst picture ${first.toFixed(0)}ms (shaders ${tCompile.toFixed(0)}ms)\n${N} particles / ${circles.length} circles  ${W}x${H}`; acc = 0; accN = 0; }
+      if (frames > 5) { acc += dtMs; accN++; worst = Math.max(worst, dtMs); jsAcc += js; }
+      if (t - shown > 500 && accN) { shown = t; hud.style.display = 'block'; hud.textContent = `${(1000 / (acc / accN)).toFixed(0)}fps  worst ${worst.toFixed(0)}ms  js ${(jsAcc / accN).toFixed(1)}ms\nfirst picture ${first.toFixed(0)}ms (shader ${tCompile.toFixed(0)}ms)\n${nI} circles drawn / ${nodes} counted  reroot ${roots}  ${W}x${H}`; acc = 0; accN = 0; jsAcc = 0; }
     }
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
-  window.__net = { circles: circles.length, N, touch: (x, y) => { fx = x; fy = y; fOn = true; lastMove = performance.now(); }, paint };
+  window.__net = { get n() { return nI; }, get roots() { return roots; } };
 })();
     </script>
   </body>
