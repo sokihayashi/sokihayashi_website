@@ -11,7 +11,7 @@
 // 指: 触れた所の端子が その場で抜ける。なぞった向きが 風向きになる。触らなければ、数本が先に抜け、そのあと風上から順に抜ける。 ?perf=1 で 隅に数字。
 export function mountSeedhead(cv, hud, opt = {}) {
   const T0 = performance.now();
-  const EXT = !!opt.gl, PERF = !!opt.perf, TRAIL = opt.trail ?? 1, SPEED = opt.speed ?? 1, ZOOM = opt.zoom ?? 1, LOOP = opt.loop ?? true;
+  const EXT = !!opt.gl, PERF = !!opt.perf, TRAIL = opt.trail ?? 0, TAIL = opt.tail ?? 1, SPEED = opt.speed ?? 1, ZOOM = opt.zoom ?? 1, LOOP = opt.loop ?? true;
   const gl = opt.gl || cv.getContext('webgl2', { antialias: false, alpha: false, depth: true, powerPreference: 'high-performance' });
   if (!gl) return null;
   let W = 1, H = 1, A = 1, DPR = 1;
@@ -311,7 +311,7 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   // ---- 描く ----
   let t = 0, last = performance.now(), first = 0, frames = 0, fpsT = performance.now(), fps = 0, flying = 0, tGone = -1, byFinger = 0;
   LN = new Float32Array(NS * 3); const LV = new Float32Array(NS * 3);
-  const reset = () => { sow(); plan(); HD.fill(0); HV.fill(0); HA.fill(0); pdx = pdy = 0; wind = WD0.slice(); t = 0; TA = 0; PULL = 0; tGone = -1; byFinger = 0; LN.fill(0); LV.fill(0); for (let k = 0; k < 6; k++) { TA_[k] = 0; TV[k] = 0; TD[k] = null; } };
+  const reset = () => { hist.fill(0); sow(); plan(); HD.fill(0); HV.fill(0); HA.fill(0); pdx = pdy = 0; wind = WD0.slice(); t = 0; TA = 0; PULL = 0; tGone = -1; byFinger = 0; LN.fill(0); LV.fill(0); for (let k = 0; k < 6; k++) { TA_[k] = 0; TV[k] = 0; TD[k] = null; } };
   window.__seed = { n: NS, segs: NSEG, reset, state: () => ({ t, TA, byFinger, H: HD.slice(), pet: TA_.slice() }) };
   const proxAt = (w, r, x, y) => { const q = project(w); if (q[2] <= 0) return 0; const d2 = ((q[0] - x) ** 2 + (q[1] - y) ** 2) / (r * r); return d2 < 1 ? (1 - d2) ** 2 : 0; }, prox = (w, r) => proxAt(w, r, px, py);
   const pQ = prog(`#version 300 es
@@ -319,6 +319,39 @@ out vec2 v; void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_
 precision highp float; in vec2 v; uniform sampler2D uT; uniform float uK, uSub; out vec4 o; void main() { o = vec4(max(texture(uT, v).rgb * uK - uSub, 0.0), 1.0); }`), Uq = { uT: gl.getUniformLocation(pQ, 'uT'), uK: gl.getUniformLocation(pQ, 'uK'), uSub: gl.getUniformLocation(pQ, 'uSub') }, vaoQ = gl.createVertexArray();
   const mkT = () => { const x = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, x); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return x; };
   const trT = [mkT(), mkT()], trF = [gl.createFramebuffer(), gl.createFramebuffer()], outT = mkT(), outF = gl.createFramebuffer(), outD = gl.createRenderbuffer(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  // ---- 光の尾(Spotify Wrapped の参照。ヒーローの残像と同じ色の並び): 動いている物の うしろに、通った道に沿って伸びる 細い光の筋。
+  //      先へ行くほど細く・薄く。幅の方向に 色が並ぶ(芯 白に近い青 → 水色 → 緑 → 橙・赤 → 地)。物そのものは ぼかさない(尾は別の層で、物の下に敷く)。
+  const TM_ = 22, NT = NS + 6, hist = new Float32Array(NT * (TM_ + 1) * 4), hTex = gl.createTexture(); let hAcc = 0;
+  gl.bindTexture(gl.TEXTURE_2D, hTex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NT, TM_ + 1, 0, gl.RGBA, gl.FLOAT, hist); gl.bindTexture(gl.TEXTURE_2D, tex);
+  const pT_ = prog(`#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D uHs; uniform mat4 uVP; uniform vec2 uRes; uniform float uHW, uPS, uMinPx; uniform int uNT, uM;
+out vec2 vQ;
+vec2 scr(vec4 c) { return c.xy / c.w * uRes * 0.5; }
+void main() {
+  int i = gl_InstanceID % uNT, k = gl_InstanceID / uNT, n = k + (gl_VertexID >> 1); float side = float(gl_VertexID & 1) * 2.0 - 1.0;
+  vec4 h = texelFetch(uHs, ivec2(i, n), 0), ha = texelFetch(uHs, ivec2(i, max(n - 1, 0)), 0), hb = texelFetch(uHs, ivec2(i, min(n + 1, uM)), 0);
+  float w = min(texelFetch(uHs, ivec2(i, k), 0).w, texelFetch(uHs, ivec2(i, k + 1), 0).w);
+  vec4 c = uVP * vec4(h.xyz, 1.0), ca = uVP * vec4(ha.xyz, 1.0), cb = uVP * vec4(hb.xyz, 1.0);
+  if (w < 0.5 || c.w < 0.02 || ca.w < 0.02 || cb.w < 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vQ = vec2(0.0, 1.0); return; }
+  vec2 d = scr(ha.w > 0.5 ? ca : c) - scr(hb.w > 0.5 ? cb : c); float l = length(d); vec2 t = l > 1e-3 ? d / l : vec2(1.0, 0.0);
+  float u = float(n) / float(uM), wd = max(uHW * uPS / c.w * (1.0 - 0.85 * u), uMinPx * (1.0 - 0.6 * u));
+  gl_Position = vec4(c.xy + vec2(-t.y, t.x) * side * wd * 2.0 / uRes * c.w, c.zw); vQ = vec2(side, u);
+}`, `#version 300 es
+precision highp float; in vec2 vQ; uniform float uK; out vec4 o;
+vec3 ramp(float x) {   // 0 = いちばん古い光(地へ溶ける)… 1 = 芯。ヒーロー(morphShaders.ts の ramp)と同じ、参照を測った色
+  const vec3 c1 = vec3(158.0, 76.0, 70.0) / 255.0, c2 = vec3(142.0, 121.0, 91.0) / 255.0, c3 = vec3(56.0, 190.0, 120.0) / 255.0, c4 = vec3(40.0, 182.0, 165.0) / 255.0, c5 = vec3(61.0, 171.0, 205.0) / 255.0, c6 = vec3(129.0, 208.0, 247.0) / 255.0, c7 = vec3(200.0, 242.0, 255.0) / 255.0;
+  if (x < 0.30) return mix(c1 * 0.55, c1, x / 0.30);
+  if (x < 0.42) return mix(c1, c2, smoothstep(0.30, 0.42, x));
+  if (x < 0.54) return mix(c2, c3, smoothstep(0.36, 0.54, x));
+  if (x < 0.64) return mix(c3, c4, smoothstep(0.54, 0.64, x));
+  if (x < 0.73) return mix(c4, c5, smoothstep(0.64, 0.73, x));
+  if (x < 0.84) return mix(c5, c6, smoothstep(0.73, 0.84, x));
+  return mix(c6, c7, smoothstep(0.84, 0.97, x));
+}
+void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0.72 * u), a = smoothstep(1.0, 0.86, e) * pow(max(0.0, 1.0 - u), 1.15) * uK; o = vec4(ramp(x) * a, 1.0); }`), Ut: any = {}, vaoTl = gl.createVertexArray();
+  for (const n of ['uHs', 'uVP', 'uRes', 'uHW', 'uPS', 'uMinPx', 'uNT', 'uM', 'uK']) Ut[n] = gl.getUniformLocation(pT_, n);
   let trW = 0, trH = 0, trI = 0, outW = 0, outH = 0, F0 = [0, 0, -50], F1 = [0, 0, -50], fOn = false;
   const draw = () => {
     const now = performance.now(), dt0 = Math.min(0.05, (now - last) / 1000), fr = 60 * dt0 * SPEED; last = now; const dt = dt0 * SPEED; t += dt; TA += dt;
@@ -375,6 +408,13 @@ precision highp float; in vec2 v; uniform sampler2D uT; uniform float uK, uSub; 
     if (left === 0) { if (tGone < 0) tGone = t; if (LOOP && t - tGone > 7 && now - lastTouch > 2500) reset(); }       // 全部飛んだら、また百合から(いまは切り替え)
     gl.bindTexture(gl.TEXTURE_2D, tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NS, 4, gl.RGBA, gl.FLOAT, sdata);
     const PM = TD.map((d) => (d ? 1 : 0));
+    if (TAIL) {                                                                    // 尾の道すじ: いまの位置(0番)と、40分の1秒ごとに取った 過去の位置(1〜22番)。動いていない物は 印 0(尾を出さない)
+      const RW = NT * 4; hAcc += dt0;
+      if (hAcc > 1 / 40) { hAcc = Math.min(hAcc - 1 / 40, 1 / 40); hist.copyWithin(RW, 0, RW * TM_); }
+      for (let i = 0; i < NS; i++) { const o = i * 4; hist[o] = sdata[o] + sdata[NS * 4 + o] * 0.046; hist[o + 1] = sdata[o + 1] + sdata[NS * 4 + o + 1] * 0.046; hist[o + 2] = sdata[o + 2] + sdata[NS * 4 + o + 2] * 0.046; hist[o + 3] = sdata[NS * 12 + o + 3]; }
+      for (let k = 0; k < 6; k++) { const o = (NS + k) * 4, q = tAt(k, TEP[k].pts[2]); hist[o] = q[0]; hist[o + 1] = q[1]; hist[o + 2] = q[2]; hist[o + 3] = TD[k] && t - TD[k].t < 5 ? 1 : 0; }
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, hTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NT, TM_ + 1, gl.RGBA, gl.FLOAT, hist); gl.activeTexture(gl.TEXTURE0);
+    }
     const setL = (w, h, px, tr) => { gl.useProgram(pL); gl.uniformMatrix4fv(Ul.uVP, false, VP); gl.uniform3fv(Ul.uCam, CAM); gl.uniform3fv(Ul.uR, RT); gl.uniform3fv(Ul.uU, UPV); gl.uniform1i(Ul.uS, 0);
       gl.uniform2f(Ul.uRes, w, h); gl.uniform1f(Ul.uPx, px); gl.uniform1f(Ul.uWrap, WRAP); gl.uniformMatrix4fv(Ul.uT, false, TM); gl.uniform3fv(Ul.uH, HD); gl.uniform3fv(Ul.uHC, HC); gl.uniform1f(Ul.uTail, NQ * PIECE - PULL - 0.03);
       gl.uniform1f(Ul.uTr, tr); gl.uniform1fv(Ul.uPm, PM); gl.uniform3fv(Ul.uF0, F0); gl.uniform3fv(Ul.uF1, F1); };
@@ -397,6 +437,10 @@ precision highp float; in vec2 v; uniform sampler2D uT; uniform float uK, uSub; 
     gl.bindFramebuffer(gl.FRAMEBUFFER, EXT ? outF : null);
     gl.viewport(0, 0, W, H); gl.clearColor(EXT ? 0 : 0.0196, EXT ? 0 : 0.0196, EXT ? 0 : 0.0235, 1); gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     if (TRAIL) { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(pQ); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, trT[trI]); gl.uniform1i(Uq.uT, 1); gl.uniform1f(Uq.uK, 0.62); gl.uniform1f(Uq.uSub, 0); gl.bindVertexArray(vaoQ); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.activeTexture(gl.TEXTURE0); }
+    if (TAIL) { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
+      gl.useProgram(pT_); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, hTex); gl.uniform1i(Ut.uHs, 1); gl.activeTexture(gl.TEXTURE0);
+      gl.uniformMatrix4fv(Ut.uVP, false, VP); gl.uniform2f(Ut.uRes, W, H); gl.uniform1f(Ut.uHW, 0.0062); gl.uniform1f(Ut.uPS, H * 0.5 / (((A >= 1 ? 0.45 : 0.29) / ZOOM) / A)); gl.uniform1f(Ut.uMinPx, 1.6 * DPR); gl.uniform1i(Ut.uNT, NT); gl.uniform1i(Ut.uM, TM_); gl.uniform1f(Ut.uK, 1.0);
+      gl.bindVertexArray(vaoTl); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, NT * TM_); gl.blendEquation(gl.FUNC_ADD); }
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2.0);
     gl.useProgram(pF); gl.uniformMatrix4fv(Uf.uVP, false, VP); gl.uniform3fv(Uf.uCam, CAM); gl.uniform3fv(Uf.uR, RT); gl.uniform3fv(Uf.uU, UPV); gl.uniform1i(Uf.uS, 0); gl.uniform1f(Uf.uWrap, WRAP); gl.uniformMatrix4fv(Uf.uT, false, TM); gl.uniform3fv(Uf.uH, HD); gl.uniform3fv(Uf.uHC, HC);

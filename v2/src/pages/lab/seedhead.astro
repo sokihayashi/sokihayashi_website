@@ -1,5 +1,5 @@
 ---
-// 試作: 端子の百合 → 綿毛の球。中身は src/scripts/seedhead.ts(ヒーローと共用)。 ?perf=1 で隅に数字、?trail=0 で軌跡なし。
+// 試作: 端子の百合 → 綿毛の球。中身は src/scripts/seedhead.ts(ヒーローと共用)。 ?perf=1 で隅に数字、?tail=0 で光の尾なし、?trail=1 で前の版の残像(無彩色)。
 ---
 <!doctype html>
 <html lang="ja">
@@ -20,7 +20,7 @@
     <script>
       import { mountSeedhead } from '../../scripts/seedhead';
       const qs = new URLSearchParams(location.search);
-      const api = mountSeedhead(document.getElementById('c'), document.getElementById('hud'), { perf: qs.get('perf') === '1', trail: qs.get('trail') === '0' ? 0 : 1 });
+      const api = mountSeedhead(document.getElementById('c'), document.getElementById('hud'), { perf: qs.get('perf') === '1', trail: qs.get('trail') === '1' ? 1 : 0, tail: qs.get('tail') === '0' ? 0 : 1 });
       if (!api) document.body.textContent = 'WebGL2 が使えません';
     </script>
   </body>

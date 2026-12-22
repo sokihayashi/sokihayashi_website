@@ -3612,7 +3612,7 @@ export function mountMorph(root: HTMLElement) {
     g.activeTexture(g.TEXTURE0); sv.t0 = g.getParameter(g.TEXTURE_BINDING_2D); g.activeTexture(g.TEXTURE1); sv.t1 = g.getParameter(g.TEXTURE_BINDING_2D); g.activeTexture(g.TEXTURE0);
     g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, false); g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     if (!seedApi) {
-      seedApi = mountSeedhead(cv, null, { gl: g, speed: 1.7, trail: 1, zoom: 1.3, loop: false });
+      seedApi = mountSeedhead(cv, null, { gl: g, speed: 1.7, trail: 0, tail: 1, zoom: 1.3, loop: false });
       const mk = (ty: number, src: string) => { const o = g.createShader(ty)!; g.shaderSource(o, src); g.compileShader(o); return o; };
       seedQP = g.createProgram()!; g.attachShader(seedQP, mk(g.VERTEX_SHADER, `#version 300 es
 out vec2 v; void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); v = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`)); g.attachShader(seedQP, mk(g.FRAGMENT_SHADER, `#version 300 es
