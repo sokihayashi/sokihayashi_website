@@ -3,6 +3,7 @@
 // 端子は ジャックの軸に沿ってまっすぐ抜け(先端が接点を越える所で一度引っかかる)、ほどけた撚り線の房を上にして 風に流れる。あとに 空のジャックの球が残る。
 // 形と動きは Blender の試作(lily_gear_v8_seedhead.blend の build_seedhead.py)の式と寸法を そのまま移したもの。
 // 描き方: 黒い面を先に描いて奥行きを書き、その上に線。線は 1本ずつの小さな四角(インスタンス)。端子ごとの位置と向きは 毎コマ JS で数えて、小さな表(114×2)で渡す。
+// 花から: はじめは ゆるい丸屋根の花(端子が房を閉じて立っている)。丸屋根が 同じ並び(黄金角)のまま 球に巻き込まれ、房が開いて 綿毛の球になる。
 // 指: 触れた所の端子が その場で抜ける。なぞった向きが 風向きになる。触らなければ、数本が先に抜け、そのあと風上から順に抜ける。 ?perf=1 で 隅に数字。
 ---
 <!doctype html>
@@ -67,7 +68,7 @@
       const z = 1 - 2 * (i + 0.5) / N, rr = Math.sqrt(1 - z * z), u = [rr * Math.cos(ga * i), rr * Math.sin(ga * i), z];
       if (z > 0.80 || z < -0.93) continue;
       const x = (dot(u, WD0) + 1) / 2, strag = rnd() < 0.09;
-      SEEDS.push({ u, t0: 2.3 + 1.4 * x + U(0, 0.18) + (strag ? 1.3 : 0), tp: U(0.38, 0.62), sp: U(0.55, 1.45), tau: U(0.35, 0.8), f: [0, 0, 0, 0, 0, 0].map(() => U(0, 6.283)),
+      SEEDS.push({ u, th: Math.acos(z), ph: Math.atan2(u[1], u[0]), t0: 2.3 + 1.4 * x + U(0, 0.18) + (strag ? 1.3 : 0), tp: U(0.38, 0.62), sp: U(0.55, 1.45), tau: U(0.35, 0.8), f: [0, 0, 0, 0, 0, 0].map(() => U(0, 6.283)),
         w: nrm(add(add(WD0, mul(nrm(cross(WD0, UP)), U(-0.30, 0.30))), mul(UP, U(-0.16, 0.26)))), st: U(0.038, 0.052), gone: false });
     }
     // 輪郭の上にある数本は 先に、ゆっくり抜ける(黒い地に向かって出るので、抜ける動きが読める)
@@ -79,11 +80,15 @@
 
   // 1本の、時刻 t での 位置・向き・房の開き(Blender の試作と同じ式)
   const SIDE0 = nrm(cross(WD0, UP));
+  let WRAP = 1, OP0 = 0.72;
+  const wrapJS = (th, ph) => { const s = Math.max(WRAP, 0.02), R = RSPH / s, t2 = th * s, n = [Math.sin(t2) * Math.cos(ph), Math.sin(t2) * Math.sin(ph), Math.cos(t2)]; return [add([CB[0], CB[1], CB[2] + RSPH - R - (1 - s) * 2 * RSPH], mul(n, R)), n]; };
   const pose = (sd, t, out, o) => {
-    const u = sd.u, f = sd.f; let s = t - sd.t0, pos, dn, op = 0.72;
+    const u = sd.u, f = sd.f; let s = t - sd.t0, pos, dn, op = OP0;
+    const [an, nn] = wrapJS(sd.th, sd.ph); out[NS * 8 + o] = an[0]; out[NS * 8 + o + 1] = an[1]; out[NS * 8 + o + 2] = an[2]; out[NS * 12 + o] = nn[0]; out[NS * 12 + o + 1] = nn[1]; out[NS * 12 + o + 2] = nn[2];
     if (s <= 0) {            // 刺さっている。風が強まると 球が震える
       const g = Math.min(1, Math.max(0, t / 0.9)) ** 2, q = 0.05 * g * Math.sin(11 * t + 5 * dot(u, WD0) + f[0]) + 0.03 * g * Math.sin(17 * t + f[1]);
-      const uu = nrm(add(u, add(mul(WD0, q), mul(SIDE0, q * 0.5)))); pos = add(CB, mul(uu, SEAT)); dn = mul(uu, -1);
+      const sway = t < 0 ? 0.03 * Math.sin(1.7 * t + 3 * sd.ph + f[2]) : 0;
+      const uu = nrm(add(nn, add(mul(WD0, q + sway), mul(SIDE0, q * 0.5)))); pos = add(an, mul(uu, SEAT - RSPH)); dn = mul(uu, -1);
     } else if (s <= sd.tp) { // 抜ける。軸に沿ってまっすぐ滑り、先端が接点を越える所で引っかかり、残りが一気に抜ける
       const x = s / sd.tp, ax = x < 0.80 ? 0.0245 * Math.min(1, x / 0.62) ** 0.7 : 0.0245 + 0.0075 * ((x - 0.80) / 0.20) ** 2;
       const rock = 0.030 * Math.sin(26 * s + f[0]) * (1 - x), uu = nrm(add(u, add(mul(SIDE0, rock), mul(UP, rock * 0.6))));
@@ -103,8 +108,10 @@
   // ---- シェーダー ----
   const COMMON = `#version 300 es
 precision highp float; precision highp sampler2D;
-uniform sampler2D uS; uniform mat4 uVP; uniform vec3 uCam, uR, uU;
-const vec3 CB = vec3(0.0, 0.0, 0.036);
+uniform sampler2D uS; uniform mat4 uVP; uniform vec3 uCam, uR, uU; uniform float uWrap;
+const vec3 CB = vec3(0.0, 0.0, 0.036); const float RSPH = 0.050;
+// 丸屋根 → 球: 子午線の長さを保ったまま 曲がりを強める(uWrap 1 で球)
+vec3 wrapP(float th, float ph, out vec3 n) { float s = max(uWrap, 0.02), R = RSPH / s, t2 = th * s; n = vec3(sin(t2) * cos(ph), sin(t2) * sin(ph), cos(t2)); return CB + vec3(0.0, 0.0, RSPH - R - (1.0 - s) * 2.0 * RSPH) + R * n; }
 void seedFrame(int si, out vec3 pos, out vec3 ax, out vec3 e1, out vec3 e2, out float st, out float op) {
   vec4 s0 = texelFetch(uS, ivec2(si, 0), 0), s1 = texelFetch(uS, ivec2(si, 1), 0);
   pos = s0.xyz; st = s0.w; ax = normalize(s1.xyz); op = s1.w;
@@ -117,7 +124,9 @@ out float vE; out float vW;
 vec3 P(vec3 c, float e) {
   int md = int(m.x + 0.5);
   if (md == 3) return c;
-  if (md == 5) return CB + c.y * (cos(c.x) * uR + sin(c.x) * uU);
+  if (md == 5) return uWrap > 0.985 ? CB + c.y * (cos(c.x) * uR + sin(c.x) * uU) : vec3(0.0, 0.0, -50.0);
+  if (md == 7) { vec3 n; return wrapP(3.14159, c.x, n); }
+  if (md == 6) { vec3 an = texelFetch(uS, ivec2(int(m.y + 0.5), 2), 0).xyz, nn = normalize(texelFetch(uS, ivec2(int(m.y + 0.5), 3), 0).xyz); vec3 rf = abs(nn.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0); vec3 f1 = normalize(cross(nn, rf)), f2 = cross(nn, f1); return an + f1 * c.x + f2 * c.y + nn * c.z; }
   vec3 pos, ax, e1, e2; float st, op; seedFrame(int(m.y + 0.5), pos, ax, e1, e2, st, op);
   if (md == 0) return pos + e1 * c.x + e2 * c.y + ax * c.z;
   if (md == 1) { float z = c.x < 0.0 ? c.x * st : c.x; vec3 p = pos + ax * z; vec3 n = normalize(cross(ax, uCam - p)); return p + n * (c.y * c.z); }
@@ -126,7 +135,7 @@ vec3 P(vec3 c, float e) {
 }
 void main() {
   vec4 ca = uVP * vec4(P(a, 0.0), 1.0), cb = uVP * vec4(P(b, 1.0), 1.0);
-  if (ca.w < 0.03 || cb.w < 0.03) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vE = 0.0; vW = 0.0; return; }
+  if (ca.w < 0.03 || cb.w < 0.03 || ca.w > 30.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vE = 0.0; vW = 0.0; return; }
   vec2 sa = ca.xy / ca.w * uRes * 0.5, sb = cb.xy / cb.w * uRes * 0.5, d = sb - sa; float L = length(d); d = L > 1e-4 ? d / L : vec2(1.0, 0.0);
   float w = m.z * uPx * 0.5 + 1.0; vec4 c = mix(ca, cb, q.x);
   vec2 off = vec2(-d.y, d.x) * (q.y * w) + d * ((q.x * 2.0 - 1.0) * 0.5);
@@ -141,6 +150,7 @@ layout(location=0) in vec3 v; layout(location=1) in float seed; uniform int uMod
 void main() {
   vec3 p = v;
   if (uMode == 0) { vec3 pos, ax, e1, e2; float st, op; seedFrame(int(seed + 0.5), pos, ax, e1, e2, st, op); p = pos + e1 * (v.y * cos(v.z)) + e2 * (v.y * sin(v.z)) + ax * v.x; }
+  if (uMode == 4) { vec3 n; p = wrapP(v.x, v.y, n) - n * 0.0004; }
   gl_Position = uVP * vec4(p, 1.0);
 }`;
   const FS_FILL = `#version 300 es
@@ -149,8 +159,8 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   const prog = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p)); return p; };
   const pL = prog(VS_LINE, FS_LINE), pF = prog(VS_FILL, FS_FILL);
   const Ul = {}, Uf = {};
-  for (const n of ['uS', 'uVP', 'uCam', 'uR', 'uU', 'uRes', 'uPx']) Ul[n] = gl.getUniformLocation(pL, n);
-  for (const n of ['uS', 'uVP', 'uCam', 'uR', 'uU', 'uMode']) Uf[n] = gl.getUniformLocation(pF, n);
+  for (const n of ['uS', 'uVP', 'uCam', 'uR', 'uU', 'uRes', 'uPx', 'uWrap']) Ul[n] = gl.getUniformLocation(pL, n);
+  for (const n of ['uS', 'uVP', 'uCam', 'uR', 'uU', 'uMode', 'uWrap']) Uf[n] = gl.getUniformLocation(pF, n);
   const tShader = performance.now() - T0;
 
   // ---- 線の束(インスタンス)。1本 = a(3) b(3) m(4: 種類・端子の番号・太さ・房の位置) ----
@@ -166,13 +176,14 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   }
   const frameAt = (u) => { const ref = Math.abs(u[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], e1 = nrm(cross(u, ref)), e2 = cross(u, e1); return [e1, e2]; };
   for (const sd of SEEDS) {                                                       // ジャック: ワッシャー・六角ナット・ねじの筒・穴
-    const u = sd.u, [e1, e2] = frameAt(u), rot = sd.f[0];
+    const rot = sd.f[0], si = SEEDS.indexOf(sd);
     for (const [r, h, n, w] of [[7.2, 0.8, 18, 0.7], [7.33, 3.2, 6, 0.9], [4.76, 4.6, 14, 0.7], [3.175, 4.6, 12, 0.7]]) {
-      const c = add(CB, mul(u, RSPH - 0.0006 + h * mm));
-      for (let k = 0; k < n; k++) { const a0 = rot + k / n * 6.2832, a1 = rot + (k + 1) / n * 6.2832; S(add(c, add(mul(e1, r * mm * Math.cos(a0)), mul(e2, r * mm * Math.sin(a0)))), add(c, add(mul(e1, r * mm * Math.cos(a1)), mul(e2, r * mm * Math.sin(a1)))), 3, 0, w); }
+      const hz = h * mm - 0.0006;
+      for (let k = 0; k < n; k++) { const a0 = rot + k / n * 6.2832, a1 = rot + (k + 1) / n * 6.2832; S([r * mm * Math.cos(a0), r * mm * Math.sin(a0), hz], [r * mm * Math.cos(a1), r * mm * Math.sin(a1), hz], 6, si, w); }
     }
   }
-  for (let k = 0; k < 72; k++) S([k / 72 * 6.2832, RSPH * 1.004, 0], [(k + 1) / 72 * 6.2832, RSPH * 1.004, 0], 5, 0, 1.5);   // 球の輪郭
+  for (let k = 0; k < 72; k++) S([k / 72 * 6.2832, RSPH * 1.004, 0], [(k + 1) / 72 * 6.2832, RSPH * 1.004, 0], 5, 0, 1.5);   // 球の輪郭(球になってから)
+  for (let k = 0; k < 72; k++) S([k / 72 * 6.2832, 0, 0], [(k + 1) / 72 * 6.2832, 0, 0], 7, 0, 1.5);                              // 丸屋根の縁
   { const sc = [[0, 0, -RSPH + 0.004], [0.004, -0.002, -0.12], [0.02, -0.01, -0.26], [0.03, -0.012, -0.45]].map((p) => add(CB, p));   // 茎(太いケーブル)
     const bz = (t) => { const a = lerp3(sc[0], sc[1], t), b = lerp3(sc[1], sc[2], t), c = lerp3(sc[2], sc[3], t); return lerp3(lerp3(a, b, t), lerp3(b, c, t), t); };
     for (const side of [-1, 1]) for (let k = 0; k < 16; k++) S(add(bz(k / 16), mul(RT, side * 0.008)), add(bz((k + 1) / 16), mul(RT, side * 0.008)), 3, 0, 1.5); }
@@ -192,7 +203,7 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   const bi = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bi); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(Array.from({ length: NS }, (_, i) => i)), gl.STATIC_DRAW); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(1, 1);
   const be = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, be); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(pi), gl.STATIC_DRAW);
   const sv = [], sidx = [], NU = 32, NV = 18;
-  for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) { const th = j / NV * Math.PI, ph = i / NU * 6.2832; sv.push(CB[0] + RSPH * Math.sin(th) * Math.cos(ph), CB[1] + RSPH * Math.sin(th) * Math.sin(ph), CB[2] + RSPH * Math.cos(th)); }
+  for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) { const th = j / NV * Math.PI, ph = i / NU * 6.2832; sv.push(th, ph, 0); }
   for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * (NU + 1) + i, b = a + 1, c = a + NU + 1, d = c + 1; sidx.push(a, c, b, b, c, d); }
   const vaoS = gl.createVertexArray(); gl.bindVertexArray(vaoS);
   const bsv = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bsv); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(sv), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
@@ -200,10 +211,10 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   gl.bindVertexArray(null);
 
   // ---- 端子ごとの表(幅 = 本数、高さ 2: 位置と柄の長さ / 向きと房の開き) ----
-  const sdata = new Float32Array(NS * 8), tex = gl.createTexture();
+  const sdata = new Float32Array(NS * 16), tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NS, 2, 0, gl.RGBA, gl.FLOAT, sdata);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NS, 4, 0, gl.RGBA, gl.FLOAT, sdata);
 
   // ---- 指: 触れた所の端子が抜ける。なぞった向きが風向き ----
   let px = -1e4, py = -1e4, pdx = 0, pdy = 0, pOn = false, lastTouch = -1e9, wind = WD0.slice();
@@ -212,12 +223,14 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   cv.addEventListener('pointerup', () => { if (matchMedia('(hover: none)').matches) { pOn = false; px = py = -1e4; } }); cv.addEventListener('pointerleave', () => { pOn = false; px = py = -1e4; });
 
   // ---- 描く ----
-  let tStart = performance.now(), first = 0, frames = 0, fpsT = performance.now(), fps = 0, flying = 0;
+  const LEAD = 4.5, sm = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+  let tStart = performance.now() + LEAD * 1000, first = 0, frames = 0, fpsT = performance.now(), fps = 0, flying = 0;
   window.__seed = { at: (t) => { tStart = performance.now() - t * 1000; }, n: NS, segs: NSEG };
   const draw = () => {
     const now = performance.now(); let t = (now - tStart) / 1000;
     const hold = window.__hold; if (hold != null) t = hold;
     setVP();
+    WRAP = 0.30 + 0.70 * sm((t + 3.0) / 2.2); OP0 = 0.10 + 0.62 * sm((t + 1.6) / 1.5);      // 花(丸屋根・房は閉じている)→ 球に巻き込む → 房が開く
     const sp = Math.hypot(pdx, pdy);
     if (pOn && sp > 1.5) wind = nrm(lerp3(wind, nrm(add(add(mul(RT, pdx), mul(UPV, -pdy)), mul(FW, -0.25 * sp))), 0.2));
     flying = 0; let left = 0; const rad = 70 * DPR;
@@ -225,21 +238,21 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
       const sd = SEEDS[i], p = pose(sd, t, sdata, i * 4);
       if (t > sd.t0 + sd.tp) flying++; else if (t <= sd.t0) {
         left++;
-        if (pOn) { const s = project(add(CB, mul(sd.u, 0.19))); if (s[2] > 0 && (s[0] - px) ** 2 + (s[1] - py) ** 2 < rad * rad) { sd.t0 = t + 0.02 * ((i * 7) % 5); sd.tp = 0.30 + 0.25 * ((i * 13) % 7) / 7; if (sp > 1.5) sd.w = nrm(add(wind, mul(sd.w, 0.35))); } }
+        if (pOn && t > 0) { const s = project(add(p, mul([sdata[NS * 4 + i * 4], sdata[NS * 4 + i * 4 + 1], sdata[NS * 4 + i * 4 + 2]], -0.07))); if (s[2] > 0 && (s[0] - px) ** 2 + (s[1] - py) ** 2 < rad * rad) { sd.t0 = t + 0.02 * ((i * 7) % 5); sd.tp = 0.30 + 0.25 * ((i * 13) % 7) / 7; if (sp > 1.5) sd.w = nrm(add(wind, mul(sd.w, 0.35))); } }
       }
     }
-    if (hold == null && left === 0 && t > 9.5 && now - lastTouch > 2500) { sow(); tStart = now; }       // 全部飛んだら、また刺さった球から(いまは切り替え)
-    gl.bindTexture(gl.TEXTURE_2D, tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NS, 2, gl.RGBA, gl.FLOAT, sdata);
+    if (hold == null && left === 0 && t > 9.5 && now - lastTouch > 2500) { sow(); tStart = now + LEAD * 1000; }       // 全部飛んだら、また刺さった球から(いまは切り替え)
+    gl.bindTexture(gl.TEXTURE_2D, tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NS, 4, gl.RGBA, gl.FLOAT, sdata);
     gl.viewport(0, 0, W, H); gl.clearColor(0.0196, 0.0196, 0.0235, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2.0);
-    gl.useProgram(pF); gl.uniformMatrix4fv(Uf.uVP, false, VP); gl.uniform3fv(Uf.uCam, CAM); gl.uniform3fv(Uf.uR, RT); gl.uniform3fv(Uf.uU, UPV); gl.uniform1i(Uf.uS, 0);
+    gl.useProgram(pF); gl.uniformMatrix4fv(Uf.uVP, false, VP); gl.uniform3fv(Uf.uCam, CAM); gl.uniform3fv(Uf.uR, RT); gl.uniform3fv(Uf.uU, UPV); gl.uniform1i(Uf.uS, 0); gl.uniform1f(Uf.uWrap, WRAP);
     gl.uniform1i(Uf.uMode, 0); gl.bindVertexArray(vaoP); gl.drawElementsInstanced(gl.TRIANGLES, pi.length, gl.UNSIGNED_SHORT, 0, NS);
-    gl.uniform1i(Uf.uMode, 3); gl.bindVertexArray(vaoS); gl.drawElements(gl.TRIANGLES, sidx.length, gl.UNSIGNED_SHORT, 0);
+    gl.uniform1i(Uf.uMode, 4); gl.bindVertexArray(vaoS); gl.drawElements(gl.TRIANGLES, sidx.length, gl.UNSIGNED_SHORT, 0);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(pL); gl.uniformMatrix4fv(Ul.uVP, false, VP); gl.uniform3fv(Ul.uCam, CAM); gl.uniform3fv(Ul.uR, RT); gl.uniform3fv(Ul.uU, UPV); gl.uniform1i(Ul.uS, 0);
-    gl.uniform2f(Ul.uRes, W, H); gl.uniform1f(Ul.uPx, DPR);
+    gl.uniform2f(Ul.uRes, W, H); gl.uniform1f(Ul.uPx, DPR); gl.uniform1f(Ul.uWrap, WRAP);
     gl.bindVertexArray(vaoL); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, NSEG);
     gl.bindVertexArray(null);
     if (!first) first = performance.now() - T0;
