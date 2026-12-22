@@ -140,7 +140,7 @@
     }
     { const fly = t > sd.t0 + sd.tp; if (fly) pos = add(pos, sd.h0); else { const q = carry(pos, false); sd.h0 = sub(q, pos); pos = q; if (!(qi >= 0 && t < sd.tl)) dn = carry(dn, true); }
       const a2 = carry(an, false), n2 = carry(nn, true); out[NS * 8 + o] = a2[0]; out[NS * 8 + o + 1] = a2[1]; out[NS * 8 + o + 2] = a2[2]; out[NS * 12 + o] = n2[0]; out[NS * 12 + o + 1] = n2[1]; out[NS * 12 + o + 2] = n2[2]; }   // 茎のしなり: 花に付いている間は 一緒に揺れる
-    out[o] = pos[0]; out[o + 1] = pos[1]; out[o + 2] = pos[2]; out[o + 3] = sd.st * (sd.q < 0 ? 1 : sm((t - sd.tl) / TT));
+    out[o] = pos[0]; out[o + 1] = pos[1]; out[o + 2] = pos[2]; out[o + 3] = sd.st * (sd.q < 0 ? 0.45 + 0.55 * sm((t - sd.to) / 1.0) : sm((t - sd.tl) / TT));
     out[NS * 4 + o] = dn[0]; out[NS * 4 + o + 1] = dn[1]; out[NS * 4 + o + 2] = dn[2]; out[NS * 4 + o + 3] = op; out[NS * 8 + o + 3] = fray;
     return pos;
   };
@@ -233,7 +233,7 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
     for (const side of [-1, 1]) { for (let k = 0; k < 16; k++) S(add(bz(k / 16), mul(RT, side * 0.008)), add(bz((k + 1) / 16), mul(RT, side * 0.008)), 3, 0, 1.5);
       const e0 = bz(1), dv = nrm(sub(bz(1), bz(0.96))); for (let k = 0; k < 6; k++) S(add(add(e0, mul(dv, k * 0.5)), mul(RT, side * 0.008)), add(add(e0, mul(dv, (k + 1) * 0.5)), mul(RT, side * 0.008)), 3, 0, 1.5); } }   // 画面の下の外まで続く
   // ---- 花びら6枚(7本の帯)。芯の球の下半分に付き、外へ反り返る ----
-  const tv = [], ti = [], TEP = [];
+  const tv = [], ti = [], TEP = []; let rs7 = 7; const R01 = () => { rs7 = (rs7 * 16807) % 2147483647; return rs7 / 2147483647; };
   for (let k = 0; k < 6; k++) {
     const ph = k * Math.PI / 3 + 0.26, inner = k % 2, L = inner ? 0.185 : 0.205, Wm = inner ? 0.036 : 0.029, rh = [Math.cos(ph), Math.sin(ph), 0], th = [-Math.sin(ph), Math.cos(ph), 0], NA = 24, NC = 14;
     const O = add(CB, add(mul(rh, RSPH * Math.sin(2.05)), [0, 0, RSPH * Math.cos(2.05)])); TEP.push({ O, th, pts: [] }); let c = O.slice(); const base = tv.length / 4, grid = [];
@@ -245,6 +245,9 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
     }
     for (let i = 0; i < NA; i++) for (let j = 0; j < NC; j++) { const A0 = base + i * (NC + 1) + j, B0 = A0 + 1, C0 = A0 + NC + 1, D0 = C0 + 1; ti.push(A0, C0, B0, B0, C0, D0); }
     for (let j = 0; j <= NC; j += 2) for (let i = 0; i < NA; i++) S(grid[i][j], grid[i + 1][j], 8, k, j === 0 || j === NC ? 1.5 : 0.8);
+    const dot_ = (q, w) => S(q, add(q, [0, 0, 0.0006]), 8, k, w);
+    for (let i = 3; i <= NA - 3; i++) dot_(lerp3(grid[i][NC / 2], grid[i + 1][NC / 2], 0.5), 3.0);                       // 中央の脈に 鋲の列
+    for (let n = 0; n < 26; n++) { const i = 2 + Math.floor(R01() * 9), j = 1 + Math.floor(R01() * (NC - 2)); if (j === NC / 2) continue; dot_(lerp3(grid[i][j], grid[i + 1][j + 1], R01()), 1.6 + 1.2 * R01()); }   // 喉もとの斑点
   }
   for (let i = 0; i + 8 < PT.length; i += 8) { if (PL[i] > 135 * PIECE) break; seg.push(PT[i][0], PT[i][1], PT[i][2], PT[i + 8][0], PT[i + 8][1], PT[i + 8][2], 9, 0, 2.0, PL[i + 8]); }   // 輪のケーブル(端子は この上に並ぶ節)
   const NSEG = seg.length / 10;
