@@ -146,7 +146,7 @@ void seedFrame(int si, out vec3 pos, out vec3 ax, out vec3 e1, out vec3 e2, out 
 }`;
   const VS_LINE = COMMON + `
 layout(location=0) in vec2 q; layout(location=1) in vec3 a; layout(location=2) in vec3 b; layout(location=3) in vec4 m;
-uniform vec2 uRes; uniform float uPx, uTr; uniform float uPm[6]; uniform vec3 uF0, uF1; uniform sampler2D uVl; uniform vec4 uVq; uniform int uNS; uniform float uVw;   // uVq: x = 露光(秒) / y = CSS px → この面の画素 / z = 道の外へ広げる幅(CSS px) / w = 動きの長さの上限(CSS px)
+uniform vec2 uRes; uniform float uPx, uTr; uniform float uPm[6]; uniform vec3 uF0, uF1; uniform sampler2D uVl; uniform vec4 uVq; uniform int uNS; uniform float uVw, uVc;   // uVq: x = 露光(秒) / y = CSS px → この面の画素 / z = 道の外へ広げる幅(CSS px) / w = 動きの長さの上限(CSS px)
 out float vE; out float vW; out float vB;
 vec3 P(vec3 c, float e) {
   int md = int(m.x + 0.5);
@@ -173,7 +173,7 @@ vec3 P(vec3 c, float e) {
 void main() {
   int md0 = int(m.x + 0.5); bool ok = md0 != 13;                               // 軌跡の回: 動いている物(挿さりに行く・抜ける・飛ぶ端子、落ちる花びら、指の筋)だけを描く
   bool core = abs(m.z - 0.123) < 0.0005;                                       // 速さの面にだけ書く芯の線
-  if (uTr > 1.5) ok = core; else if (core) ok = false;
+  if (uTr > 1.5) ok = uVc > 0.5 ? core : (!core && (md0 == 0 || md0 == 1 || md0 == 2 || md0 == 8 || md0 == 10 || md0 == 12)); else if (core) ok = false;   // 速さの面: 物の形ぜんぶ(既定。ヒーローの粒と同じ考え) / 芯だけ
   else if (uTr > 0.5) { ok = md0 == 13; if (md0 == 1 || md0 == 2 || md0 == 12) ok = texelFetch(uS, ivec2(int(m.y + 0.5), 3), 0).w > 0.5; else if (md0 == 8) ok = uPm[int(m.y + 0.5)] > 0.5; }
   if (!ok) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vE = 0.0; vW = 0.0; vB = 0.0; return; }
   vec4 ca = uVP * vec4(P(a, 0.0), 1.0), cb = uVP * vec4(P(b, 1.0), 1.0);
@@ -215,7 +215,7 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   const prog = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p)); return p; };
   const pL = prog(VS_LINE, FS_LINE), pF = prog(VS_FILL, FS_FILL);
   const Ul = {}, Uf = {};
-  for (const n of ['uS', 'uVP', 'uCam', 'uR', 'uU', 'uRes', 'uPx', 'uWrap', 'uT', 'uH', 'uHC', 'uTail', 'uTr', 'uPm', 'uF0', 'uF1', 'uVl', 'uVq', 'uNS', 'uVw']) Ul[n] = gl.getUniformLocation(pL, n);
+  for (const n of ['uS', 'uVP', 'uCam', 'uR', 'uU', 'uRes', 'uPx', 'uWrap', 'uT', 'uH', 'uHC', 'uTail', 'uTr', 'uPm', 'uF0', 'uF1', 'uVl', 'uVq', 'uNS', 'uVw', 'uVc']) Ul[n] = gl.getUniformLocation(pL, n);
   for (const n of ['uS', 'uVP', 'uCam', 'uR', 'uU', 'uMode', 'uWrap', 'uT', 'uH', 'uHC']) Uf[n] = gl.getUniformLocation(pF, n);
   const tShader = performance.now() - T0;
 
@@ -372,12 +372,12 @@ void main() { float e = abs(vQ.x), u = vQ.y, x = (1.0 - pow(e, 0.85)) * (1.0 - 0
   gl.bindTexture(gl.TEXTURE_2D, vTex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NT, 1, 0, gl.RGBA, gl.FLOAT, vel); gl.bindTexture(gl.TEXTURE_2D, tex);
   // 速さの面を書く(呼ぶ側が 描く先・大きさ・足し算の合成を 用意しておく)。w・h = 面の大きさ / k = CSS px → 面の画素 / ex = 露光(秒) / W = 道の外へ広げる幅(CSS px) / lmax = 長さの上限(CSS px)
-  const velocity = (w, h, k, ex, Wd, lmax, wt = 1) => {
+  const velocity = (w, h, k, ex, Wd, lmax, wt = 1, coreOnly = 0) => {
     gl.useProgram(pL); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, vTex); if (velDirty) { gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NT, 1, gl.RGBA, gl.FLOAT, vel); velDirty = false; }
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.uniformMatrix4fv(Ul.uVP, false, VP); gl.uniform3fv(Ul.uCam, CAM); gl.uniform3fv(Ul.uR, RT); gl.uniform3fv(Ul.uU, UPV); gl.uniform1i(Ul.uS, 0); gl.uniform1i(Ul.uVl, 1); gl.uniform1i(Ul.uNS, NS);
     gl.uniform2f(Ul.uRes, w, h); gl.uniform1f(Ul.uPx, 1); gl.uniform1f(Ul.uWrap, WRAP); gl.uniformMatrix4fv(Ul.uT, false, TM); gl.uniform3fv(Ul.uH, HD); gl.uniform3fv(Ul.uHC, sub(carry(CB, false), CB)); gl.uniform1f(Ul.uTail, NQ * PIECE - PULL - 0.03);
-    gl.uniform1f(Ul.uTr, 2); gl.uniform4f(Ul.uVq, ex, k, Wd, lmax); gl.uniform1f(Ul.uVw, wt);
+    gl.uniform1f(Ul.uTr, 2); gl.uniform4f(Ul.uVq, ex, k, Wd, lmax); gl.uniform1f(Ul.uVw, wt); gl.uniform1f(Ul.uVc, coreOnly);
     gl.bindVertexArray(vaoL); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, NSEG); gl.bindVertexArray(null); gl.uniform1f(Ul.uTr, 0);
   };
   let trW = 0, trH = 0, trI = 0, outW = 0, outH = 0, F0 = [0, 0, -50], F1 = [0, 0, -50], fOn = false;

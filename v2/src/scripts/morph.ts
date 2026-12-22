@@ -86,7 +86,7 @@ export function mountMorph(root: HTMLElement) {
   // ?nav=1(入口の試作)は、動きのブラー(?mb=3&mball=1)も一緒に入れる。&mb=0 で外す / &mb=… や &mball=… を書けば そちらが先
   const NAV1 = new URLSearchParams(location.search).get('nav') === '1';
   let seedWNow = 0, seedVelHook: ((vw2: number, vh2: number, ex: number, Wd: number, lmaxCss: number) => void) | null = null;
-  const SEED_MB = (new URLSearchParams(location.search).get('seedmb') ?? '0.5,2.5,0.5,0.5').split(',').map(Number);
+  const SEED_MB = (new URLSearchParams(location.search).get('seedmb') ?? '0.25,2,0.12,0.1,0').split(',').map(Number);
   const SEED_K = parseFloat(new URLSearchParams(location.search).get('seedk') ?? '1') || 1, SEED_K2 = parseFloat(new URLSearchParams(location.search).get('seedk2') ?? '1') || 1;
   const SEED1 = new URLSearchParams(location.search).get('seed') === '1'; // 試し: 端子の百合 → 綿毛の球 を 27〜39.5秒に重ねる(既定は off)
   // (試作 ?st=1。2026-12-07 本人「やってみて」)速さの面を、ふつうの描画が書き残した 粒の位置から描く(粒の形の式を 1コマに 1回しか通さない)
@@ -3625,7 +3625,7 @@ export function mountMorph(root: HTMLElement) {
     if (!seedApi || seedWNow <= 0) return;
     const g = gl!, sv = seedSave();
     g.disable(g.DEPTH_TEST); g.enable(g.BLEND); g.blendEquation(g.FUNC_ADD); g.blendFunc(g.ONE, g.ONE);
-    seedApi.velocity(vw2, vh2, vw2 / Math.max(1, cv.clientWidth), ex * SEED_MB[0], SEED_MB[1], lmaxCss * SEED_MB[2], SEED_MB[3]); // ?seedmb=露光の倍率,広げる幅(CSS px),長さの上限の倍率,重み
+    seedApi.velocity(vw2, vh2, vw2 / Math.max(1, cv.clientWidth), ex * SEED_MB[0], SEED_MB[1], lmaxCss * SEED_MB[2], SEED_MB[3], SEED_MB[4] ?? 0); // ?seedmb=露光の倍率,広げる幅(CSS px),長さの上限の倍率,重み,芯だけ(1)か形ぜんぶ(0)
     seedRestore(sv);
   };
   const seedDraw = (w: number) => {
