@@ -55,7 +55,7 @@
   const FW = nrm(sub(TGT, CAM)), RT = nrm(cross(FW, UP)), UPV = cross(RT, FW);
   const VP = new Float32Array(16);
   const setVP = () => {
-    const tx = A >= 1 ? 0.45 : 0.25, ty = tx / A, n = 0.02, f = 20;
+    const tx = A >= 1 ? 0.45 : 0.29, ty = tx / A, n = 0.02, f = 20;
     const V = [RT[0], UPV[0], -FW[0], 0, RT[1], UPV[1], -FW[1], 0, RT[2], UPV[2], -FW[2], 0, -dot(RT, CAM), -dot(UPV, CAM), dot(FW, CAM), 1];
     const P = [1 / tx, 0, 0, 0, 0, 1 / ty, 0, 0, 0, 0, -(f + n) / (f - n), -1, 0, 0, -2 * f * n / (f - n), 0];
     for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += P[k * 4 + r] * V[c * 4 + k]; VP[c * 4 + r] = s; }
@@ -89,7 +89,7 @@
     } }
   const pathAt = (sg) => { sg = Math.max(0, sg); let lo = 0, hi = PL.length - 1; if (sg >= PL[hi]) return PT[hi]; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (PL[m] <= sg) lo = m; else hi = m; } return lerp3(PT[lo], PT[hi], (sg - PL[lo]) / (PL[hi] - PL[lo] || 1)); };
   let NQ = 1;
-  const plan = () => { let q = 0; SEEDS.forEach((sd, i) => { sd.q = i < 6 ? -1 : q++; }); NQ = q; SEEDS.forEach((sd) => { sd.aL = 6.0 + TW * (sd.q / NQ) ** (1 / 1.8); sd.tl = sd.q < 0 ? -1e9 : Infinity; sd.aO = 13.4 + 0.9 * (1 - sd.u[2]) / 2; sd.to = Infinity; sd.a0 = 15.0 + sd.t0; sd.t0 = Infinity; sd.h0 = [0, 0, 0]; sd.fl = false; }); };
+  const plan = () => { let q = 0; SEEDS.forEach((sd, i) => { sd.q = i < 6 ? -1 : q++; }); NQ = q; SEEDS.forEach((sd) => { sd.aL = 6.0 + TW * (sd.q / NQ) ** (1 / 1.8); sd.tl = sd.q < 0 ? -1e9 : Infinity; sd.aO = 13.4 + 0.9 * (1 - sd.u[2]) / 2; sd.to = Infinity; sd.a0 = 15.0 + sd.t0; sd.t0 = Infinity; sd.h0 = [0, 0, 0]; sd.fl = false; sd.ft = -9; }); };
   sow(); plan();
   const NS = SEEDS.length;
 
@@ -118,7 +118,7 @@
       const tipAt = (x) => { const e = sm(Math.min(1, Math.max(0, x / 0.65))), d = nrm(add(lerp3(n0, nn, e), mul(UP, -0.9 * Math.sin(Math.PI * e) * Math.max(0, -dot(n0, nn))))); return add(CB, mul(d, r0 + (r1 - r0) * e + 0.03 * Math.sin(Math.PI * e))); };
       const x0 = Math.min(ta, 0.65), tp0 = tipAt(x0), dT = nrm(lerp3(d0, nrm(sub(tipAt(x0 + 0.01), tipAt(x0 - 0.01))), sm(ta / 0.2))), pT = sub(tp0, mul(dT, 0.092));
       const e = sm((ta - 0.65) / 0.35), pS = add(an, mul(nn, SEAT - RSPH + 0.032));
-      dn = nrm(lerp3(dT, mul(nn, -1), e)); pos = add(lerp3(pT, pS, e), mul(nn, 0.045 * Math.sin(Math.PI * e)));
+      dn = nrm(lerp3(dT, mul(nn, -1), e)); pos = add(add(lerp3(pT, pS, e), mul(nn, 0.045 * Math.sin(Math.PI * e))), mul([LN[o * 3 / 4], LN[o * 3 / 4 + 1], LN[o * 3 / 4 + 2]], 0.07 * (1 - e)));
     } else if (qi >= 0 && t < sd.tl + TT + TI) { // 挿さる。先端が接点に当たって一度止まり、押し込まれる
       const x = (t - sd.tl - TT) / TI, pr = x < 0.45 ? 0.235 * (x / 0.45) : x < 0.6 ? 0.235 : 0.235 + 0.765 * ((x - 0.6) / 0.4) ** 0.6;
       pos = add(an, mul(nn, SEAT - RSPH + 0.032 * (1 - pr))); dn = mul(nn, -1);
@@ -129,16 +129,17 @@
       const uu = nrm(add(add(nn, [LN[o * 3 / 4], LN[o * 3 / 4 + 1], LN[o * 3 / 4 + 2]]), add(mul(WD0, q + sway), mul(SIDE0, q * 0.5)))); pos = add(an, mul(uu, SEAT - RSPH)); dn = mul(uu, -1);
     } else if (s <= sd.tp) { // 抜ける。軸に沿ってまっすぐ滑り、先端が接点を越える所で引っかかり、残りが一気に抜ける
       const x = s / sd.tp, ax = x < 0.80 ? 0.0245 * Math.min(1, x / 0.62) ** 0.7 : 0.0245 + 0.0075 * ((x - 0.80) / 0.20) ** 2;
-      const rock = 0.030 * Math.sin(26 * s + f[0]) * (1 - x), uu = nrm(add(u, add(mul(SIDE0, rock), mul(UP, rock * 0.6))));
+      const rock = 0.030 * Math.sin(26 * s + f[0]) * (1 - x), uu = nrm(add(add(u, [LN[o * 3 / 4], LN[o * 3 / 4 + 1], LN[o * 3 / 4 + 2]]), add(mul(SIDE0, rock), mul(UP, rock * 0.6))));
       pos = add(CB, mul(u, SEAT + ax)); dn = mul(uu, -1);
     } else {                 // 離れた。外向きの勢いを少し残して、風で速さに乗り、あとは流れる。少し沈み、ふらつく
       s -= sd.tp; const tau = sd.tau, d = 0.34 * sd.sp * (s - tau * (1 - Math.exp(-s / tau))), wob = Math.min(1, s / 0.8), side = nrm(cross(sd.w, UP));
       const p0 = add(CB, mul(u, SEAT + 0.032 + 0.030 * (1 - Math.exp(-s / 0.25))));
       pos = add(add(add(p0, mul(sd.w, d)), mul(UP, -0.018 * s + 0.020 * wob * Math.sin(1.9 * s + f[2]) + 0.008 * wob * Math.sin(4.3 * s + f[3]))), mul(side, 0.024 * wob * Math.sin(1.3 * s + f[4]) + 0.007 * wob * Math.sin(3.7 * s + f[5])));
-      const a = 1 - Math.exp(-s / 0.55), hang = nrm(add([0.30 * Math.sin(2.1 * s + f[0]), 0.30 * Math.cos(1.7 * s + f[1]), -1], mul(sd.w, -0.35)));
+      const a = 1 - Math.exp(-s / 0.55), hang = nrm(add([0.55 * Math.sin(2.1 * s + f[0]) + 0.5 * Math.sin(f[2]), 0.55 * Math.cos(1.7 * s + f[1]) + 0.5 * Math.sin(f[3]), -1], mul(sd.w, -0.35)));
       dn = nrm(lerp3(mul(u, -1), hang, a)); op = 0.72 + 0.28 * Math.min(1, s / 0.5); if (sd.fl) pos = add(pos, [LN[o * 3 / 4], LN[o * 3 / 4 + 1], LN[o * 3 / 4 + 2]]);
     }
-    { const fly = t > sd.t0 + sd.tp; if (fly) pos = add(pos, sd.h0); else { const q = carry(pos, false); sd.h0 = sub(q, pos); pos = q; if (!(qi >= 0 && t < sd.tl)) dn = carry(dn, true); }
+    sd.dr = dn;
+    { const fly = t > sd.t0 + sd.tp; if (fly) { pos = add(pos, sd.h0); dn = nrm(lerp3(dn, carry(dn, true), Math.exp(-s / 0.4))); } else { const q = carry(pos, false); sd.h0 = sub(q, pos); pos = q; if (!(qi >= 0 && t < sd.tl)) dn = carry(dn, true); }
       const a2 = carry(an, false), n2 = carry(nn, true); out[NS * 8 + o] = a2[0]; out[NS * 8 + o + 1] = a2[1]; out[NS * 8 + o + 2] = a2[2]; out[NS * 12 + o] = n2[0]; out[NS * 12 + o + 1] = n2[1]; out[NS * 12 + o + 2] = n2[2]; }   // 茎のしなり: 花に付いている間は 一緒に揺れる
     out[o] = pos[0]; out[o + 1] = pos[1]; out[o + 2] = pos[2]; out[o + 3] = sd.st * (sd.q < 0 ? 0.45 + 0.55 * sm((t - sd.to) / 1.0) : sm((t - sd.tl) / TT));
     out[NS * 4 + o] = dn[0]; out[NS * 4 + o + 1] = dn[1]; out[NS * 4 + o + 2] = dn[2]; out[NS * 4 + o + 3] = op; out[NS * 8 + o + 3] = fray;
@@ -161,7 +162,7 @@ void seedFrame(int si, out vec3 pos, out vec3 ax, out vec3 e1, out vec3 e2, out 
   const VS_LINE = COMMON + `
 layout(location=0) in vec2 q; layout(location=1) in vec3 a; layout(location=2) in vec3 b; layout(location=3) in vec4 m;
 uniform vec2 uRes; uniform float uPx;
-out float vE; out float vW;
+out float vE; out float vW; out float vB;
 vec3 P(vec3 c, float e) {
   int md = int(m.x + 0.5);
   if (md == 3) return bend(c);
@@ -178,16 +179,17 @@ vec3 P(vec3 c, float e) {
 }
 void main() {
   vec4 ca = uVP * vec4(P(a, 0.0), 1.0), cb = uVP * vec4(P(b, 1.0), 1.0);
-  if (ca.w < 0.03 || cb.w < 0.03 || ca.w > 30.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vE = 0.0; vW = 0.0; return; }
+  if (ca.w < 0.03 || cb.w < 0.03 || ca.w > 30.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vE = 0.0; vW = 0.0; vB = 0.0; return; }
   vec2 sa = ca.xy / ca.w * uRes * 0.5, sb = cb.xy / cb.w * uRes * 0.5, d = sb - sa; float L = length(d); d = L > 1e-4 ? d / L : vec2(1.0, 0.0);
   float w = m.z * uPx * 0.5 + 1.0; vec4 c = mix(ca, cb, q.x);
   vec2 off = vec2(-d.y, d.x) * (q.y * w) + d * ((q.x * 2.0 - 1.0) * 0.5);
   c.xy += off / (uRes * 0.5) * c.w;
   gl_Position = c; vE = q.y * w; vW = m.z * uPx * 0.5;
+  vB = mix(0.95, 0.42, smoothstep(-0.13, 0.17, c.w - length(CB + uHC - uCam)));
 }`;
   const FS_LINE = `#version 300 es
-precision highp float; in float vE; in float vW; out vec4 o;
-void main() { float al = clamp(vW + 0.5 - abs(vE), 0.0, 1.0); o = vec4(vec3(0.82), al); }`;
+precision highp float; in float vE; in float vW; in float vB; out vec4 o;
+void main() { float al = clamp(vW + 0.5 - abs(vE), 0.0, 1.0); o = vec4(vec3(vB), al); }`;
   const VS_FILL = COMMON + `
 layout(location=0) in vec3 v; layout(location=1) in float seed; uniform int uMode;
 void main() {
@@ -276,7 +278,8 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 16, 12);
   const bte = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bte); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(ti), gl.STATIC_DRAW);
   gl.bindVertexArray(null);
-  const TM = new Float32Array(96);
+  const TM = new Float32Array(96), TFt = [0, 0, 0, 0, 0, 0].map(() => -9);
+  const tAt = (k, w) => { const m = k * 16; return [TM[m] * w[0] + TM[m + 4] * w[1] + TM[m + 8] * w[2] + TM[m + 12], TM[m + 1] * w[0] + TM[m + 5] * w[1] + TM[m + 9] * w[2] + TM[m + 13], TM[m + 2] * w[0] + TM[m + 6] * w[1] + TM[m + 10] * w[2] + TM[m + 14]]; };   // 花びらの上の点の、いまの位置
   const TA_ = [0, 0, 0, 0, 0, 0], TV = [0, 0, 0, 0, 0, 0], TD = [null, null, null, null, null, null];   // たわみ角 / 角速度 / ちぎれた後の記録
   const tepals = (t) => {                       // 花びら: 付け根でたわむ。ちぎれたら、回りながら ひらひら落ちる
     for (let k = 0; k < 6; k++) {
@@ -298,14 +301,14 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
 
   // ---- 指: 触れた所の端子が抜ける。なぞった向きが風向き ----
   let px = -1e4, py = -1e4, pdx = 0, pdy = 0, pOn = false, lastTouch = -1e9, wind = WD0.slice(), pT = 0, poke = 0, kx = 0, ky = 0;
-  const onMove = (e) => { const x = e.clientX * DPR, y = e.clientY * DPR, now = performance.now(), de = Math.min(100, Math.max(4, now - pT)); if (pOn) { const k = 1 - Math.exp(-de / 40), sc = 16.7 / de; pdx += ((x - px) * sc - pdx) * k; pdy += ((y - py) * sc - pdy) * k; } px = x; py = y; pT = now; pOn = true; lastTouch = now; };   // 速さは 時刻から(px / 60分の1秒)。イベントの頻度に よらない
+  const onMove = (e) => { if (!e.isPrimary) return; const x = e.clientX * DPR, y = e.clientY * DPR, now = performance.now(), de = Math.min(100, Math.max(4, now - pT)); if (pOn) { const k = 1 - Math.exp(-de / 40), sc = 16.7 / de; pdx += ((x - px) * sc - pdx) * k; pdy += ((y - py) * sc - pdy) * k; } px = x; py = y; pT = now; pOn = true; lastTouch = now; };   // 速さは 時刻から(px / 60分の1秒)。イベントの頻度に よらない
   cv.addEventListener('pointerdown', (e) => { pOn = false; pdx = pdy = 0; onMove(e); poke = 1; kx = px; ky = py; }); cv.addEventListener('pointercancel', () => { pOn = false; px = py = -1e4; }); cv.addEventListener('pointermove', onMove);
-  cv.addEventListener('pointerup', () => { if (matchMedia('(hover: none)').matches) { pOn = false; px = py = -1e4; } }); cv.addEventListener('pointerleave', () => { pOn = false; px = py = -1e4; });
+  cv.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') { pOn = false; px = py = -1e4; } }); cv.addEventListener('pointerleave', () => { pOn = false; px = py = -1e4; });
 
   // ---- 描く ----
   let t = 0, last = performance.now(), first = 0, frames = 0, fpsT = performance.now(), fps = 0, flying = 0, tGone = -1, byFinger = 0;
   LN = new Float32Array(NS * 3); const LV = new Float32Array(NS * 3);
-  const reset = () => { sow(); plan(); t = 0; TA = 0; PULL = 0; tGone = -1; byFinger = 0; LN.fill(0); LV.fill(0); for (let k = 0; k < 6; k++) { TA_[k] = 0; TV[k] = 0; TD[k] = null; } };
+  const reset = () => { sow(); plan(); HD.fill(0); HV.fill(0); HA.fill(0); pdx = pdy = 0; wind = WD0.slice(); t = 0; TA = 0; PULL = 0; tGone = -1; byFinger = 0; LN.fill(0); LV.fill(0); for (let k = 0; k < 6; k++) { TA_[k] = 0; TV[k] = 0; TD[k] = null; } };
   window.__seed = { n: NS, segs: NSEG, reset, state: () => ({ t, TA, byFinger, H: HD.slice(), pet: TA_.slice() }) };
   const proxAt = (w, r, x, y) => { const q = project(w); if (q[2] <= 0) return 0; const d2 = ((q[0] - x) ** 2 + (q[1] - y) ** 2) / (r * r); return d2 < 1 ? (1 - d2) ** 2 : 0; }, prox = (w, r) => proxAt(w, r, px, py);
   const draw = () => {
@@ -313,47 +316,48 @@ precision highp float; out vec4 o; void main() { o = vec4(0.0196, 0.0196, 0.0235
     setVP();
     // 指の速さ(画面の px/コマ)を 奥行きのない世界の向きに直す。動かさなければ すぐ消える
     pdx *= Math.exp(-dt * 9); pdy *= Math.exp(-dt * 9);
-    const sp = Math.hypot(pdx, pdy), on = pOn && sp > 0.3, cmp = sp > 1e-3 ? 2.6 * (sp / DPR) ** 0.6 / sp : 0, fv = add(mul(RT, pdx * cmp), mul(UPV, -pdy * cmp));
+    const UQ = Math.min(W, H) / 800, sp = Math.hypot(pdx, pdy) / DPR, on = pOn && sp > 0.3, cmp = sp > 1e-3 ? 2.6 * sp ** 0.6 / (sp * DPR) : 0, fv = add(mul(RT, pdx * cmp), mul(UPV, -pdy * cmp));
     // 茎: 花の頭を ばねで支える。指の近くを通ると押され、離すと揺れ戻る。そよ風で 止まりはしない
-    const away = (w, r) => { const q = project(w); if (q[2] <= 0) return null; const dx = q[0] - kx, dy = q[1] - ky, d = Math.hypot(dx, dy); if (d > r) return null; const g = (1 - d / r) ** 2 / Math.max(d, 8 * DPR); return add(mul(RT, dx * g), mul(UPV, -dy * g)); };   // つついた点から 外向き
-    if (poke) { const a = away(add(CB, HD), 260 * DPR); if (a) { HV[0] += a[0] * 0.42; HV[1] += a[1] * 0.42; } }
-    { const g = on ? Math.max(prox(add(CB, HD), 230 * DPR), 0.7 * prox(add(add(CB, mul(HD, 0.5)), [0, 0, -0.2]), 150 * DPR)) : 0;
+    const away = (w, r) => { const q = project(w); if (q[2] <= 0) return null; const dx = q[0] - kx, dy = q[1] - ky, d = Math.hypot(dx, dy); if (d > r) return null; const g = (1 - d / r) ** 2 / Math.max(d, 8 * UQ); return add(mul(RT, dx * g), mul(UPV, -dy * g)); };   // つついた点から 外向き
+    if (poke) { const a = away(add(CB, HD), 260 * UQ); if (a) { HV[0] += a[0] * 0.42; HV[1] += a[1] * 0.42; } }
+    { const g = on ? Math.max(prox(add(CB, HD), 230 * UQ), 0.7 * prox(add(add(CB, mul(HD, 0.5)), [0, 0, -0.2]), 150 * UQ)) : 0;
       const hm = Math.hypot(HD[0], HD[1]);
       const br = [0.16 * Math.sin(0.9 * t) + 0.09 * Math.sin(2.3 * t + 1), 0.12 * Math.sin(1.3 * t + 2), 0];
-      for (let a = 0; a < 3; a++) { const acc = -26 * HD[a] * (1 + (hm / 0.075) ** 2) - 1.5 * HV[a] + br[a] + fv[a] * g * 0.65; HA[a] = acc; HV[a] += acc * dt; HD[a] += HV[a] * dt; }
-      HD[2] = 0; const m = Math.hypot(HD[0], HD[1]); if (m > 0.16) { HD[0] *= 0.16 / m; HD[1] *= 0.16 / m; } }
+      for (let a = 0; a < 3; a++) { const acc = -26 * HD[a] * (1 + (hm / (A < 1 ? 0.05 : 0.075)) ** 2) - 1.5 * HV[a] + br[a] + fv[a] * g * 0.65; HA[a] = acc; HV[a] += acc * dt; HD[a] += HV[a] * dt; }
+      HD[2] = 0; const m = Math.hypot(HD[0], HD[1]); const cap = A < 1 ? 0.085 : 0.14; if (m > cap) { HD[0] *= cap / m; HD[1] *= cap / m; } }
     // 花びら: たわみのばね。指で押した向き(外・下が正)に曲がり、花が揺れると遅れてついてくる。大きく曲がると ちぎれる。時間が来ると ゆるんで落ちる
     for (let k = 0; k < 6; k++) if (!TD[k]) {
       const { th, pts } = TEP[k], rh = [th[1], -th[0], 0], due = 3.2 + 0.7 * [0, 3, 1, 4, 2, 5][k], loose = sm((TA - due + 1.2) / 1.2);
-      let push = 0; if (on) { let g = 0; for (const w of pts) g = Math.max(g, prox(add(w, HD), 60 * DPR)); push = g * (dot(fv, rh) * 0.6 - fv[2] * 0.9) * 0.16 * fr; }
-      const w0 = 11 * (1 - 0.55 * loose), acc = -w0 * w0 * (TA_[k] - 0.38 * loose) - 2 * 0.13 * w0 * TV[k] - 9 * dot(HA, rh) + 6 * loose * Math.sin(23 * t + k);
-      if (poke) { let g = 0; for (const w of pts) g = Math.max(g, proxAt(add(w, HD), 70 * DPR, kx, ky)); TV[k] += 5.5 * g; }
+      let push = 0; if (on) { let g = 0; for (const w of pts) g = Math.max(g, prox(tAt(k, w), 84 * UQ)); if (g > 0.05) TFt[k] = t; push = g * (dot(fv, rh) * 0.6 - fv[2] * 0.9) * 0.16 * fr; }
+      const w0 = 11 * (1 - 0.55 * loose), acc = -w0 * w0 * (TA_[k] - 0.38 * loose) - 2 * 0.13 * w0 * TV[k] - 2.5 * dot(HA, rh) + 6 * loose * Math.sin(23 * t + k);
+      if (poke) { let g = 0; for (const w of pts) g = Math.max(g, proxAt(tAt(k, w), 90 * UQ, kx, ky)); TV[k] += 5.5 * g; if (g > 0.05) TFt[k] = t; }
       TV[k] += acc * dt + push; TA_[k] += TV[k] * dt; if (TA_[k] < -0.5) { TA_[k] = -0.5; TV[k] = Math.max(0, TV[k]); }
+      if (TA_[k] > 0.95 && t - TFt[k] > 0.6) { TA_[k] = 0.95; TV[k] = Math.min(0, TV[k]); }     // 指が触れていない花びらは 揺れだけでは ちぎれない
       if (TA_[k] > 1.05 || TA > due) { TD[k] = { t, a: TA_[k] + TILT * dot(HD, rh), w: TV[k], h: sub(carry(TEP[k].O, false), TEP[k].O) }; if (TA <= due) byFinger++; }
     }
     tepals(t); const HC = sub(carry(CB, false), CB);
-    if (on && sp > 1.5) wind = nrm(lerp3(wind, nrm(add(add(mul(RT, pdx), mul(UPV, -pdy)), mul(FW, -0.25 * sp))), 0.2));
+    if (on && sp > 1.5) wind = nrm(lerp3(wind, nrm(add(add(mul(RT, pdx), mul(UPV, -pdy)), mul(FW, -0.25 * sp * DPR))), 0.2));
     flying = 0; let left = 0, minQ = NQ;
     for (let i = 0; i < NS; i++) {
       const sd = SEEDS[i], o = i * 4, j = i * 3, p = pose(sd, t, sdata, o), dn = [sdata[NS * 4 + o], sdata[NS * 4 + o + 1], sdata[NS * 4 + o + 2]];
       if (t > sd.t0 + sd.tp) {                                                      // 飛んでいる: 指の起こす風で 流される(空気の抵抗で 収まる)
         flying++; if (!sd.fl) { sd.fl = true; for (let a = 0; a < 3; a++) { LV[j + a] = LN[j + a] * 0.35; LN[j + a] = 0; } }
-        const g = on ? prox(p, 90 * DPR) : 0, dr = Math.exp(-dt * 1.3);
+        const g = on ? prox(p, 90 * UQ) : 0, dr = Math.exp(-dt * 1.3);
         for (let a = 0; a < 3; a++) { LV[j + a] = LV[j + a] * dr + fv[a] * g * 0.011 * fr; LN[j + a] += LV[j + a] * dt; }
         continue; }
       if (t > sd.t0) continue;
       left++;
       const inRing = sd.tl === Infinity, seated = t > sd.tl + TT + TI;
       // なびき: 指が通ると その向きへ倒れ、ばねで戻る。花が揺れると 遅れてついてくる
-      if (inRing || seated) {
-        const g = on ? prox(add(p, mul(dn, inRing ? 0.046 : -0.06)), (inRing ? 42 : 58) * DPR) : 0, wl = inRing ? 9 : 14;
-        for (let a = 0; a < 3; a++) { LV[j + a] += (-wl * wl * LN[j + a] - 2 * 0.2 * wl * LV[j + a] - (seated ? 7 : 3) * HA[a]) * dt + fv[a] * g * 0.19 * fr; LN[j + a] += LV[j + a] * dt; }
-      } else { LN[j] *= 0.9; LN[j + 1] *= 0.9; LN[j + 2] *= 0.9; }
-      if (poke && (inRing || seated)) { const a = away(add(p, mul(dn, inRing ? 0.046 : -0.06)), 90 * DPR); if (a) for (let c = 0; c < 3; c++) LV[j + c] += a[c] * 4.2; }
-      const lean = Math.hypot(LN[j], LN[j + 1], LN[j + 2]);
-      if (inRing) { if (TA > sd.aL) { sd.tl = t; sd.p0 = sub(p, sd.h0); sd.d0 = dn; } else if (sd.q < minQ) minQ = sd.q; }
+      {
+        const g = on ? prox(add(p, mul(dn, seated ? -0.06 : 0.046)), (seated ? 84 : 60) * UQ) : 0, wl = seated ? 14 : 9; if (g > 0.05) sd.ft = t;
+        for (let a = 0; a < 3; a++) { LV[j + a] += (-wl * wl * LN[j + a] - 2 * 0.2 * wl * LV[j + a] - (seated ? 1.4 : 1.0) * HA[a]) * dt + fv[a] * g * 0.19 * fr; LN[j + a] += LV[j + a] * dt; }
+      }
+      if (poke) { const a = away(add(p, mul(dn, inRing ? 0.046 : -0.06)), 90 * UQ); if (a) { for (let c = 0; c < 3; c++) LV[j + c] += a[c] * 4.2; sd.ft = t; } }
+      const nd = -(LN[j] * dn[0] + LN[j + 1] * dn[1] + LN[j + 2] * dn[2]), lean = Math.hypot(LN[j] + nd * dn[0], LN[j + 1] + nd * dn[1], LN[j + 2] + nd * dn[2]);   // 軸に直交する ぶんだけ
+      if (inRing) { if (TA > sd.aL) { sd.tl = t; sd.p0 = sub(p, sd.h0); sd.d0 = sd.dr; } else if (sd.q < minQ) minQ = sd.q; }
       else if (seated && sd.to === Infinity) { if (t > sd.tl + TT + TI + 0.4 && TA > sd.aO) sd.to = t; }
-      else if (seated && lean > 0.42 && t > sd.to + 1.2) {                          // 強く払われた端子は、倒れた向きへ抜けて飛ぶ
+      else if (seated && lean > 0.42 && t - sd.ft < 0.5 && t > sd.to + 1.2) {                          // 強く払われた端子は、倒れた向きへ抜けて飛ぶ
         sd.t0 = t; sd.tp = 0.30 + 0.25 * ((i * 13) % 7) / 7; sd.w = nrm(add(add(wind, mul(sd.w, 0.35)), mul([LN[j], LN[j + 1], LN[j + 2]], 1.5))); byFinger++; }
       else if (seated && sd.to < Infinity && TA > sd.a0) sd.t0 = t;
     }
