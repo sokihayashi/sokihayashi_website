@@ -129,7 +129,7 @@ export function mountMorph(root: HTMLElement) {
   const prog0 = progFirst ?? build(VS_FULL, FS_FULL);
   const fade = build(FADE_VS, FADE_FS);
   const floor = build(FADE_VS, FLOOR_FS);
-  const post = build(FADE_VS, POST_FS)!;
+  const post = build(FADE_VS, new URLSearchParams(location.search).get('vig') === 'old' ? POST_FS.replace('VIG = vec4(0.10, 0.18, 0.05, 0.016)', 'VIG = vec4(0.45, 0.32, 0.14, 0.07)') : POST_FS)!; // ?vig=old: 周辺の落ちと明滅を 2026-12-23 より前の強さで
   if (PERF) perfT1 = performance.now();
   if (!prog0 || !fade || !floor) return () => {};
   let prog: WebGLProgram = prog0;
