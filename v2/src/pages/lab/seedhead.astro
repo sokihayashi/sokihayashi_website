@@ -20,7 +20,7 @@
     <script>
       import { mountSeedhead } from '../../scripts/seedhead';
       const qs = new URLSearchParams(location.search);
-      const api = mountSeedhead(document.getElementById('c'), document.getElementById('hud'), { perf: qs.get('perf') === '1', trail: qs.get('trail') === '1' ? 1 : 0, tail: qs.get('tail') === '0' ? 0 : 1 });
+      const api = mountSeedhead(document.getElementById('c'), document.getElementById('hud'), { perf: qs.get('perf') === '1', trail: qs.get('trail') === '1' ? 1 : 0, tail: Number(qs.get('tail') ?? 2) });
       if (!api) document.body.textContent = 'WebGL2 が使えません';
     </script>
   </body>

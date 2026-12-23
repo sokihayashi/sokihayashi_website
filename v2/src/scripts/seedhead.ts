@@ -205,7 +205,8 @@ void main() {
 layout(location=0) in vec3 v; layout(location=1) in float seed; uniform int uMode;
 void main() {
   vec3 p = v;
-  if (uMode == 0) { vec3 pos, ax, e1, e2; float st, op; seedFrame(int(seed + 0.5), pos, ax, e1, e2, st, op); p = pos + e1 * (v.y * cos(v.z)) + e2 * (v.y * sin(v.z)) + ax * v.x; }
+  if (uMode == 9 && texelFetch(uS, ivec2(int(seed + 0.5), 3), 0).w < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  if (uMode == 0 || uMode == 9) { vec3 pos, ax, e1, e2; float st, op; seedFrame(int(seed + 0.5), pos, ax, e1, e2, st, op); p = pos + e1 * (v.y * cos(v.z)) + e2 * (v.y * sin(v.z)) + ax * v.x; }
   if (uMode == 4) { vec3 n; p = wrapP(v.x, v.y, n) - n * 0.0004; }
   if (uMode == 8) p = (uT[int(seed + 0.5)] * vec4(v, 1.0)).xyz;
   gl_Position = uVP * vec4(p, 1.0);
@@ -378,7 +379,7 @@ float S[9] = float[9](0.0, 0.13, 0.24, 0.34, 0.46, 0.56, 0.66, 0.80, 1.0);   // 
 void main() {
   vec2 px = 1.0 / vec2(textureSize(uT, 0)); float f = texture(uT, v).r * 0.4;
   f += (texture(uT, v + px * vec2(1.2, 0.4)).r + texture(uT, v + px * vec2(-1.2, -0.4)).r + texture(uT, v + px * vec2(-0.4, 1.2)).r + texture(uT, v + px * vec2(0.4, -1.2)).r) * 0.15;
-  f = clamp(f, 0.0, 1.0); int k = 0; for (int i = 1; i < 8; i++) if (f >= S[i]) k = i;
+  f = clamp((f - 0.03) / 0.97, 0.0, 1.0); int k = 0; for (int i = 1; i < 8; i++) if (f >= S[i]) k = i;
   float x = float(k); vec3 c = mix(C[k], C[k + 1], clamp((f - S[k]) / (S[k + 1] - S[k]), 0.0, 1.0)) / 255.0;
   if (uK.y > 0.5) { float a = smoothstep(0.02, 0.16, f) * uK.x; o = vec4(mix(vec3(1.0), mix(C[1] / 255.0, c, smoothstep(0.12, 0.2, f)), a), 1.0); } else o = vec4(c * uK.x, 1.0);
 }`), Uc: any = { uT: gl.getUniformLocation(pC_, 'uT'), uK: gl.getUniformLocation(pC_, 'uK') };
@@ -410,6 +411,84 @@ void main() {
     gl.useProgram(pT_); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, hTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NT, TM_ + 2, gl.RGBA, gl.FLOAT, hs); gl.uniform1i(Ut.uHs, 1); gl.activeTexture(gl.TEXTURE0);
     gl.uniformMatrix4fv(Ut.uVP, false, VP); gl.uniform2f(Ut.uRes, w, h); gl.uniform1f(Ut.uPS, h * 0.5 / (((A >= 1 ? 0.45 : 0.29) / ZOOM) / A)); gl.uniform1f(Ut.uFr, fr); gl.uniform1i(Ut.uNT, NT); gl.uniform1i(Ut.uM, TM_);
     gl.bindVertexArray(vaoTl); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, NT * TM_); gl.blendEquation(gl.FUNC_ADD);
+  };
+  // ---- 写しが伸びる残像(2026-12-23、本人「物の写しが伸びる でちゃんと作ってみて」) ----
+  //   物の過去の姿勢を SK 歩ぶん覚え、輪郭の線を「ある歩の姿勢 → 次の歩の姿勢」の間で 面として掃く。写しを並べるのではなく 連続なので、間が空かない。
+  //   古い所ほど 写しを縮める(先が細る)。明るさの場に書き、少しにじませてから 同じ色の表に通す。物の体は 黒く抜く(物はくっきり)。
+  const SK = 20, SSTEP = opt.stretchStep ?? 0.034, STRETCH = (opt.tail ?? 0) >= 2, pH = new Float32Array(NT * 4 * (SK + 1) * 4), pTex = gl.createTexture(), gTex = gl.createTexture(), oTex = gl.createTexture(), oL = new Float32Array(NT * 2 * 4); let sAcc = 0;
+  // 掃く線。端ごとに明るさを持つ: 芯 1 → 縁 0.2(形の内側で 色が入れ子になる)。房は 毛先の点だけ(1本ずつ 細い筋を引く)
+  const G = []; const GS = (a, b, md, w0, w1, e0 = 0, e1 = 0) => G.push(a[0], a[1], a[2], md, b[0], b[1], b[2], w0, e0, e1, w1, 0);
+  { const Z0 = PROF[0][0], Z1 = PROF[PROF.length - 1][0], ew = (z) => { const x = Math.abs((z - Z0) / (Z1 - Z0) * 2 - 1); return 1 - 0.45 * x ** 4; }, wt = (z, c) => (1 - 0.58 * Math.abs(c) ** 2) * ew(z);
+    for (const c of [-1, -0.5, 0, 0.5, 1]) for (let k = 0; k < PROF.length - 1; k++) { const [z0, r0] = PROF[k], [z1, r1] = PROF[k + 1]; GS([z0 * mm, r0 * mm, c], [z1 * mm, r1 * mm, c], 1, wt(z0, c), wt(z1, c)); }
+    for (let k = 0; k < PROF.length; k++) { const [z, r] = PROF[k]; for (const [c0, c1] of [[-1, -0.5], [-0.5, 0], [0, 0.5], [0.5, 1]]) GS([z * mm, r * mm, c0], [z * mm, r * mm, c1], 1, wt(z, c0), wt(z, c1)); } }
+  GS([0, 0, 0], [-1, 0, 0], 1, 0.45, 0.35);
+  for (const core of [1, 2]) for (let j = 0; j < 9; j++) { const az = (2.399963 * j + core) % 6.2832, sp = (30 + 38 * ((j * 0.618) % 1)) * Math.PI / 180, Ln = 0.028 + 0.014 * ((j * 0.37) % 1), w = 1.45 + 0.5 * ((j * 0.71) % 1); GS([az + 100 * core, sp, Ln], [az + 100 * core, sp, Ln], 2, w, w, 1, 1); }
+  const NGS = G.length / 12, TC = [];
+  for (let k = 0; k < 6; k++) { const at = (i, j) => { const m = (k * 25 * 15 + i * 15 + j) * 4; return [tv[m], tv[m + 1], tv[m + 2]]; }, wt = (i, j) => (1 - 0.62 * Math.abs(j / 7 - 1) ** 2) * (1 - 0.5 * Math.abs(i / 12 - 1) ** 4);
+    for (const j of [0, 4, 7, 10, 14]) for (let i = 0; i < 24; i += 3) GS(at(i, j), at(i + 3, j), 8, wt(i, j), wt(i + 3, j));
+    for (let i = 0; i <= 24; i += 3) for (const [a, b] of [[0, 4], [4, 7], [7, 10], [10, 14]]) GS(at(i, a), at(i, b), 8, wt(i, a), wt(i, b)); TC.push(at(14, 7)); }
+  const NGP = (G.length / 12 - NGS) / 6;
+  for (const [x, w, h, d] of [[pTex, NT, 4 * (SK + 1), pH], [gTex, 3, G.length / 12, new Float32Array(G)], [oTex, NT, 2, oL]]) { gl.bindTexture(gl.TEXTURE_2D, x); for (const e of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, e, gl.NEAREST); for (const e of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, e, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, h, 0, gl.RGBA, gl.FLOAT, d); }
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  const pW = STRETCH ? prog(`#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D uP, uG, uO; uniform mat4 uVP; uniform vec3 uCam; uniform vec2 uRes; uniform float uFr, uW, uTp; uniform int uK, uG0, uNG, uO0, uPet;
+out float vF;
+vec3 at(int ob, int k, float s, vec3 cen, vec4 g0, vec4 g1, vec4 g2, bool end) {
+  vec3 c = end ? g1.xyz : g0.xyz; int md = int(g0.w + 0.5), r = k * 4;
+  vec4 p0 = texelFetch(uP, ivec2(ob, r), 0), p1 = texelFetch(uP, ivec2(ob, r + 1), 0), p2 = texelFetch(uP, ivec2(ob, r + 2), 0), p3 = texelFetch(uP, ivec2(ob, r + 3), 0);
+  if (md == 8) return (mat4(vec4(p0.xyz, 0.0), vec4(p1.xyz, 0.0), vec4(p2.xyz, 0.0), vec4(p3.xyz, 1.0)) * vec4(mix(cen, c, s), 1.0)).xyz;
+  vec3 pos = p0.xyz, ax = normalize(p1.xyz), rf = abs(ax.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), e1 = normalize(cross(ax, rf)), e2 = cross(ax, e1), p; float st = p0.w, op = p1.w, fr = p2.w, zs = st * (1.0 - 0.45 * smoothstep(0.0, 0.25, fr)), gs = smoothstep(0.2, 0.6, fr);
+  if (md == 0) p = pos + e1 * c.x + e2 * c.y + ax * c.z;
+  else if (md == 1) { float z = c.x < 0.0 ? c.x * zs : c.x; p = pos + ax * z; p += normalize(cross(ax, uCam - p)) * (c.y * c.z); }
+  else if (md == 12) p = pos - ax * mix(zs, st, c.y) + e1 * c.x * (0.0011 + 0.0040 * gs * c.y * c.y);
+  else { float core = floor(c.x / 100.0 + 0.5), az = c.x - 100.0 * core, uu = end ? g2.y : g2.x, sg = core < 1.5 ? 1.0 : -1.0, g = smoothstep(0.5, 1.0, fr), th = c.y * op * pow(max(uu, 1e-4), 0.8), rr = c.z * uu * g; vec3 rad = cos(az) * e1 + sin(az) * e2; p = pos - ax * st + e1 * sg * (0.0011 + 0.0040 * gs) + rr * (sin(th) * rad - cos(th) * ax + e1 * sg * 0.22); }
+  return mix(pos + ax * 0.012, p, s);
+}
+void main() {
+  int io = gl_InstanceID / uK, k = gl_InstanceID % uK, li = gl_VertexID / 6, cn = gl_VertexID % 6; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vF = 0.0;
+  vec4 ob = texelFetch(uO, ivec2(uO0 + io, 0), 0), ce = texelFetch(uO, ivec2(uO0 + io, 1), 0); int oi = int(ob.x + 0.5);
+  if (texelFetch(uP, ivec2(oi, k * 4 + 3), 0).w < 0.5 || dot(texelFetch(uP, ivec2(oi, k * 4 + 5), 0).xyz, vec3(1.0)) == 0.0) return;
+  int gi = uG0 + li + (uPet == 1 ? int(ce.w + 0.5) * uNG : 0); vec4 g0 = texelFetch(uG, ivec2(0, gi), 0), g1 = texelFetch(uG, ivec2(1, gi), 0), g2 = texelFetch(uG, ivec2(2, gi), 0);
+  float Ls = (float(uK) - 1.0) * ob.y, u0 = (k == 0 ? 0.0 : float(k - 1) + uFr) / Ls, u1 = (float(k) + uFr) / Ls, s0 = mix(1.0, uTp, u0), s1 = mix(1.0, uTp, min(u1, 1.0)); if (u0 >= 1.0) return; u1 = min(u1, 1.0);   // 遅い物・大勢の時は 暗くするのではなく 短くする
+  vec4 q0 = uVP * vec4(at(oi, k, s0, ce.xyz, g0, g1, g2, false), 1.0), q1 = uVP * vec4(at(oi, k, s0, ce.xyz, g0, g1, g2, true), 1.0), q2 = uVP * vec4(at(oi, k + 1, s1, ce.xyz, g0, g1, g2, false), 1.0), q3 = uVP * vec4(at(oi, k + 1, s1, ce.xyz, g0, g1, g2, true), 1.0);
+  if (min(min(q0.w, q1.w), min(q2.w, q3.w)) < 0.05) return;
+  vec2 h = uRes * 0.5, a0 = q0.xy / q0.w * h, b0 = q1.xy / q1.w * h, a1 = q2.xy / q2.w * h, b1 = q3.xy / q3.w * h, d = b0 - a0 + b1 - a1; float L = length(d); d = L > 1e-3 ? d / L : vec2(1.0, 0.0);
+  vec2 n = vec2(-d.y, d.x), mv = a1 + b1 - a0 - b0; if (L <= 1e-3 && length(mv) > 1e-3) { n = normalize(mv); d = vec2(-n.y, n.x); } if (dot(n, mv) < 0.0) n = -n;                      // 線の幅ぶんの厚み(線の向きに動いても 消えない)
+  float wd = int(g0.w + 0.5) == 2 ? uW * 0.6 : uW; int c = cn == 0 ? 0 : (cn == 1 || cn == 3) ? 1 : (cn == 2 || cn == 5) ? 2 : 3;
+  vec2 p = c == 0 ? a0 - n * wd - d * wd : c == 1 ? b0 - n * wd + d * wd : c == 2 ? a1 + n * wd - d * wd : b1 + n * wd + d * wd;
+  vF = pow(1.0 - (c < 2 ? u0 : u1), 0.75) * ob.z * ((c == 0 || c == 2) ? g1.w : g2.z); gl_Position = vec4(p / h, 0.0, 1.0);
+}`, `#version 300 es
+precision highp float; in float vF; out vec4 o; void main() { o = vec4(vF, 0.0, 0.0, 1.0); }`) : null, Uw: any = {};
+  const pB = STRETCH ? prog(`#version 300 es
+out vec2 v; void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); v = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`, `#version 300 es
+precision highp float; in vec2 v; uniform sampler2D uT; uniform vec2 uD; out vec4 o; void main() { float s = texture(uT, v).r * 0.227; s += (texture(uT, v + uD * 1.385).r + texture(uT, v - uD * 1.385).r) * 0.316 + (texture(uT, v + uD * 3.231).r + texture(uT, v - uD * 3.231).r) * 0.0703; o = vec4(s, 0.0, 0.0, 1.0); }`) : null, Ub: any = {};
+  if (STRETCH) { for (const n of ['uP', 'uG', 'uO', 'uVP', 'uCam', 'uRes', 'uFr', 'uW', 'uTp', 'uK', 'uG0', 'uNG', 'uO0', 'uPet']) Uw[n] = gl.getUniformLocation(pW, n); for (const n of ['uT', 'uD']) Ub[n] = gl.getUniformLocation(pB, n); }
+  const bT = gl.createTexture(), bF = gl.createFramebuffer(); gl.bindTexture(gl.TEXTURE_2D, bT); for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b); gl.bindTexture(gl.TEXTURE_2D, tex);
+  const poseStep = (dt0) => {                                                    // 姿勢を覚える(動きの1歩ごと)。1歩 = NT × 4 段
+    const RW = NT * 16; sAcc += dt0; if (sAcc >= SSTEP) { sAcc = Math.min(sAcc - SSTEP, SSTEP * 0.99); pH.copyWithin(RW, 0, RW * SK); }
+    for (let r = 0; r < 4; r++) { pH.set(sdata.subarray(NS * 4 * r, NS * 4 * (r + 1)), NT * 4 * r); if (r === 3) for (let i = 0; i < NS; i++) if (t > SEEDS[i].t0 && t < SEEDS[i].t0 + SEEDS[i].tp) pH[(NT * 3 + i) * 4 + 3] = 0; for (let k = 0; k < 6; k++) { const o = (NT * r + NS + k) * 4; for (let a = 0; a < 3; a++) pH[o + a] = TM[k * 16 + r * 4 + a]; pH[o + 3] = r === 3 && TD[k] && t - TD[k].t < 5 ? 1 : 0; } }
+  };
+  const stretchField = () => {
+    const RW = NT * 16, w = Math.max(2, W >> 1), h = Math.max(2, H >> 1); let n0 = 0, n1 = 0;
+    const amp = (i, pt) => { let len = 0, a = pt(0); for (let k = 0; k < SK; k++) { if (pH[k * RW + (NT * 3 + i) * 4 + 3] < 0.5) break; const b = pt(k + 1); len += Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); a = b; } return sm((len - 0.03) / 0.12); };   // 動いた長さが短い物には 出さない
+    for (let i = 0; i < NS; i++) if (sdata[NS * 12 + i * 4 + 3] > 0.5 && !(t > SEEDS[i].t0 && t < SEEDS[i].t0 + SEEDS[i].tp)) { const m = amp(i, (k) => { const o = k * RW + i * 4; return [pH[o] , pH[o + 1], pH[o + 2]]; }); if (m > 0.03) { oL[n0 * 4] = i; oL[n0 * 4 + 1] = m; oL[n0 * 4 + 2] = 0.8 + 0.2 * Math.abs((Math.sin(i * 311.7 + 1.3) * 24634.6345) % 1); n0++; } }
+    for (let i = 0; i < 6; i++) if (TD[i] && t - TD[i].t < 5) { const c = TC[i], m = amp(NS + i, (k) => { const q = (r, a) => pH[k * RW + (NT * r + NS + i) * 4 + a]; return [0, 1, 2].map((a) => q(0, a) * c[0] + q(1, a) * c[1] + q(2, a) * c[2] + q(3, a)); }); if (m > 0.03) { const o = (n0 + n1) * 4; oL[o] = NS + i; oL[o + 1] = m; oL[o + 2] = 1; oL.set([c[0], c[1], c[2], i], NT * 4 + o); n1++; } }
+    { const c = Math.min(1, Math.sqrt((opt.stretchMany ?? 22) / Math.max(1, n0))); for (let i = 0; i < n0; i++) oL[i * 4 + 1] *= c * (0.7 + 0.3 * Math.abs((Math.sin(oL[i * 4] * 91.3) * 9634.63) % 1)); }   // 大勢が一斉に動く時は 1本を短く(間の黒を残す)
+    if (w !== fW || h !== fH) { fW = w; fH = h; for (const [T_, F_] of [[fT, fF], [bT, bF]]) { gl.bindTexture(gl.TEXTURE_2D, T_); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); gl.bindFramebuffer(gl.FRAMEBUFFER, F_); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, T_, 0); } gl.bindTexture(gl.TEXTURE_2D, tex); }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fF); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.DEPTH_TEST); gl.depthMask(false); if (!(n0 + n1)) return;
+    gl.enable(gl.BLEND); gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(pW);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, gTex); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, oTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NT, 2, gl.RGBA, gl.FLOAT, oL); gl.uniform1i(Uw.uO, 0); gl.uniform1i(Uw.uG, 1);
+    gl.activeTexture(gl.TEXTURE2); const t2 = gl.getParameter(gl.TEXTURE_BINDING_2D); gl.bindTexture(gl.TEXTURE_2D, pTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NT, 4 * (SK + 1), gl.RGBA, gl.FLOAT, pH); gl.uniform1i(Uw.uP, 2);
+    gl.uniformMatrix4fv(Uw.uVP, false, VP); gl.uniform3fv(Uw.uCam, CAM); gl.uniform2f(Uw.uRes, w, h); gl.uniform1f(Uw.uFr, Math.min(1, sAcc / SSTEP)); gl.uniform1f(Uw.uW, 0.8 * h / 400); gl.uniform1f(Uw.uTp, opt.stretchTaper ?? 0.35); gl.uniform1i(Uw.uK, SK);
+    gl.bindVertexArray(vaoTl); gl.uniform1i(Uw.uO0, 0); gl.uniform1i(Uw.uG0, 0); gl.uniform1i(Uw.uNG, NGS); gl.uniform1i(Uw.uPet, 0); if (n0) gl.drawArraysInstanced(gl.TRIANGLES, 0, NGS * 6, n0 * SK);
+    gl.uniform1i(Uw.uO0, n0); gl.uniform1i(Uw.uG0, NGS); gl.uniform1i(Uw.uNG, NGP); gl.uniform1i(Uw.uPet, 1); if (n1) gl.drawArraysInstanced(gl.TRIANGLES, 0, NGP * 6, n1 * SK);
+    gl.bindTexture(gl.TEXTURE_2D, t2); gl.blendEquation(gl.FUNC_ADD); gl.disable(gl.BLEND);
+    gl.useProgram(pB); gl.uniform1i(Ub.uT, 1); gl.activeTexture(gl.TEXTURE1); const bl = (opt.stretchBlur ?? 1.0) * h / 400;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bF); gl.bindTexture(gl.TEXTURE_2D, fT); gl.uniform2f(Ub.uD, bl / w, 0); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindFramebuffer(gl.FRAMEBUFFER, fF); gl.bindTexture(gl.TEXTURE_2D, bT); gl.uniform2f(Ub.uD, 0, bl / h); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.useProgram(pF); gl.uniformMatrix4fv(Uf.uVP, false, VP); gl.uniform1i(Uf.uS, 0); gl.uniformMatrix4fv(Uf.uT, false, TM); gl.uniform1i(Uf.uMode, 9); gl.bindVertexArray(vaoP); gl.drawElementsInstanced(gl.TRIANGLES, pi.length, gl.UNSIGNED_SHORT, 0, NS);   // 動いている端子の体は 黒く抜く
+    gl.uniform3fv(Uf.uCam, CAM); gl.uniform3fv(Uf.uR, RT); gl.uniform3fv(Uf.uU, UPV); gl.uniform1f(Uf.uWrap, WRAP); gl.uniform3fv(Uf.uH, HD); gl.uniform3fv(Uf.uHC, HC);
+    gl.uniform1i(Uf.uMode, 8); gl.bindVertexArray(vaoT); gl.drawElements(gl.TRIANGLES, ti.length, gl.UNSIGNED_SHORT, 0); gl.uniform1i(Uf.uMode, 4); gl.bindVertexArray(vaoS); gl.drawElements(gl.TRIANGLES, sidx.length, gl.UNSIGNED_SHORT, 0);   // 球と花びらの体も(残像は その奥)
   };
   const tailDraw = (k, white) => {                                               // 色の表を通して、いまの描き先へ重ねる(黒地 = 明るいほう / 白地 = 暗いほう)
     gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendEquation(white ? gl.MIN : gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
@@ -483,7 +562,7 @@ void main() {
     poke = 0;
     PULL += (PIECE * minQ - PULL) * (1 - Math.exp(-dt * 2.5));                      // 輪は、先頭が抜けたぶんだけ 根元へ たぐり寄せられる
     if (left === 0) { if (tGone < 0) tGone = t; if (LOOP && t - tGone > 7 && now - lastTouch > 2500) reset(); }       // 全部飛んだら、また百合から(いまは切り替え)
-    if (TAIL) histStep(dt0);
+    if (STRETCH) poseStep(dt); else if (TAIL) histStep(dt0);
   };
   const draw = (dtExt) => {                                                      // ヒーローの中では、ヒーローの時刻の進み(秒)を受け取る。動きは 小さな歩みに分けて進める(コマが粗くても ばねが暴れない)
     const now = performance.now(); let dt0 = EXT && typeof dtExt === 'number' ? dtExt : Math.min(0.05, (now - last) / 1000); last = now; dt0 = Math.max(0, Math.min(0.25, dt0));
@@ -496,7 +575,7 @@ void main() {
       for (let i = 0; i < NS; i++) { const o = i * 4; put(i, [sdata[o] + sdata[NS * 4 + o] * 0.046, sdata[o + 1] + sdata[NS * 4 + o + 1] * 0.046, sdata[o + 2] + sdata[NS * 4 + o + 2] * 0.046], sdata[NS * 12 + o + 3]); }
       for (let k = 0; k < 6; k++) put(NS + k, tAt(k, TEP[k].pts[2]), TD[k] && t - TD[k].t < 5 ? 1 : 0);
       velDirty = true; }
-    if (TAIL) tailField();
+    if (STRETCH) stretchField(); else if (TAIL) tailField();
     const setL = (w, h, px, tr) => { gl.useProgram(pL); gl.uniformMatrix4fv(Ul.uVP, false, VP); gl.uniform3fv(Ul.uCam, CAM); gl.uniform3fv(Ul.uR, RT); gl.uniform3fv(Ul.uU, UPV); gl.uniform1i(Ul.uS, 0);
       gl.uniform2f(Ul.uRes, w, h); gl.uniform1f(Ul.uPx, px); gl.uniform1f(Ul.uWrap, WRAP); gl.uniformMatrix4fv(Ul.uT, false, TM); gl.uniform3fv(Ul.uH, HD); gl.uniform3fv(Ul.uHC, HC); gl.uniform1f(Ul.uTail, NQ * PIECE - PULL - 0.03);
       gl.uniform1f(Ul.uTr, tr); gl.uniform1i(Ul.uVl, 1); gl.uniform1i(Ul.uNS, NS); gl.uniform1fv(Ul.uPm, PM); gl.uniform3fv(Ul.uF0, F0); gl.uniform3fv(Ul.uF1, F1); };

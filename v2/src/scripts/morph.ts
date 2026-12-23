@@ -85,7 +85,7 @@ export function mountMorph(root: HTMLElement) {
   // (試作 ?mb=2。2026-12-05 本人「色あるのかっこいいじゃん」)?mb=1 の続き: 網・焼けた紙・毛のクラドニ・管・銀河 だけに、色の順を参照どおりに。シェーダーの式(MB4)は ?mb=1 と同じ物を使う
   // ?nav=1(入口の試作)は、動きのブラー(?mb=3&mball=1)も一緒に入れる。&mb=0 で外す / &mb=… や &mball=… を書けば そちらが先
   const NAV1 = new URLSearchParams(location.search).get('nav') === '1';
-  const SEED_TAIL = new URLSearchParams(location.search).get('seedtail') !== '0'; // 光の尾(参照どおりの彗星)。0 = 前の版(ヒーローの残像 ?mb=3 に動きを渡す)
+  const SEED_TAIL = Number(new URLSearchParams(location.search).get('seedtail') ?? 2); // 2 = 物の写しが伸びる残像 / 1 = 彗星の尾 / 0 = 前の版(ヒーローの残像 ?mb=3 に動きを渡す)
   let seedWNow = 0, seedVelHook: ((vw2: number, vh2: number, ex: number, Wd: number, lmaxCss: number) => void) | null = null;
   const SEED_T = (new URLSearchParams(location.search).get('seedt') ?? '32.2,2.54,1.0,2.2').split(',').map(Number); let seedDlNow = 0, seedPrev = 0;
   const SEED_MB = (new URLSearchParams(location.search).get('seedmb') ?? '0.17,2,0.25,0.15,0').split(',').map(Number);
@@ -3636,7 +3636,7 @@ export function mountMorph(root: HTMLElement) {
     const g = gl!;
     const sv = seedSave(); g.activeTexture(g.TEXTURE0);
     if (!seedApi) {
-      seedApi = mountSeedhead(cv, null, { gl: g, speed: 1.7, trail: 0, tail: SEED_TAIL ? 1 : 0, zoom: 1.3, loop: false });
+      seedApi = mountSeedhead(cv, null, { gl: g, speed: 1.7, trail: 0, tail: SEED_TAIL, zoom: 1.3, loop: false });
       const mk = (ty: number, src: string) => { const o = g.createShader(ty)!; g.shaderSource(o, src); g.compileShader(o); return o; };
       seedQP = g.createProgram()!; g.attachShader(seedQP, mk(g.VERTEX_SHADER, `#version 300 es
 out vec2 v; void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); v = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`)); g.attachShader(seedQP, mk(g.FRAGMENT_SHADER, `#version 300 es
