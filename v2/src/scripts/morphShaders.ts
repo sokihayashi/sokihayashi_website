@@ -1718,6 +1718,19 @@ vec2 dPath(float age){ // 描いた線の点(age = 何点前か)。2026-11-28: �
   return texelFetch(uPath, ivec2(j, 0), 0).xy;
 }
 float dCnt(){ return max(min(uK, Mf), 2.0); }
+// 描いた線の点を「何点前か」ではなく 決まった番号で選ぶ(2026-12-23 本人「林の文字のところも動かすと線が切断されたりしちゃう」)。
+// 前は 描き足すたびに 全部の線の結び先が1つずつずれていた。いまは その点が描き直された時だけ替わり、そこへ 線が伸び直す。xy = 点 / z = その点が描かれた時刻
+vec3 dPathFix(uint sd){
+  for (int k = 0; k < 6; k++) {
+    int j = int(hsh(sd + uint(k) * 97U) * Mf);
+    if (float(j) >= uK) continue;
+    vec4 q = texelFetch(uPath, ivec2(j, 1), 0);
+    if (q.w > 0.5) return vec3(texelFetch(uPath, ivec2(j, 0), 0).xy, q.z);
+  }
+  return vec3(dPath(0.0), -9.0);
+}
+float dvEnd = 0.0; // 1 = 指の押しを 線の両端それぞれに もう掛けた(真ん中では掛けない)
+
 // しずくの中心(= 磁石の位置 = 塔の位置): 描いた線を9つに分けた、それぞれの真ん中。紙の上でだけ、12コマ/秒で ふらふら動く
 vec2 dDropC(int k, float tq, float kt){
   vec2 c = dPath((float(k) + 0.5) / float(DK) * (dCnt() - 1.0));
@@ -1821,6 +1834,8 @@ vec3 dvTy = vec3(0.0, 0.0, -1.0); // 管に刷る字: この面の、管の上�
 // ---- 筆文字「林」と、輪郭の点どうしを結ぶ直線の網(REF 11: 書の筆画と、その輪郭の点を結ぶ網)
 // 描いた線が、そのまま筆文字に組み変わり、輪郭の点どうしを まっすぐ結ぶ網が伸びる。網の一部は、指で描いた線にも結ぶ。
 vec2 dGlyphPt(int i){ vec2 p = texelFetch(uGlyph, ivec2(i % 1024, i / 1024), 0).xy; float h = uView.y * 0.97; return uView * 0.5 + (p - 0.5) * vec2(h * uGlyphN.z, h); }
+// 網の線: 指の押しを、両端それぞれの場所で掛ける(同じ点に結ばれた線は、同じだけ動く = 離れない)。押しの広さ・強さは この場面の値(60px・0.6)
+DP dSegW(vec3 a, vec3 b, float w){ a.xy += dWake(dScr(a), 60.0) * 0.6; b.xy += dWake(dScr(b), 60.0) * 0.6; return dSeg(a, b, w, D_INK, 1.0); }
 DP dGlyph(float t){
   vec2 c = uView * 0.5;
   int NF = int(uGlyphN.x), NE = int(uGlyphN.y);
@@ -1834,10 +1849,11 @@ DP dGlyph(float t){
     for (int j = 0; j < 6; j++) { vec2 q = dGlyphPt(NF + int(hsh(uint(gI) * 31U + uint(j) * 7U + 11U) * float(NE)) % NE); float d = dot(q - a, q - a); if (d > 4.0 && d < bd) { bd = d; e = q; } }
     if (bd > 1e8) e = a;
   }
-  else e = dPath(floor(h3 * (dCnt() - 1.0)));                   // 描いた線にも結ぶ
-  float g = dsm(1.6 + h * 0.9, 2.3 + h * 0.9, t);             // 1本ずつ、輪郭から伸びて結ぶ
-  vec2 m = mix(a, e, g);
-  return dSeg(dCam(vec3(a.x - c.x, 5.0, a.y - c.y), 0.0), dCam(vec3(m.x - c.x, 5.0, m.y - c.y), 0.0), 0.16, D_INK, 1.0);
+  float gn = 1.0;
+  if (h >= 0.85) { vec3 q = dPathFix(uint(gI) * 17U + 3U); e = q.xy; gn = dsm(0.0, 0.35, uTime - q.z); } // 描いた線にも結ぶ。描き足した所へは、字から 線が伸びて届く
+  float g = dsm(1.6 + h * 0.9, 2.3 + h * 0.9, t) * gn;        // 1本ずつ、輪郭から伸びて結ぶ
+  vec2 m = mix(a, e, g); dvEnd = 1.0;
+  return dSegW(dCam(vec3(a.x - c.x, 5.0, a.y - c.y), 0.0), dCam(vec3(m.x - c.x, 5.0, m.y - c.y), 0.0), 0.16);
 }
 vec2 dAnchor(int k){ // 画面のふちの近くの7点(左右非対称)。網の外形は、描いた線ではなく、この多角形が決める(四隅に、大きさの違う白い三角が残る)
   vec2 a = k == 0 ? vec2(0.04, 0.07) : k == 1 ? vec2(0.52, 0.012) : k == 2 ? vec2(0.965, 0.13) : k == 3 ? vec2(0.988, 0.6) : k == 4 ? vec2(0.76, 0.978) : k == 5 ? vec2(0.2, 0.948) : vec2(0.015, 0.46);
@@ -1853,8 +1869,8 @@ DP dWeb(float t){
   else if (h < 0.96) e = dPath(floor(clamp(dvA2 + (h2 - 0.5) * 0.16, 0.0, 1.0) * (cnt - 1.0)));  // 近く(筆画に沿う細かい網)
   else { a = dAnchor(min(6, int(h2 * 7.0))); e = dAnchor(min(6, int(fract(h2 * 7.0 + 0.37) * 7.0))); } // ふちの点どうし
   float g = dsm(1.1 + h * 0.9, 1.7 + h * 0.9, t); // 1本ずつ、線から伸びて結ぶ
-  vec2 m = mix(a, e, g);
-  return dSeg(dCam(vec3(a.x - c.x, 5.0, a.y - c.y), 0.0), dCam(vec3(m.x - c.x, 5.0, m.y - c.y), 0.0), 0.17, D_INK, 1.0);
+  vec2 m = mix(a, e, g); dvEnd = 1.0;
+  return dSegW(dCam(vec3(a.x - c.x, 5.0, a.y - c.y), 0.0), dCam(vec3(m.x - c.x, 5.0, m.y - c.y), 0.0), 0.17);
 }
 // しずく(1ビットの刷り): ふちは縦の筋ににじむ。3つに1つのしずくには、目のような白い輪
 DP dDrop(float kt){
@@ -4420,6 +4436,7 @@ O sDev(){
     o.round = mix(o.round, ar.rnd, ha);
   }
   vec2 wd = wk > 0.0 ? dWake(dScr(o.centre), wr) * wk : vec2(0.0);
+  if (dvEnd > 0.5) wd *= b; // 網の線は 両端で掛けてある。しずくへ移った分だけ ここで掛ける
   o.corner.xy += wd; o.centre.xy += wd;
   return dPush(o, push);
 #endif

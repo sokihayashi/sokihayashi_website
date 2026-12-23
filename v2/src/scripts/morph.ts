@@ -2118,7 +2118,8 @@ export function mountMorph(root: HTMLElement) {
   const DEV_CUTS = [17.5, 39.5, 72];
   // 1周の配分(同じ日): 長く同じに見える区間だけ、時刻を速く進める(場面の中身・順番は そのまま)。約103.5秒 → 約85秒。
   // [始まり, 終わり, 速さ]。出入りの0.6秒で、速さを なめらかに変える。?long=1 で、もとの配分。
-  const DEV_SPEED: [number, number, number][] = new URLSearchParams(location.search).get('long') === '1' ? [] : [[11.5, 17.0, 1.25], [21.5, 26.5, GRASS_OLD ? 2.5 : 1.8], [36.6, 39.4, 0.25], [39.8, 42.0, 2.0], [63.5, 71.5, 2.0], [87.5, 98.5, 2.5]];
+  const CHL_LONG = new URLSearchParams(location.search).get('chl') === 'long'; // 砂だけのクラドニを 前の長さ(約7秒)で。2026-12-23 本人「通常クラドニのところながいかもね」→ 既定は約4秒(砂の跳ねる速さは変えず、止まって待つ時間を削る)
+  const DEV_SPEED: [number, number, number][] = new URLSearchParams(location.search).get('long') === '1' ? [] : [[11.5, 17.0, CHL_LONG ? 1.25 : 4.0], [21.5, 26.5, GRASS_OLD ? 2.5 : 1.8], [36.6, 39.4, 0.25], [39.8, 42.0, 2.0], [63.5, 71.5, 2.0], [87.5, 98.5, 2.5]];
   // 2026-11-30: 毛の場面(21.5〜26.5秒)の早送りを 2.5倍 → 1.8倍に(作り直した毛は、生える前線・伸び・毛並みの波を見せる時間が要る。以前の芽は絵が変わらないので 2.5倍で飛ばしていた。?grass=old では 2.5倍のまま)
   const devSpeed = (t: number) => {
     for (const [a, b, k] of DEV_SPEED) if (t >= a && t < b) return 1 + (k - 1) * Math.min(1, (t - a) / 0.6, (b - t) / 0.6);
@@ -3832,7 +3833,7 @@ precision highp float; in vec2 v; uniform sampler2D uT; uniform float uK; out ve
       // 紙の鳴り方
       if (devOn && dtl >= 9.5 && dtl < 17.0) {
         if (drawing) chlAt = now; // 触っている間は、鳴り方を変えない(指の輪が主役)
-        else if (now - chlAt > 3.4 && chlX >= 1) {
+        else if (now - chlAt > (CHL_LONG ? 3.4 : 1.9) && chlX >= 1 && (CHL_LONG || dtl < 14.5)) {
           chlI = (chlI + 1) % CHL.length;
           chlTo(CHL[chlI]);
           chlAt = now;
