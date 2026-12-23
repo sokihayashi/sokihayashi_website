@@ -188,8 +188,8 @@ void main() {
     float go = smoothstep(70.0, 240.0, spd); if (go <= 0.0) return;                                                     // ほとんど止まっている線は 残さない
     vec2 n = mv / ds, e = B1 - A1; float L = length(e); vec2 d = L > 1e-3 ? e / L : vec2(-n.y, n.x), pn = vec2(-n.y, n.x); if (dot(pn, d) < 0.0) pn = -pn; float hw = max(0.75, m.z * uPx * 0.5);
     vec2 A_ = mix(A0, A1, q.y * 0.5 + 0.5) - pn * hw, B_ = mix(B0, B1, q.y * 0.5 + 0.5) + pn * hw;                      // 端に 線の太さぶん(線の向きに動いても 筋が残る)
-    float side = abs(dot(d, pn));                                                                                    // 線の向きに動く時は 幅が太さだけになり、そのぶん濃い
-    vec4 z1 = q.x < 0.5 ? ca : cb, z0 = q.x < 0.5 ? pa : pb; gl_Position = vec4((q.x < 0.5 ? A_ : B_) / hh, mix(z0.z / z0.w, z1.z / z1.w, q.y * 0.5 + 0.5), 1.0); vE = 110.0 * m.z / spd * mix(1.0 + min(L, 6.0 * un) / (2.0 * hw), 1.0, smoothstep(0.0, 0.5, side)) * go * uEx.y; return;
+    float side = abs(dot(d, pn));                                                                                    // 線が 自分の長さの向きに滑るだけなら、見た目は止まっている線と同じ。光は残さない
+    vec4 z1 = q.x < 0.5 ? ca : cb, z0 = q.x < 0.5 ? pa : pb; gl_Position = vec4((q.x < 0.5 ? A_ : B_) / hh, mix(z0.z / z0.w, z1.z / z1.w, q.y * 0.5 + 0.5), 1.0); vE = 110.0 * m.z / spd * (L > 1.5 ? smoothstep(0.1, 0.7, side) : 1.0) * go * uEx.y; return;
   }
   if (uTr > 1.5) {                                                             // 速さの面(ヒーローの残像の入力): 露光の間に この線が通った所(少し前の位置 〜 いまの位置)を覆い、動き(CSS px)と重み 1 を足す
     vec4 vl = texelFetch(uVl, ivec2(md0 == 8 ? uNS + int(m.y + 0.5) : int(m.y + 0.5), 0), 0);
@@ -445,7 +445,7 @@ void main() {
     if (w !== xW || h !== xH) { xW = w; xH = h; gl.bindRenderbuffer(gl.RENDERBUFFER, xD); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h); for (let i = 0; i < 2; i++) { gl.bindTexture(gl.TEXTURE_2D, xT[i]); if (HF) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); gl.bindFramebuffer(gl.FRAMEBUFFER, xF[i]); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, xT[i], 0); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, xD); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); } }
     if (xFresh) { sPrev.set(sdata); tPrev.set(TM); for (let i = 0; i < 2; i++) { gl.bindFramebuffer(gl.FRAMEBUFFER, xF[i]); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); } xFresh = false; }
     { let n = 0; for (let i = 0; i < NT; i++) n += sm((Math.hypot(vel[i * 4], vel[i * 4 + 1]) * 800 * DPR / H - 70) / 170);   // 自動露出: 画面ぜんたいの感度を 動いている量に合わせる(カメラと同じ。1つずつは変えない)
-      const g = Math.min(2.2, Math.max(0.26, Math.pow(8 / Math.max(n, 1), 0.46))); AE += (g - AE) * (1 - Math.exp(-dtR / 0.12)); }
+      const g = Math.min(2.2, Math.max(0.26, Math.pow(8 / Math.max(n, 1), 0.46))); AE += (g - AE) * (1 - Math.exp(-dtR / (g < AE ? 0.02 : 0.25))); }
     const src = xI, dst = 1 - xI; xI = dst; gl.bindFramebuffer(gl.FRAMEBUFFER, xF[dst]); gl.viewport(0, 0, w, h); gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.BLEND);
     gl.useProgram(pQ); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, xT[src]); gl.uniform1i(Uq.uT, 1); gl.uniform1f(Uq.uK, Math.exp(-dtR / TAU)); gl.uniform1f(Uq.uSub, HF ? 0 : 1 / 255); gl.bindVertexArray(vaoQ); gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindTexture(gl.TEXTURE_2D, sTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NS, 4, gl.RGBA, gl.FLOAT, sPrev); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NS, 4, gl.RGBA, gl.FLOAT, sdata);
